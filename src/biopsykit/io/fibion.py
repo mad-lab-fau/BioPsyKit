@@ -7,15 +7,6 @@ from io import StringIO
 from pathlib import Path
 from typing import ClassVar
 
-try:
-    from mne.io import read_raw_edf
-except ImportError as e:
-    raise ImportError(
-        "The 'mne' package is required to read Fibion EDF data files. "
-        "Please install it using 'pip install bioread' or 'uv add bioread' or by installing biopsykit "
-        "with the mne extra using 'pip install biopsykit -E mne'."
-    ) from e
-
 import pandas as pd
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
@@ -96,7 +87,15 @@ class FibionDataset:
 
         """
         # assert that file is an edf file
+        path = Path(path)
         _assert_file_extension(path, ".edf")
+        try:
+            from mne.io import read_raw_edf  # noqa: PLC0415
+        except ImportError as e:
+            raise ImportError(
+                "The 'mne' package is required to read Fibion EDF data files. "
+                "Install it with 'pip install \"biopsykit[mne]\"' or 'uv add \"biopsykit[mne]\"'."
+            ) from e
         fibion_data = read_raw_edf(path, verbose=False)
         channel_type = path.stem.split("-")[0].lower()
 
