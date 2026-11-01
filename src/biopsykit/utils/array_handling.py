@@ -1,6 +1,7 @@
 """Module providing various functions for low-level handling of array data."""
 
 import itertools
+from numbers import Real
 
 import neurokit2 as nk
 import numpy as np
@@ -488,6 +489,11 @@ def downsample(
     :func:`~scipy.signal.decimate`. Otherwise, data is first filtered using an aliasing filter before it is
     downsampled using linear interpolation.
 
+    Time is the first axis; other axes are processed independently. Sampling rates must be finite and
+    positive, with ``fs_out <= fs_in``. Equal rates return an independent copy. For non-integer ratios,
+    the output has ``floor(len(data) * fs_out / fs_in)`` samples at times ``k / fs_out`` relative to
+    the first input sample. Integer ratios retain SciPy's decimation length convention.
+
 
     Parameters
     ----------
@@ -505,17 +511,27 @@ def downsample(
         output data with new sampling rate
 
     """
+    if (
+        any(
+            isinstance(rate, bool) or not isinstance(rate, Real) or not np.isfinite(rate) or rate <= 0
+            for rate in (fs_in, fs_out)
+        )
+        or fs_out > fs_in
+    ):
+        raise ValueError("sampling rates must be finite positive numbers with fs_out <= fs_in.")
     data = sanitize_input_nd(data)
+    if fs_in == fs_out:
+        return data.copy()
 
     if (fs_in / fs_out) % 1 == 0:
         return signal.decimate(data, int(fs_in / fs_out), axis=0)
     # aliasing filter
     b, a = signal.cheby1(N=8, rp=0.05, Wn=0.8 / (fs_in / fs_out))
-    data_lp = signal.filtfilt(a=a, b=b, x=data)
+    data_lp = signal.filtfilt(a=a, b=b, x=data, axis=0)
     # interpolation
-    x_old = np.linspace(0, len(data_lp), num=len(data_lp), endpoint=False)
-    x_new = np.linspace(0, len(data_lp), num=int(len(data_lp) / (fs_in / fs_out)), endpoint=False)
-    interpol = interpolate.interp1d(x=x_old, y=data_lp)
+    x_old = np.arange(len(data_lp))
+    x_new = np.arange(int(len(data_lp) / (fs_in / fs_out))) * (fs_in / fs_out)
+    interpol = interpolate.interp1d(x=x_old, y=data_lp, axis=0)
     return interpol(x_new)
 
 

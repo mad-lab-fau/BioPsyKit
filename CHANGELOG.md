@@ -24,6 +24,8 @@
   bouts now have exclusive ends. Add one epoch to legacy inclusive bed ends. `total_sleep_duration` spans first to
   last sleep, and sleep efficiency uses time in bed.
   ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
+- For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
+  grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
 
 ### Bugfixes
 
