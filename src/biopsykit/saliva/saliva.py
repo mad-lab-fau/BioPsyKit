@@ -333,6 +333,7 @@ def auc(
                 data[saliva_col],
                 saliva_type=saliva,
                 remove_s0=remove_s0,
+                compute_auc_post=compute_auc_post,
                 sample_times=sample_times,
             )
         return dict_result
@@ -375,6 +376,8 @@ def _auc_compute_auc_post(
             "are the same for all subjects."
         )
     if idxs_post is not None:
+        if len(idxs_post) == 0:
+            raise ValueError("Cannot compute post-stressor AUC without nonnegative sample times.")
         data_post = data.iloc[:, idxs_post]
         auc_data["auc_i_post"] = _trapezoid(data_post.sub(data_post.iloc[:, 0], axis=0), sample_times[idxs_post])
     return auc_data
