@@ -29,6 +29,12 @@
 
 ### Bugfixes
 
+- `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
+  and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
+  `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
+  `handle_missing_events="warn"`/`"ignore"`. The `"warn"` policy emits a warning;
+  `"raise"` raises `EcgProcessingError` with the original cause. Previous results are cleared before each call.
+  Downstream components need to handle empty results before attempting outlier correction or HRV extraction.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
