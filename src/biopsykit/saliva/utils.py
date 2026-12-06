@@ -270,6 +270,8 @@ def _check_sample_times(sample_times: npt.NDArray) -> None:
         if values in ``sample_times`` are not monotonously increasing
 
     """
+    if not np.isfinite(sample_times).all():
+        raise ValueError("'sample_times' must contain finite numeric times.")
     if np.any(np.diff(sample_times) <= 0):
         raise ValueError("'sample_times' must be increasing!")
 

@@ -34,6 +34,8 @@
   candidates outside all heartbeats.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
+- Apply post-stressor AUC options to every saliva analyte. Reject nonfinite sample times and post-stressor AUC
+  requests without any sample at or after stressor onset.
 
 ## Version 0.14.0 - September 30, 2026
 ### New Features
