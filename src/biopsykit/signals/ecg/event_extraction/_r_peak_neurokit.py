@@ -131,9 +131,9 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         rpeaks = rpeaks.rename(columns={"ecg_quality": "r_peak_quality"})
         rpeaks = rpeaks.assign(r_peak_sample=rpeak_idx.squeeze().to_numpy())
         # compute RR interval
-        rpeaks = rpeaks.assign(rr_interval_ms=(np.ediff1d(rpeaks["r_peak_sample"], to_end=0) / sampling_rate_hz) * 1000)
-        # ensure equal length by filling the last value with the average RR interval
-        rpeaks.loc[rpeaks.index[-1], "rr_interval_ms"] = rpeaks["rr_interval_ms"].mean()
+        rpeaks = rpeaks.assign(rr_interval_ms=(rpeaks["r_peak_sample"].diff().shift(-1) / sampling_rate_hz) * 1000)
+        # Estimate only the unobserved terminal interval from measured intervals, excluding the missing value.
+        rpeaks.iloc[-1, rpeaks.columns.get_loc("rr_interval_ms")] = rpeaks["rr_interval_ms"].mean()
         rpeaks = rpeaks[["r_peak_sample", "rr_interval_ms", "r_peak_quality"]]
         rpeaks.index.name = "r_peak_time"
         rpeaks = rpeaks.reset_index()
