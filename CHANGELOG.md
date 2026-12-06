@@ -15,6 +15,15 @@
   datetime spacing must agree with that sampling rate. This changes duration statistics and the 60-second subset.
 - `mean_orientation`: Output rows retain the input interval index, or use `interval_id` for array inputs,
   instead of using interval length as the index.
+- `EcgProcessingPipeline`: Replace `outlier_detection_algos` with `outlier_detection_algo`. Pass one detector, a
+  `RPeakOutlierDetectionChain` of named detectors, or `None`. ([#66](https://github.com/mad-lab-fau/BioPsyKit/pull/66))
+- `EcgProcessingPipeline`: Read the final annotated ECG from `ecg_processed_`. `ecg_clean_` now contains preprocessing
+  output, and `rpeaks_hrv_` exposes the peaks used for HRV. Failed runs clear prior results.
+  ([#67](https://github.com/mad-lab-fau/BioPsyKit/pull/67))
+- `compute_sleep_endpoints()` supports variable epoch lengths and reports durations in minutes. Bed intervals and
+  bouts now have exclusive ends. Add one epoch to legacy inclusive bed ends. `total_sleep_duration` spans first to
+  last sleep, and sleep efficiency uses time in bed.
+  ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
 
 ### Bugfixes
 
