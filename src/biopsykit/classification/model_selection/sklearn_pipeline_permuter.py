@@ -8,7 +8,7 @@ from copy import deepcopy
 from inspect import getmembers, signature
 from itertools import product
 from pathlib import Path
-from shutil import rmtree
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -222,7 +222,7 @@ class SklearnPipelinePermuter:
             # create empty instance
             return
 
-        self.random_state = RandomState(random_state)
+        self.random_state = None if random_state is None else RandomState(random_state)
 
         self._set_permuter_params(model_dict, param_dict, hyper_search_dict)
 
@@ -241,7 +241,8 @@ class SklearnPipelinePermuter:
 
         model_combinations = list(product(*[[(step, k) for k in list(model_dict[step].keys())] for step in model_dict]))
 
-        # assert that all entries of the param dict are lists for uniform handling
+        param_dict = deepcopy(param_dict)
+        # Normalize a private copy; never replace values inside the caller's mapping.
         for k, v in param_dict.items():
             if isinstance(v, dict):
                 param_dict[k] = [v]
@@ -351,7 +352,7 @@ class SklearnPipelinePermuter:
         """
         return self._fit(X=X, y=y, outer_cv=outer_cv, inner_cv=inner_cv, scoring=scoring, use_cache=use_cache, **kwargs)
 
-    def _fit(  # noqa: PLR0912, C901
+    def _fit(  # noqa: C901
         self,
         *,
         X: np.ndarray,  # noqa: N803
@@ -374,10 +375,15 @@ class SklearnPipelinePermuter:
         kwargs.setdefault("error_score", "raise")
 
         # Create a temporary folder to store the transformers of the pipeline
-        location = kwargs.pop("cachedir_name", "cachedir")
+        location = kwargs.pop("cachedir_name", None)
         memory = None
+        cache_directory = None
         if use_cache:
-            memory = Memory(location=location, verbose=0)
+            if location is not None:
+                location = Path(location)
+                location.mkdir(parents=True, exist_ok=True)
+            cache_directory = TemporaryDirectory(prefix="biopsykit-", dir=location)
+            memory = Memory(location=cache_directory.name, verbose=0)
 
         if scoring is None:
             scoring = "accuracy"
@@ -388,48 +394,46 @@ class SklearnPipelinePermuter:
             refit = scoring
         self.refit = refit
 
-        for model_combination in tqdm(self.model_combinations, desc="Pipeline Combinations"):
-            if model_combination in self.param_searches:
-                print(f"Skipping {model_combination} since this combination was already fitted!")
-                # continue if we already tried this combination
-                continue
+        try:
+            for model_combination in tqdm(self.model_combinations, desc="Pipeline Combinations"):
+                if model_combination in self.param_searches:
+                    print(f"Skipping {model_combination} since this combination was already fitted!")
+                    # continue if we already tried this combination
+                    continue
 
-            pipeline_params = [
-                (m, self.params[k[1]]) for m, k in zip(self.models.keys(), model_combination, strict=False)
-            ]
-            pipeline_params = list(filter(lambda p: p[1] is not None, pipeline_params))
-            pipeline_params = [(m, k_new) for m, k in pipeline_params for k_new in k if k is not None]
+                pipeline_params = [
+                    (m, self.params[k[1]]) for m, k in zip(self.models.keys(), model_combination, strict=False)
+                ]
+                pipeline_params = list(filter(lambda p: p[1] is not None, pipeline_params))
+                pipeline_params = [(m, k_new) for m, k in pipeline_params for k_new in k if k is not None]
 
-            cats = {p[0] for p in pipeline_params}
-            pipeline_params = [list(filter(lambda p, c=cat: p[0] == c, pipeline_params)) for cat in cats]
-            pipeline_params = list(product(*pipeline_params))
+                cats = {p[0] for p in pipeline_params}
+                pipeline_params = [list(filter(lambda p, c=cat: p[0] == c, pipeline_params)) for cat in cats]
+                pipeline_params = list(product(*pipeline_params))
 
-            pipeline_params = [
-                tuple({f"{step[0]}__{k}": v for k, v in step[1].items()} for step in combi) for combi in pipeline_params
-            ]
-            pipeline_params = [{k: v for x in param for k, v in x.items()} for param in pipeline_params]
+                pipeline_params = [
+                    tuple({f"{step[0]}__{k}": v for k, v in step[1].items()} for step in combi)
+                    for combi in pipeline_params
+                ]
+                pipeline_params = [{k: v for x in param for k, v in x.items()} for param in pipeline_params]
 
-            if kwargs["verbose"] >= 1:
-                print(
-                    f"### Running hyperparameter search for pipeline: "
-                    f"{model_combination} with {len(pipeline_params)} parameter grid(s):"
-                )
+                if kwargs["verbose"] >= 1:
+                    print(
+                        f"### Running hyperparameter search for pipeline: "
+                        f"{model_combination} with {len(pipeline_params)} parameter grid(s):"
+                    )
 
-            for j, param_dict in enumerate(pipeline_params):
                 hyper_search_params = self.hyper_search_dict[model_combination[-1][1]]
                 model_cls = [(step, self.models[step][m]) for step, m in model_combination]
-                for i in range(len(model_cls)):
-                    if isinstance(model_cls[i][1], BaseEstimator):
-                        model_cls[i] = (model_cls[i][0], clone(model_cls[i][1]))
-
+                model_cls = [
+                    (name, clone(model) if isinstance(model, BaseEstimator) else model) for name, model in model_cls
+                ]
                 pipeline = Pipeline(model_cls, memory=memory)
-                if kwargs["verbose"] >= 1:
-                    print(f"Parameter grid #{j} ({hyper_search_params}): {param_dict}")
-
+                # All candidate grids compete inside the inner CV; retain one complete search per combination.
                 result_dict = nested_cv_param_search(
                     X,
                     y,
-                    param_dict=param_dict,
+                    param_dict=pipeline_params,
                     pipeline=pipeline,
                     outer_cv=outer_cv,
                     inner_cv=inner_cv,
@@ -438,21 +442,16 @@ class SklearnPipelinePermuter:
                     random_state=self.random_state,
                     **kwargs,
                 )
-
                 self.param_searches[model_combination] = result_dict
+
+                if save_intermediate:
+                    # Save intermediate results to file
+                    self.to_pickle(file_path)
                 if kwargs["verbose"] >= 1:
                     print("")
-
-            if save_intermediate:
-                # Save intermediate results to file
-                self.to_pickle(file_path)
-            if kwargs["verbose"] >= 1:
-                print("")
-
-        if use_cache:
-            # Delete the temporary cache before exiting
-            memory.clear(warn=False)
-            rmtree(location)
+        finally:
+            if cache_directory is not None:
+                cache_directory.cleanup()
 
     def fit_and_save_intermediate(
         self,
