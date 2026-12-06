@@ -18,6 +18,8 @@
 
 ### Bugfixes
 
+- Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
+  scores and sums for partially answered scales retain their previous behavior.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.
