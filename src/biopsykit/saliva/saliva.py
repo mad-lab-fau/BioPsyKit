@@ -538,7 +538,9 @@ def standard_features(
             saliva_col = [saliva]
             if "time" in data:
                 saliva_col = [*saliva_col, "time"]
-            dict_result[saliva] = standard_features(data[saliva_col], saliva_type=saliva)
+            dict_result[saliva] = standard_features(
+                data[saliva_col], saliva_type=saliva, group_cols=group_cols, keep_index=keep_index
+            )
         return dict_result
 
     group_cols = _get_group_cols(data, group_cols, "sample", "standard_features")
@@ -617,11 +619,18 @@ def mean_se(
 
     if isinstance(saliva_type, list):
         dict_result = {}
+        # group columns that are data columns (not index levels) must stay in the selection
+        group_data_cols = [
+            col for col in ([group_cols] if isinstance(group_cols, str) else group_cols or []) if col in data.columns
+        ]
         for biomarker in saliva_type:
             biomarker_cols = [biomarker]
             if "time" in data:
                 biomarker_cols = ["time", *biomarker_cols]
-            dict_result[biomarker] = mean_se(data[biomarker_cols], saliva_type=biomarker, remove_s0=remove_s0)
+            biomarker_cols = list(dict.fromkeys([*group_data_cols, *biomarker_cols]))
+            dict_result[biomarker] = mean_se(
+                data[biomarker_cols], saliva_type=biomarker, group_cols=group_cols, remove_s0=remove_s0
+            )
         return dict_result
 
     if remove_s0:

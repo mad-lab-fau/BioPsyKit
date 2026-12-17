@@ -34,6 +34,8 @@
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.
+- `biopsykit.saliva.standard_features` and `biopsykit.saliva.mean_se`: A list of `saliva_type` values now respects
+  `group_cols` (and `keep_index` for `standard_features`) like a single `saliva_type`. Before, the list form ignored them.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN

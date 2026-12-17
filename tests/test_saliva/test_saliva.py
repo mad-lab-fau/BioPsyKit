@@ -1403,6 +1403,21 @@ class TestSaliva:
                 data_out[saliva_type],
             )
 
+    @pytest.mark.parametrize("group_cols", [["subject"], "subject"])
+    def test_standard_features_multi_saliva_types_group_cols(self, group_cols):
+        data_in = saliva_group_col(include_condition=True)
+        data_in["amylase"] = data_in["cortisol"] * 2
+        data_out = saliva.standard_features(
+            data_in, saliva_type=["cortisol", "amylase"], group_cols=group_cols, keep_index=False
+        )
+        for saliva_type in ["cortisol", "amylase"]:
+            assert_frame_equal(
+                saliva.standard_features(
+                    data_in[[saliva_type]], saliva_type=saliva_type, group_cols=group_cols, keep_index=False
+                ),
+                data_out[saliva_type],
+            )
+
     @pytest.mark.parametrize(
         ("include_condition", "include_day", "expected_index_levels"),
         [
@@ -1516,5 +1531,27 @@ class TestSaliva:
             data_test = data_in[[saliva_type, "time"]] if include_time else data_in[[saliva_type]]
             assert_frame_equal(
                 saliva.mean_se(data_test, saliva_type=saliva_type),
+                data_out[saliva_type],
+            )
+
+    def test_mean_se_multi_saliva_types_group_cols_data_column(self):
+        data_in = saliva_group_col(include_condition=True).reset_index("condition")
+        data_in["amylase"] = data_in["cortisol"] * 2
+        group_cols = ["condition", "sample"]
+        data_out = saliva.mean_se(data_in, saliva_type=["cortisol", "amylase"], group_cols=group_cols)
+        for saliva_type in ["cortisol", "amylase"]:
+            assert_frame_equal(
+                saliva.mean_se(data_in[[saliva_type, "condition"]], saliva_type=saliva_type, group_cols=group_cols),
+                data_out[saliva_type],
+            )
+
+    @pytest.mark.parametrize("group_cols", [["sample"], "sample"])
+    def test_mean_se_multi_saliva_types_group_cols(self, group_cols):
+        data_in = saliva_group_col(include_condition=True)
+        data_in["amylase"] = data_in["cortisol"] * 2
+        data_out = saliva.mean_se(data_in, saliva_type=["cortisol", "amylase"], group_cols=group_cols)
+        for saliva_type in ["cortisol", "amylase"]:
+            assert_frame_equal(
+                saliva.mean_se(data_in[[saliva_type]], saliva_type=saliva_type, group_cols=group_cols),
                 data_out[saliva_type],
             )
