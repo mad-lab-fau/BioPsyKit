@@ -85,6 +85,11 @@ class FibionDataset:
             Note, this should not be the timezone of your current PC, but the timezone relevant for the specific
             recording.
 
+        Raises
+        ------
+        ImportError
+            If the optional ``mne`` dependency is missing. Install ``biopsykit[mne]`` to read EDF files.
+
         """
         # assert that file is an edf file
         path = Path(path)

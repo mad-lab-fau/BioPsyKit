@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 
-def test_csv_works_and_edf_reports_missing_extra_without_mne(tmp_path):
+def test_fibion_optional_mne_backend(tmp_path):
     csv_path = tmp_path / "ecg-recording.csv"
     csv_path.write_text(
         "Timestamp,Sample\n1000.0,1\n1000.5,2\nFooter\nFooter\nFooter\nUTC Timestamp at start: 1000000 ms\n"
@@ -12,13 +12,17 @@ def test_csv_works_and_edf_reports_missing_extra_without_mne(tmp_path):
     # A fresh interpreter prevents incidental imports from hiding this boundary.
     script = """
 import sys
-sys.modules["mne"] = None
+from types import ModuleType
+import pandas as pd
 from biopsykit.io.fibion import FibionDataset
 dataset = FibionDataset.from_csv_file(sys.argv[1])
+assert "mne" not in sys.modules
 assert dataset.ecg["ecg"].tolist() == [1, 2]
 assert dataset.ecg.index.tolist() == [0.0, 0.5]
 assert dataset.sampling_rate_hz_ecg == 2
 assert dataset.start_time_unix.timestamp() == 1000
+
+sys.modules["mne"] = None
 try:
     FibionDataset.from_edf_file("ecg-recording.edf")
 except ImportError as error:
@@ -27,19 +31,8 @@ except ImportError as error:
     assert error.__cause__ is not None
 else:
     raise AssertionError("EDF loading requires MNE")
-"""
-    result = subprocess.run([sys.executable, "-c", script, str(csv_path)], capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
 
-
-def test_edf_backend_remains_called_with_existing_arguments():
-    # Exercise the lazy import with a stand-in backend without needing an EDF fixture.
-    script = """
-import sys
-from types import ModuleType
-import pandas as pd
-from biopsykit.io.fibion import FibionDataset
-assert "mne" not in sys.modules
+# Exercise the lazy import with a stand-in backend without needing an EDF fixture.
 calls = []
 class Raw:
     info = {"meas_date": pd.Timestamp("2026-01-01", tz="UTC"), "sfreq": 100}
@@ -63,5 +56,5 @@ pd.testing.assert_frame_equal(
     dataset.ecg, pd.DataFrame({"ecg": [1.0, 2.0]}, index=pd.Index([0.0, 0.01], name="time"))
 )
 """
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+    result = subprocess.run([sys.executable, "-c", script, str(csv_path)], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
