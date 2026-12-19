@@ -26,6 +26,14 @@
   ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
 - For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
   grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
+- `biopsykit.io.psg`: EDF header clocks and naive starts are interpreted as local times in the recording timezone
+  and converted to UTC. Genuinely timezone-aware inputs (including UTC RawArray timestamps) retain their instants.
+  Raw datetime indices now change from timezone-naive to UTC-aware, and Unix timestamps from `int64` to `float64` with subsecond
+  resolution. Numeric sample indices are scaled by sampling rate. Epoch membership uses exact half-open 30-second
+  intervals from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
+  Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
+  to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need
+  recomputation.
 
 ### Bugfixes
 
@@ -46,10 +54,8 @@
 
 ### Changes
 
-- `biopsykit.io.psg`: Preserve UTC instants and subsecond timestamp resolution, scale numeric sample indices by
-  sampling rate, and convert timezones for local display. Naive starts use the recording timezone, and missing
-  starts permit relative time output. Epochs use half-open 30-second intervals from recording start. Load MNE only
-  when reading EDF files, accept string paths in `from_edf_file`, and reject mixed-rate channel concatenation.
+- `biopsykit.io.psg`: Missing starts permit relative time output. Load MNE only when reading EDF files and accept
+  string paths in `from_edf_file`.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
   (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,

@@ -21,7 +21,9 @@ class PSGDataset:
     values carry absolute times. Channels can be combined only at a common sampling rate. A missing start
     time permits relative time output; absolute output requires an absolute index or a recording start.
     Epoch IDs are zero-based half-open 30-second intervals relative to the first recording sample.
-    MNE is imported only when reading EDF files.
+    EDF header clocks are interpreted as local times in ``tz`` and converted to UTC. The MNE EDF reader
+    discards start-time subseconds and resamples mixed-rate channels to a common sampling rate. Mixed-rate
+    rejection applies to explicitly supplied differing channel rates. MNE is imported only when reading EDF files.
     """
 
     def __init__(
@@ -73,9 +75,9 @@ class PSGDataset:
         """
         path = Path(path)
         if path.is_dir():
-            data_dict, fs, start_time = cls.load_data_folder(path, datastreams)
+            data_dict, fs, start_time = cls.load_data_folder(path, datastreams, tz=tz)
         else:
-            data_dict, fs, start_time = cls.load_data(path, datastreams)
+            data_dict, fs, start_time = cls.load_data(path, datastreams, tz=tz)
 
         return cls(data_dict=data_dict, sampling_rate_dict={"sampling_rate": fs}, start_time=start_time, tz=tz)
 
@@ -153,6 +155,7 @@ class PSGDataset:
         cls,
         folder_path: path_t,
         datastreams: Sequence | None = None,
+        tz: str | None = "Europe/Berlin",
     ):
         """Load data from a folder containing a single .edf file.
 
@@ -162,7 +165,7 @@ class PSGDataset:
             path to the folder containing the .edf file
         datastreams: lst, optional
             list of datastreams to load. If None, all datastreams are loaded
-        timezone: str, optional
+        tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
 
         Returns
@@ -177,6 +180,7 @@ class PSGDataset:
         ValueError: if more than one .edf file is found in the folder
 
         """
+        folder_path = Path(folder_path)
         _assert_is_dir(folder_path)
 
         # look for all PSG .edf files in the folder
@@ -188,7 +192,7 @@ class PSGDataset:
                 f"More than one PSG files found in folder {folder_path}!"
                 f"This function only supports one recording per folder!"
             )
-        result_dict, fs, start_time = cls.load_data(folder_path.joinpath(dataset_list[0]), datastreams)
+        result_dict, fs, start_time = cls.load_data(dataset_list[0], datastreams, tz=tz)
 
         return result_dict, fs, start_time
 
@@ -197,6 +201,7 @@ class PSGDataset:
         cls,
         path: path_t,
         datastreams: Sequence | None = None,
+        tz: str | None = "Europe/Berlin",
     ):
         """Load PSG data from a valid .edf file.
 
@@ -206,7 +211,7 @@ class PSGDataset:
             path to the .edf file
         datastreams: lst, optional
             list of datastreams to load. If None, all datastreams are loaded
-        timezone: str, optional
+        tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
 
         Returns
@@ -221,7 +226,8 @@ class PSGDataset:
 
         """
         # load raw data
-        data_psg, fs = cls.load_data_raw(path)
+        data_psg, fs = cls.load_data_raw(path, tz=tz)
+        time_idx, _, start_time = cls._create_dt_index(data_psg.info["meas_date"], times_array=data_psg.times)
 
         # select datastreams to extract
         if datastreams is None:
@@ -233,7 +239,6 @@ class PSGDataset:
         result_dict = {}
         for datastream in datastreams:
             try:
-                time_idx, _, start_time = cls._create_dt_index(data_psg.info["meas_date"], times_array=data_psg.times)
                 psg_datastream = data_psg.copy().pick([datastream]).get_data()[0, :]
                 result_dict[datastream] = pd.DataFrame(psg_datastream, index=time_idx, columns=[datastream])
             except ValueError:
@@ -248,6 +253,7 @@ class PSGDataset:
     def load_data_raw(
         cls,
         path: path_t,
+        tz: str | None = "Europe/Berlin",
     ):
         """Load PSG data from .edf file.
 
@@ -255,8 +261,8 @@ class PSGDataset:
         ----------
         path : :class:`pathlib.Path` or str
             path to the .edf file
-        timezone: str, optional
-            timezone of the recording. If None, the timezone is set to UTC
+        tz: str, optional
+            Timezone of the EDF header clock, by default Europe/Berlin. If None, use UTC.
 
         Returns
         -------
@@ -271,9 +277,15 @@ class PSGDataset:
         # load data from edf file
         try:
             import mne  # noqa: PLC0415
+            from mne.io.edf.edf import RawEDF  # noqa: PLC0415
         except ImportError as error:
             raise ImportError("EDF loading requires the 'biopsykit[mne]' extra.") from error
         edf = mne.io.read_raw_edf(path)
+        if isinstance(edf, RawEDF) and edf.info["meas_date"] is not None:
+            # MNE labels the local EDF header clock as UTC without converting it.
+            local_clock = pd.Timestamp(edf.info["meas_date"]).tz_localize(None)
+            start = local_clock.tz_localize(tz or "UTC").tz_convert("UTC")
+            edf.set_meas_date(start.to_pydatetime())
 
         # get sampling rate
         fs = edf.info["sfreq"]
@@ -295,6 +307,8 @@ class PSGDataset:
 
     @classmethod
     def _generate_epochs(cls, datetime_index):
+        if len(datetime_index) == 0:
+            return np.empty(0, dtype=int), None
         start = datetime_index[0]
         elapsed = (datetime_index - start).total_seconds()
         return np.floor(elapsed / 30).astype(int), start
@@ -313,28 +327,37 @@ class PSGDataset:
         if index is None:
             data.index = pd.RangeIndex(len(data), name=index_names[index])
             return data
-        if isinstance(data.index, pd.DatetimeIndex):
-            absolute = data.index
-            if absolute.tz is None:
-                absolute = absolute.tz_localize(self.timezone or "UTC")
-            absolute = absolute.tz_convert("UTC")
-            origin = self.start_time_datetime if self.start_time_datetime is not None else absolute[0]
-            relative = absolute - origin
-        else:
-            if isinstance(data.index, pd.TimedeltaIndex):
-                relative = data.index
-            else:
-                relative = pd.to_timedelta(data.index.to_numpy(dtype=float) / self.sampling_rate, unit="s")
-            absolute = None if self.start_time_datetime is None else self.start_time_datetime + relative
+        relative, absolute = self._time_coordinates(data.index)
         if index == "time":
             data.index = pd.Index(relative.total_seconds(), name=index_names[index])
             return data
         if absolute is None:
             raise ValueError("No recording start time available for an absolute time index.")
         if index == "utc":
-            data.index = pd.Index(absolute.as_unit("ns").asi8 / 1e9, name=index_names[index])
+            timestamps = absolute.as_unit("ns").asi8 / 1e9
+            timestamps[absolute.isna()] = np.nan
+            data.index = pd.Index(timestamps, name=index_names[index])
         elif index == "local_datetime":
             data.index = absolute.tz_convert(self.timezone or "UTC").rename(index_names[index])
         else:
             data.index = absolute.rename(index_names[index])
         return data
+
+    def _time_coordinates(self, index: pd.Index) -> tuple[pd.TimedeltaIndex, pd.DatetimeIndex | None]:
+        if not np.isfinite(self.sampling_rate) or self.sampling_rate <= 0:
+            raise ValueError("The sampling rate must be finite and greater than zero.")
+        if isinstance(index, pd.DatetimeIndex):
+            absolute = index
+            if absolute.tz is None:
+                absolute = absolute.tz_localize(self.timezone or "UTC")
+            absolute = absolute.tz_convert("UTC")
+            if absolute.empty:
+                return pd.TimedeltaIndex([]), absolute
+            origin = self.start_time_datetime if self.start_time_datetime is not None else absolute[0]
+            return absolute - origin, absolute
+        if isinstance(index, pd.TimedeltaIndex):
+            relative = index
+        else:
+            relative = pd.to_timedelta(index.to_numpy(dtype=float) / self.sampling_rate, unit="s")
+        absolute = None if self.start_time_datetime is None else self.start_time_datetime + relative
+        return relative, absolute
