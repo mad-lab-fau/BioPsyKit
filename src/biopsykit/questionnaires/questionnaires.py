@@ -5218,7 +5218,8 @@ def sci(
 
 
     .. note::
-        This implementation assumes a score range of [1, 4].
+        This implementation assumes a score range of [1, 7] for the ``Stress1``, ``Stress2``, and ``Stress3`` subscales,
+        and [1, 4] for the other six subscales.
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
