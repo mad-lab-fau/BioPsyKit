@@ -41,9 +41,9 @@
 
 ### Changes
 
-- `biopsykit`: Python 3.13 is supported again without an upper cap: `requires-python` stays `>=3.10,<4.0`. The full
-  test suite passes on Python 3.10 (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI currently runs Python 3.10 and
-  3.11; Python 3.12 is resolved in the lock file but has not been run.
+- `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
+  (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI currently runs Python 3.10 and 3.11, and Python 3.12 is resolved in the
+  lock file but has not been run.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
   Matplotlib >=3.9, SciPy >=1.13, scikit-learn >=1.5).
 - `biopsykit.signals.ecg.event_extraction`: With NeuroKit 0.2.13, `QPeakExtractionMartinez2004Neurokit` detects a
