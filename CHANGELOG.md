@@ -39,6 +39,26 @@
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
 
+### Changes
+
+- `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
+  (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI currently runs Python 3.10 and 3.11, and Python 3.12 is resolved in the
+  lock file but has not been run.
+- `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
+  Matplotlib >=3.9, SciPy >=1.13, scikit-learn >=1.5).
+- `biopsykit.signals.ecg.event_extraction`: With NeuroKit 0.2.13, `QPeakExtractionMartinez2004Neurokit` detects a
+  Q-peak for the terminal heartbeat of the reference ECG (sample 9572, previously missing); all other reference points
+  are unchanged. Frequency HRV runs without any global NumPy alias.
+- `biopsykit`: Raise runtime dependency floors to match current APIs and backend requirements. Declare directly used
+  `packaging`, `pytz`, `typing-extensions`, the Jinja2 backend needed for table/LaTeX export, and PyWavelets (imported
+  by NeuroKit for ECG delineation).
+- `biopsykit`: Remove the unused mandatory `ts2vg` dependency. Users selecting NeuroKit's optional visibility-graph
+  detectors must install `ts2vg` separately; the default BioPsyKit pipeline does not use it.
+- `biopsykit`: Separate the development dependencies into `dev` (tests, Ruff, Poe), `test`, `docs`, and `notebooks`
+  groups; the `docs` and `notebooks` groups are opt-in. Update pytest, coverage, and Poe ranges, and remove unused
+  `toml`, `memory_profiler`, `coverage-badge`, `sphinx_issues`, and `ipywidgets` development dependencies. Keep
+  numpydoc available for tpcp's pytest plugin. Read the Docs installs the `docs` group from the lock file.
+
 ### Internal Changes
 
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
