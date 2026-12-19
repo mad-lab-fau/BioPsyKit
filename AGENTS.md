@@ -62,5 +62,21 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
   (`### New Features`, `### Changes`, `### Bugfixes`, `### Internal Changes`, each entry prefixed with the module, e.g.
   `` `biopsykit.signals.icg`: ``).
 - Keep `README.md` and `CONTRIBUTING.md` in line with the uv-based workflow.
-- Do not commit, push, or create branches unless asked. Never commit generated files (`docs/_build`, `coverage.xml`,
-  `.coverage`, `dist`).
+
+## Handoff between agents
+
+- Keep a `HANDOFF.md` in the root of your worktree (it is git-ignored, never commit it).
+- If it exists when you start, read it first and continue from there.
+- Update it after each meaningful step and before you stop for any reason (finished, blocked, usage or rate
+  limit): goal, what is done, what is open, decisions made and why, commands/tests run with results, next step.
+- If you learn something that holds for the whole repository (e.g., a test needs `ffmpeg`), propose an addition to
+  `AGENTS.md` in your final report instead of editing it.
+
+## Git and pull requests
+
+- Work only on your own feature branch (in a worktree). Never commit to, push to, or rebase `main`.
+- Commit in logical chunks with imperative commit messages.
+- Push your branch and open a pull request only when told to. Then use `git push -u origin <branch>` and
+  `gh pr create --draft`; the PR description lists what changed and why, tests run with results, and open questions.
+- Never merge PRs, mark them ready for review, force-push to shared branches, or delete remote branches.
+- Never commit generated files (`docs/_build`, `coverage.xml`, `.coverage`, `dist`) or `HANDOFF.md`.
