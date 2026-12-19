@@ -1418,6 +1418,30 @@ class TestSaliva:
                 data_out[saliva_type],
             )
 
+    @pytest.mark.parametrize("multi", [False, True])
+    def test_standard_features_keep_index_group_cols_order(self, multi):
+        index = pd.MultiIndex.from_product([["s1", "s2"], range(4)], names=["subject", "sample"])
+        data_in = pd.DataFrame({"cortisol": [1.0, 2.0, 3.0, 4.0, 11.0, 12.0, 13.0, 14.0]}, index=index)
+        data_in["amylase"] = 2 * data_in["cortisol"]
+        data_in["condition"] = ["b"] * 4 + ["a"] * 4
+        data_in = data_in.set_index("condition", append=True)
+        group_cols = ["condition", "subject"]
+        saliva_type = ["cortisol", "amylase"] if multi else "cortisol"
+        if not multi:
+            data_in = data_in[["cortisol"]]
+        data_out = saliva.standard_features(data_in, saliva_type=saliva_type, group_cols=group_cols)
+        if not multi:
+            data_out = {"cortisol": data_out}
+        expected_factor = {"cortisol": 1, "amylase": 2}
+        for name, out in data_out.items():
+            expected = {("s1", "b"): 2.5 * expected_factor[name], ("s2", "a"): 12.5 * expected_factor[name]}
+            assert out[f"{name}_mean"].to_dict() == expected
+
+    def test_standard_features_keep_index_group_cols_not_one_to_one(self):
+        data_in = saliva_group_col(include_condition=True)
+        with pytest.raises(DataFrameTransformationError):
+            saliva.standard_features(data_in, saliva_type="cortisol", group_cols=["condition"])
+
     @pytest.mark.parametrize(
         ("include_condition", "include_day", "expected_index_levels"),
         [
