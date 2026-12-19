@@ -29,6 +29,8 @@
 
 ### Bugfixes
 
+- `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
+  list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
