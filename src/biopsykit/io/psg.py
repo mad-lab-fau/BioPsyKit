@@ -1,18 +1,10 @@
 """Module for importing data recorded by a PSG system (expects .edf files)."""
 
-import time
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
-try:
-    import mne
-except ImportError as e:
-    raise ImportError(
-        "The 'mne' package is required to read edf data files. "
-        "Please install it using 'pip install mne' or 'poetry add mne'."
-    ) from e
-
+import numpy as np
 import pandas as pd
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
@@ -22,7 +14,15 @@ __all__ = ["PSGDataset"]
 
 
 class PSGDataset:
-    """Class for loading and processing PSG data."""
+    """Load PSG recordings and expose consistent elapsed/absolute time coordinates.
+
+    Aware timestamps retain their instant; naive timestamps are interpreted in ``tz`` (UTC if None).
+    Numeric input indices denote sample counters; TimedeltaIndex values denote elapsed time. DatetimeIndex
+    values carry absolute times. Channels can be combined only at a common sampling rate. A missing start
+    time permits relative time output; absolute output requires an absolute index or a recording start.
+    Epoch IDs are zero-based half-open 30-second intervals relative to the first recording sample.
+    MNE is imported only when reading EDF files.
+    """
 
     def __init__(
         self,
@@ -34,13 +34,19 @@ class PSGDataset:
         self._data = data_dict
         for name, data in data_dict.items():
             setattr(self, name, data)
-        for _, sampling_rate in sampling_rate_dict.items():
-            setattr(self, "sampling_rate", sampling_rate)
-        setattr(self, "channels", list(self._data.keys()))
+        for name, sampling_rate in sampling_rate_dict.items():
+            setattr(self, f"sampling_rate_hz_{name}", sampling_rate)
+        self.channels = list(self._data)
         self._sampling_rate = sampling_rate_dict
-        self._start_time_datetime = pd.Timestamp(start_time)
-        self._start_time_unix = int(time.mktime(start_time.timetuple()))
         self._tz = tz
+        rates = set(sampling_rate_dict.values())
+        self.sampling_rate = next(iter(rates)) if len(rates) == 1 else None
+        start = None if start_time is None else pd.Timestamp(start_time)
+        if start is not None:
+            start = start.tz_localize(tz or "UTC") if start.tzinfo is None else start
+            start = start.tz_convert("UTC")
+        self._start_time_datetime = start
+        self._start_time_unix = None if start is None else start.timestamp()
 
     @classmethod
     def from_edf_file(
@@ -65,6 +71,7 @@ class PSGDataset:
         PSGDataset : New Dataset instance
 
         """
+        path = Path(path)
         if path.is_dir():
             data_dict, fs, start_time = cls.load_data_folder(path, datastreams)
         else:
@@ -73,7 +80,7 @@ class PSGDataset:
         return cls(data_dict=data_dict, sampling_rate_dict={"sampling_rate": fs}, start_time=start_time, tz=tz)
 
     @property
-    def start_time_unix(self) -> pd.Timestamp | None:
+    def start_time_unix(self) -> float | None:
         """Start time of the recording in UTC time."""
         return self._start_time_unix
 
@@ -105,6 +112,8 @@ class PSGDataset:
         pd.DataFrame: Combined data as pandas DataFrame with respective index
 
         """
+        if self.sampling_rate is None:
+            raise ValueError("All channels must have the same sampling rate before combining them.")
         # get datastreams from dict
         datastreams = self._data.keys()
         data = [self._data[datastream] for datastream in datastreams]
@@ -260,6 +269,10 @@ class PSGDataset:
         _assert_file_extension(path, ".edf")
 
         # load data from edf file
+        try:
+            import mne  # noqa: PLC0415
+        except ImportError as error:
+            raise ImportError("EDF loading requires the 'biopsykit[mne]' extra.") from error
         edf = mne.io.read_raw_edf(path)
 
         # get sampling rate
@@ -270,27 +283,21 @@ class PSGDataset:
     @classmethod
     def _create_dt_index(cls, starttime, times_array):
         """Create a datetime index from the start time and the times array."""
-        starttime_s = starttime.timestamp()
-        # add start time to array of timestamps
-        times_array = times_array + starttime_s
-        # convert to datetime
-        datetime_index = pd.to_datetime(times_array, unit="s")
-        # generate epochs from datetime index
-        epochs, start_time = cls._generate_epochs(datetime_index)
-        return datetime_index, epochs, start_time
+        if starttime is None:
+            index = pd.to_timedelta(times_array, unit="s")
+            epochs, _ = cls._generate_epochs(index)
+            return index, epochs, None
+        start = pd.Timestamp(starttime)
+        start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+        index = start + pd.to_timedelta(times_array, unit="s")
+        epochs, _ = cls._generate_epochs(index)
+        return index, epochs, start
 
     @classmethod
     def _generate_epochs(cls, datetime_index):
-        """Generate epochs from a datetime index."""
-        start_time = datetime_index[0]
-        # round to 30 second epochs
-        epochs_30s = datetime_index.round("30s")
-
-        epochs_clear = (epochs_30s - start_time).total_seconds()
-
-        epochs_clear = epochs_clear / 30
-        epochs = epochs_clear.astype(int)
-        return epochs, start_time
+        start = datetime_index[0]
+        elapsed = (datetime_index - start).total_seconds()
+        return np.floor(elapsed / 30).astype(int), start
 
     def _add_index(self, data: pd.DataFrame, index: str) -> pd.DataFrame:
         index_names = {
@@ -300,28 +307,34 @@ class PSGDataset:
             "utc_datetime": "date",
             "local_datetime": f"date ({self.timezone})",
         }
-        if index and index not in index_names:
-            raise ValueError(f"Supplied value for index ({index}) is not allowed. Allowed values: {index_names.keys()}")
-        index_name = index_names[index]
-        data.index.name = index_name
+        if index not in index_names:
+            raise ValueError(f"Unsupported index {index!r}; expected one of {list(index_names)}.")
+        data = data.copy(deep=True)
         if index is None:
-            data = data.reset_index(drop=True)
-            data.index.name = index_name
+            data.index = pd.RangeIndex(len(data), name=index_names[index])
             return data
-        if index == "utc_datetime":
-            data.index = data.index.tz_localize(self.timezone).tz_convert("UTC")
-            return data
+        if isinstance(data.index, pd.DatetimeIndex):
+            absolute = data.index
+            if absolute.tz is None:
+                absolute = absolute.tz_localize(self.timezone or "UTC")
+            absolute = absolute.tz_convert("UTC")
+            origin = self.start_time_datetime if self.start_time_datetime is not None else absolute[0]
+            relative = absolute - origin
+        else:
+            if isinstance(data.index, pd.TimedeltaIndex):
+                relative = data.index
+            else:
+                relative = pd.to_timedelta(data.index.to_numpy(dtype=float) / self.sampling_rate, unit="s")
+            absolute = None if self.start_time_datetime is None else self.start_time_datetime + relative
         if index == "time":
-            data.index = data.index - self.start_time_datetime
-            data.index = data.index.total_seconds()
+            data.index = pd.Index(relative.total_seconds(), name=index_names[index])
             return data
+        if absolute is None:
+            raise ValueError("No recording start time available for an absolute time index.")
         if index == "utc":
-            # convert counter to utc timestamps i seconds
-            data = data.reset_index(drop=True)
-            data.index.astype("int64")
-            data.index += self.start_time_unix
-            return data
-        if index == "local_datetime":
-            data.index = data.index.tz_localize(self.timezone)
-            return data
+            data.index = pd.Index(absolute.as_unit("ns").asi8 / 1e9, name=index_names[index])
+        elif index == "local_datetime":
+            data.index = absolute.tz_convert(self.timezone or "UTC").rename(index_names[index])
+        else:
+            data.index = absolute.rename(index_names[index])
         return data
