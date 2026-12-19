@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test_lint:
 
@@ -15,24 +19,23 @@ jobs:
         python-version: ["3.10", "3.11"]
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Install uv and Python
-      uses: astral-sh/setup-uv@v5
+      uses: astral-sh/setup-uv@v10.4.2
       with:
-        version: "0.6.2"
+        version: "0.14.0"
         enable-cache: true
         cache-dependency-glob: "uv.lock"
         python-version: ${{ matrix.python-version }}
     - name: Install the project
-      run: uv sync --all-extras --dev
+      run: uv sync --locked --all-extras --dev
     - name: Linting
       run: uv run poe ci_check
     - name: Testing
-      if: ${{ matrix.python-version == '3.10' }}
       run: uv run poe test
     - name: "Upload coverage to Codecov"
       if: ${{ matrix.python-version == '3.10' }}
-      uses: codecov/codecov-action@v5
+      uses: codecov/codecov-action@v7
       with:
         fail_ci_if_error: true
         token: ${{ secrets.CODECOV_TOKEN }}
