@@ -41,8 +41,8 @@
 
 ### Changes
 
-- `biopsykit`: **Python 3.13 and newer are no longer installable.** `requires-python` changes from `>=3.10,<4.0` to
-  `>=3.10,<3.13`; supported versions are Python 3.10-3.12.
+- `biopsykit`: **This BioPsyKit release cannot be installed on Python 3.13 or newer** (`requires-python` changed from
+  `>=3.10,<4.0` to `>=3.10,<3.13`). Supported versions are Python 3.10-3.12.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
   Matplotlib >=3.9, SciPy >=1.13, scikit-learn >=1.5).
 - `biopsykit.signals.ecg.event_extraction`: With NeuroKit 0.2.13, `QPeakExtractionMartinez2004Neurokit` detects a
