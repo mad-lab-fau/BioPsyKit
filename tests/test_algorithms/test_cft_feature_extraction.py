@@ -143,7 +143,17 @@ def test_zero_length_baseline_uses_first_exposure_beat_or_raises(error_handling)
     else:
         with warnings.catch_warnings(record=True) as caught:
             result = algorithm.extract(data).output_.iloc[0]
-        assert not caught
+        # The CFT policy controls domain warnings. NumPy >= 2.5 additionally emits a known deprecation for generic
+        # timedelta units; only that specific warning is tolerated so that any other warning still fails the test.
+        unexpected = [
+            warning
+            for warning in caught
+            if not (
+                issubclass(warning.category, DeprecationWarning)
+                and "'generic' unit for NumPy timedelta is deprecated" in str(warning.message)
+            )
+        ]
+        assert not unexpected
         assert result["baseline_hr"] == pytest.approx(100.0)
 
 

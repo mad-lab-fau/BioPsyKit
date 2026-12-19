@@ -273,12 +273,15 @@ print(pipeline_permuter.metric_summary())
 
 ## Installation
 
-``BioPsyKit`` supports Python 3.10–3.12 with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip. 
+``BioPsyKit`` supports Python 3.10–3.12 with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip.
 
 Installation from [PyPi](https://pypi.org/): 
 ```bash
 pip install biopsykit
 ```
+
+The default ECG pipeline does not require `ts2vg`. Install it separately when selecting a NeuroKit
+visibility-graph detector, for example with `pip install ts2vg`.
 
 Installation from [PyPi](https://pypi.org/) with extras 
 (e.g., `mne` to directly install all required dependencies for EEG and PSG data): 

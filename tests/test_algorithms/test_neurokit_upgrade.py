@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from biopsykit.signals.ecg.event_extraction import QPeakExtractionMartinez2004Neurokit
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
@@ -33,5 +34,7 @@ def test_frequency_hrv_runs_without_injecting_a_numpy_alias():
     points = pd.DataFrame({"r_peak_sample": samples})
     result = HrvExtraction("frequency").extract(rpeaks=points, sampling_rate_hz=1000).hrv_extracted_
     assert not result.empty
-    assert np.isfinite(result["HRV_HF"].iloc[0])
+    # Reference values from the dependency audit (NumPy 2.5.4, NeuroKit 0.2.13) for this exact synthetic input.
+    assert result["HRV_HF"].iloc[0] == pytest.approx(5.609277150112332e-07, rel=1e-6)
+    assert result["HRV_LFHF"].iloc[0] == pytest.approx(402.1727250528795, rel=1e-6)
     assert getattr(np, "trapz", None) is original_trapz
