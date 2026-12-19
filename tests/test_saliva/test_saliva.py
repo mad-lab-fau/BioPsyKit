@@ -1403,6 +1403,45 @@ class TestSaliva:
                 data_out[saliva_type],
             )
 
+    @pytest.mark.parametrize("group_cols", [["subject"], "subject"])
+    def test_standard_features_multi_saliva_types_group_cols(self, group_cols):
+        data_in = saliva_group_col(include_condition=True)
+        data_in["amylase"] = data_in["cortisol"] * 2
+        data_out = saliva.standard_features(
+            data_in, saliva_type=["cortisol", "amylase"], group_cols=group_cols, keep_index=False
+        )
+        for saliva_type in ["cortisol", "amylase"]:
+            assert_frame_equal(
+                saliva.standard_features(
+                    data_in[[saliva_type]], saliva_type=saliva_type, group_cols=group_cols, keep_index=False
+                ),
+                data_out[saliva_type],
+            )
+
+    @pytest.mark.parametrize("multi", [False, True])
+    def test_standard_features_keep_index_group_cols_order(self, multi):
+        index = pd.MultiIndex.from_product([["s1", "s2"], range(4)], names=["subject", "sample"])
+        data_in = pd.DataFrame({"cortisol": [1.0, 2.0, 3.0, 4.0, 11.0, 12.0, 13.0, 14.0]}, index=index)
+        data_in["amylase"] = 2 * data_in["cortisol"]
+        data_in["condition"] = ["b"] * 4 + ["a"] * 4
+        data_in = data_in.set_index("condition", append=True)
+        group_cols = ["condition", "subject"]
+        saliva_type = ["cortisol", "amylase"] if multi else "cortisol"
+        if not multi:
+            data_in = data_in[["cortisol"]]
+        data_out = saliva.standard_features(data_in, saliva_type=saliva_type, group_cols=group_cols)
+        if not multi:
+            data_out = {"cortisol": data_out}
+        expected_factor = {"cortisol": 1, "amylase": 2}
+        for name, out in data_out.items():
+            expected = {("s1", "b"): 2.5 * expected_factor[name], ("s2", "a"): 12.5 * expected_factor[name]}
+            assert out[f"{name}_mean"].to_dict() == expected
+
+    def test_standard_features_keep_index_group_cols_not_one_to_one(self):
+        data_in = saliva_group_col(include_condition=True)
+        with pytest.raises(DataFrameTransformationError):
+            saliva.standard_features(data_in, saliva_type="cortisol", group_cols=["condition"])
+
     @pytest.mark.parametrize(
         ("include_condition", "include_day", "expected_index_levels"),
         [
@@ -1516,5 +1555,27 @@ class TestSaliva:
             data_test = data_in[[saliva_type, "time"]] if include_time else data_in[[saliva_type]]
             assert_frame_equal(
                 saliva.mean_se(data_test, saliva_type=saliva_type),
+                data_out[saliva_type],
+            )
+
+    def test_mean_se_multi_saliva_types_group_cols_data_column(self):
+        data_in = saliva_group_col(include_condition=True).reset_index("condition")
+        data_in["amylase"] = data_in["cortisol"] * 2
+        group_cols = ["condition", "sample"]
+        data_out = saliva.mean_se(data_in, saliva_type=["cortisol", "amylase"], group_cols=group_cols)
+        for saliva_type in ["cortisol", "amylase"]:
+            assert_frame_equal(
+                saliva.mean_se(data_in[[saliva_type, "condition"]], saliva_type=saliva_type, group_cols=group_cols),
+                data_out[saliva_type],
+            )
+
+    @pytest.mark.parametrize("group_cols", [["sample"], "sample"])
+    def test_mean_se_multi_saliva_types_group_cols(self, group_cols):
+        data_in = saliva_group_col(include_condition=True)
+        data_in["amylase"] = data_in["cortisol"] * 2
+        data_out = saliva.mean_se(data_in, saliva_type=["cortisol", "amylase"], group_cols=group_cols)
+        for saliva_type in ["cortisol", "amylase"]:
+            assert_frame_equal(
+                saliva.mean_se(data_in[[saliva_type]], saliva_type=saliva_type, group_cols=group_cols),
                 data_out[saliva_type],
             )
