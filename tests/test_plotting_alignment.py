@@ -10,12 +10,20 @@ import pytest
 from biopsykit.plotting import feature_boxplot, lineplot, multi_feature_boxplot
 
 
-@pytest.mark.parametrize("order", [None, ["B", "A"], ["A", "B"], ["B"]])
-def test_lineplot_pairs_values_with_categories(order):
+@pytest.mark.parametrize(
+    ("kwargs", "expected_levels"),
+    [
+        ({}, ["A", "B"]),
+        ({"order": None}, ["A", "B"]),
+        ({"order": ["B", "A"]}, ["B", "A"]),
+        ({"order": ["A", "B"]}, ["A", "B"]),
+        ({"order": ["B"]}, ["B"]),
+    ],
+)
+def test_lineplot_pairs_values_with_categories(kwargs, expected_levels):
     data = pd.DataFrame({"phase": ["B", "B", "A", "A"], "value": [18.0, 22.0, 9.0, 11.0]})
     original = data.copy(deep=True)
-    fig, ax = lineplot(data, x="phase", y="value", order=order)
-    expected_levels = ["B", "A"] if order is None else order
+    fig, ax = lineplot(data, x="phase", y="value", **kwargs)
     expected_positions = np.arange(len(expected_levels))
     means = {"A": 10.0, "B": 20.0}
     errors = {"A": 1.0, "B": 2.0}
@@ -32,6 +40,31 @@ def test_lineplot_pairs_values_with_categories(order):
     plt.close(fig)
 
 
+@pytest.mark.parametrize("categories", [["A", "B"], ["B", "A"], ["A", "unused", "B"]])
+def test_lineplot_respects_declared_categorical_order(categories):
+    data = pd.DataFrame(
+        {
+            "phase": pd.Categorical(["B", "B", "A", "A"], categories=categories, ordered=True),
+            "value": [18.0, 22.0, 9.0, 11.0],
+        }
+    )
+    fig, ax = lineplot(data, x="phase", y="value")
+    expected_levels = [level for level in categories if level != "unused"]
+    means = {"A": 10.0, "B": 20.0}
+    np.testing.assert_allclose(ax.lines[0].get_ydata(), [means[level] for level in expected_levels])
+    assert [label.get_text() for label in ax.get_xticklabels()] == expected_levels
+    plt.close(fig)
+
+
+def test_lineplot_custom_labels_keep_default_category_mapping():
+    data = pd.DataFrame({"phase": ["B", "B", "A", "A"], "value": [18.0, 22.0, 9.0, 11.0]})
+    fig, ax = lineplot(data, x="phase", y="value", xticklabels=["Baseline", "Followup"])
+    np.testing.assert_allclose(ax.lines[0].get_xdata(), [0, 1])
+    np.testing.assert_allclose(ax.lines[0].get_ydata(), [10, 20])
+    assert [label.get_text() for label in ax.get_xticklabels()] == ["Baseline", "Followup"]
+    plt.close(fig)
+
+
 def test_numeric_lineplot_pairs_values_with_positions():
     data = pd.DataFrame({"time": [10, 10, 0, 0], "value": [20.0, 20.0, 10.0, 10.0]})
     fig, ax = lineplot(data, x="time", y="value")
@@ -42,28 +75,93 @@ def test_numeric_lineplot_pairs_values_with_positions():
     plt.close(fig)
 
 
-def test_lineplot_keeps_missing_hue_categories_aligned():
-    data = pd.DataFrame(
-        {"phase": ["B", "B", "A", "A", "B", "B"], "value": [20, 20, 10, 10, 30, 30], "group": ["one"] * 4 + ["two"] * 2}
-    )
-    fig, ax = lineplot(data, x="phase", y="value", hue="group")
-    lines = [container.lines[0] for container in ax.containers]
-    np.testing.assert_allclose(lines[0].get_xdata(), [0, 1])
-    np.testing.assert_allclose(lines[1].get_xdata(), [0.01, 1.01])
-    np.testing.assert_allclose(np.asarray(lines[0].get_ydata(), dtype=float), [20, 10])
-    np.testing.assert_allclose(np.asarray(lines[1].get_ydata(), dtype=float), [30, np.nan], equal_nan=True)
+@pytest.mark.parametrize("missing_position", [0, 2, 4])
+@pytest.mark.parametrize(
+    ("levels", "positions", "means", "labels"),
+    [([10, 10, 0, 0], [10, 0], [20, 10], ["10.0", "0.0"]), (["B", "B", "A", "A"], [0, 1], [10, 20], ["A", "B"])],
+)
+def test_lineplot_ignores_missing_x_values(missing_position, levels, positions, means, labels):
+    data = pd.DataFrame({"phase": levels, "value": [18.0, 22.0, 9.0, 11.0]})
+    missing = pd.DataFrame({"phase": [np.nan], "value": [999.0]})
+    data = pd.concat([data.iloc[:missing_position], missing, data.iloc[missing_position:]], ignore_index=True)
+    fig, ax = lineplot(data, x="phase", y="value")
+    np.testing.assert_allclose(ax.lines[0].get_xdata(), positions)
+    np.testing.assert_allclose(ax.lines[0].get_ydata(), means)
+    assert [label.get_text() for label in ax.get_xticklabels()] == labels
     plt.close(fig)
 
 
-def test_preaggregated_lineplot_uses_category_column():
+@pytest.mark.parametrize(
+    ("levels", "order"), [([], None), ([np.nan], None), (["A"], []), ([], ["A"]), (["A"], [np.nan])]
+)
+def test_lineplot_rejects_empty_x_levels(levels, order):
+    data = pd.DataFrame({"phase": levels, "value": [1.0] * len(levels)})
+    with pytest.raises(ValueError, match="No x categories to plot for 'phase'"):
+        lineplot(data, x="phase", y="value", order=order)
+
+
+@pytest.mark.parametrize("dtype", ["float64", "Float64", "Int64"])
+@pytest.mark.parametrize("categorical_hue", [False, True])
+def test_lineplot_keeps_missing_hue_categories_aligned(dtype, categorical_hue):
+    data = pd.DataFrame(
+        {
+            "phase": ["B", "B", "A", "A", "B", "B"],
+            "value": pd.Series([18, 22, 9, 11, 27, 33], dtype=dtype),
+            "group": ["one"] * 4 + ["two"] * 2,
+        }
+    )
+    if categorical_hue:
+        data["group"] = pd.Categorical(data["group"], categories=["one", "unused", "two"])
+    fig, ax = lineplot(data, x="phase", y="value", hue="group")
+    assert [container.get_label() for container in ax.containers] == ["one", "two"]
+    first, second = [container.lines for container in ax.containers]
+    np.testing.assert_allclose(first[0].get_xdata(), [0, 1])
+    np.testing.assert_allclose(second[0].get_xdata(), [0.01, 1.01])
+    np.testing.assert_allclose(first[0].get_ydata(), [10, 20])
+    np.testing.assert_allclose(second[0].get_ydata(), [np.nan, 30])
+    np.testing.assert_allclose(first[1][0].get_ydata(), [9, 18])
+    np.testing.assert_allclose(first[1][1].get_ydata(), [11, 22])
+    np.testing.assert_allclose(second[1][0].get_ydata(), [np.nan, 27])
+    np.testing.assert_allclose(second[1][1].get_ydata(), [np.nan, 33])
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"order": ["A", "B"]}])
+def test_preaggregated_lineplot_uses_category_column(kwargs):
     data = pd.DataFrame({"phase": ["B", "A"], "mean": [20.0, 10.0], "se": [0.5, 0.3]})
-    fig, ax = lineplot(data, x="phase", y="mean", order=["A", "B"])
+    fig, ax = lineplot(data, x="phase", y="mean", **kwargs)
     line, (lower, upper), _ = ax.containers[0].lines
     np.testing.assert_allclose(line.get_xdata(), [0, 1])
     np.testing.assert_allclose(line.get_ydata(orig=False), [10, 20])
     np.testing.assert_allclose(lower.get_ydata(orig=False), [9.7, 19.5])
     np.testing.assert_allclose(upper.get_ydata(orig=False), [10.3, 20.5])
     assert [label.get_text() for label in ax.get_xticklabels()] == ["A", "B"]
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("mean_dtype", "se_dtype"),
+    [("Float64", "Float64"), ("Int64", "Int64"), ("float64", "Float64"), ("float64", "Int64")],
+)
+def test_preaggregated_nullable_lineplot_with_missing_hue_categories(mean_dtype, se_dtype):
+    data = pd.DataFrame(
+        {
+            "phase": ["B", "A", "B"],
+            "mean": pd.Series([20, 10, 30], dtype=mean_dtype),
+            "se": pd.Series([2, 1, 3], dtype=se_dtype),
+            "group": ["one", "one", "two"],
+        }
+    )
+    fig, ax = lineplot(data, x="phase", y="mean", hue="group")
+    first, second = [container.lines for container in ax.containers]
+    np.testing.assert_allclose(first[0].get_xdata(), [0, 1])
+    np.testing.assert_allclose(second[0].get_xdata(), [0.01, 1.01])
+    np.testing.assert_allclose(first[0].get_ydata(), [10, 20])
+    np.testing.assert_allclose(second[0].get_ydata(), [np.nan, 30])
+    np.testing.assert_allclose(first[1][0].get_ydata(), [9, 18])
+    np.testing.assert_allclose(first[1][1].get_ydata(), [11, 22])
+    np.testing.assert_allclose(second[1][0].get_ydata(), [np.nan, 27])
+    np.testing.assert_allclose(second[1][1].get_ydata(), [np.nan, 33])
     plt.close(fig)
 
 
@@ -80,18 +178,66 @@ def test_multi_feature_boxplot_returns_axes_list(features):
     plt.close(fig)
 
 
-@pytest.mark.parametrize("multiple", [False, True])
-def test_plotting_does_not_consume_callers_statistics_configuration(multiple):
+@pytest.mark.parametrize("as_list", [False, True])
+def test_multi_feature_boxplot_reuses_supplied_axes(as_list):
+    data = pd.DataFrame(
+        {"feature": ["first"] * 4 + ["second"] * 4, "value": range(8), "phase": ["A", "A", "B", "B"] * 2}
+    ).set_index("feature", append=True)
+    fig, axs = plt.subplots(ncols=2)
+    if as_list:
+        axs = axs.tolist()
+    result_fig, result_axs = multi_feature_boxplot(
+        data, x="phase", y="value", features=["first", "second"], group="feature", axs=axs
+    )
+    assert result_fig is fig
+    assert result_axs is axs
+    assert all(ax.patches for ax in axs)
+    plt.close(fig)
+
+
+def test_single_feature_boxplot_reuses_statistics_configuration():
     data = pd.DataFrame({"feature": ["value"] * 4, "value": [1, 2, 3, 4], "phase": ["A", "A", "B", "B"]}).set_index(
         "feature", append=True
     )
-    stats = {"pairs": [], "pvalues": []}
+    stats = {"pairs": [("A", "B")], "pvalues": [0.02], "verbose": 0}
     original = deepcopy(stats)
-    if multiple:
-        fig, _ = multi_feature_boxplot(
-            data, x="phase", y="value", features=["value"], group="feature", stats_kwargs=stats
+    for _ in range(2):
+        fig, ax = feature_boxplot(data, x="phase", y="value", stats_kwargs=stats)
+        fig.canvas.draw()
+        assert [text.get_text() for text in ax.texts] == ["*"]
+        assert stats == original
+        plt.close(fig)
+
+
+def test_multi_feature_boxplot_reuses_nested_statistics_configuration():
+    data = pd.DataFrame(
+        {
+            "feature": ["first"] * 8 + ["second"] * 8,
+            "value": range(16),
+            "phase": (["A"] * 4 + ["B"] * 4) * 2,
+            "condition": ["control", "control", "treatment", "treatment"] * 4,
+        }
+    ).set_index("feature", append=True)
+    stats = {
+        "pairs": {
+            "first": [(("A", "control"), ("A", "treatment"))],
+            "second": [(("B", "control"), ("B", "treatment"))],
+        },
+        "pvalues": {"first": [0.0005], "second": [0.02]},
+        "verbose": 0,
+    }
+    original = deepcopy(stats)
+    for _ in range(2):
+        fig, axs = multi_feature_boxplot(
+            data,
+            x="phase",
+            y="value",
+            features=["first", "second"],
+            group="feature",
+            hue="condition",
+            stats_kwargs=stats,
         )
-    else:
-        fig, _ = feature_boxplot(data, x="phase", y="value", stats_kwargs=stats)
-    assert stats == original
-    plt.close(fig)
+        fig.canvas.draw()
+        assert [[text.get_text() for text in ax.texts] for ax in axs] == [["***"], ["*"]]
+        assert stats == original
+        plt.close(fig)

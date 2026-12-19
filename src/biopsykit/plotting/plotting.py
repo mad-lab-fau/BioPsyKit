@@ -62,7 +62,8 @@ def lineplot(
         * ``xticklabels``: List of labels for ticks of x axis. If not specified ``order`` is taken as tick labels.
           If ``order`` is not specified tick labels are inferred from x values.
         * ``ylim``: y-axis limits.
-        * ``order``: list specifying the order of categorical values along the x axis.
+        * ``order``: list specifying the order of categorical values along the x axis. By default, string categories
+          are sorted, categorical data follow their declared order, and numeric x values retain their input order.
         * ``hue_order``: list specifying the order of processing and plotting for categorical levels
           of the ``hue`` semantic.
         * ``marker``: string or list of strings to specify marker style.
@@ -106,7 +107,8 @@ def lineplot(
     if style is None:
         style = hue
 
-    data = data.reset_index()
+    data = data.reset_index().dropna(subset=[x])
+    x_levels = _get_lineplot_levels(data, x, order)
 
     fig, ax = _plot_get_fig_ax(**kwargs)
 
@@ -115,14 +117,13 @@ def lineplot(
 
     marker, linestyle = _get_styles(data, style, hue, marker, linestyle)
 
-    grouped = dict(tuple(data.groupby(hue))) if hue is not None else {y: data}
+    grouped = dict(tuple(data.groupby(hue, observed=True))) if hue is not None else {y: data}
 
     if hue_order is not None:
         # reorder group dictionary
         grouped = {key: grouped[key] for key in hue_order}
 
     # generate x axis
-    x_levels = list(order) if order is not None else list(data[x].unique())
     x_vals = np.asarray(x_levels)
     if all(isinstance(value, str) for value in x_levels):
         x_vals = np.arange(len(x_levels))
@@ -140,8 +141,8 @@ def lineplot(
 
         ax.errorbar(
             x=x_vals + multi_x_offset * span + x_offset * i,
-            y=m_se["mean"],
-            yerr=m_se["se"].values,
+            y=m_se["mean"].to_numpy(dtype=float, na_value=np.nan),
+            yerr=m_se["se"].to_numpy(dtype=float, na_value=np.nan),
             marker=m,
             linestyle=ls,
             color=c,
@@ -149,7 +150,7 @@ def lineplot(
             **err_kws,
         )
 
-    _lineplot_style_axis(data, x, y, x_vals, x_levels, **kwargs)
+    _lineplot_style_axis(x, y, x_vals, x_levels, **kwargs)
 
     if show_legend:
         _set_legend_errorbar(**kwargs)
@@ -159,15 +160,28 @@ def lineplot(
     return fig, ax
 
 
-def _lineplot_style_axis(data: pd.DataFrame, x: str, y: str, x_vals: np.ndarray, order: str, ax: plt.Axes, **kwargs):
+def _get_lineplot_levels(data: pd.DataFrame, x: str, order: Sequence | None) -> list:
+    if order is not None:
+        levels = pd.Index(order).dropna().tolist()
+    elif (
+        isinstance(data[x].dtype, pd.CategoricalDtype)
+        or pd.api.types.is_object_dtype(data[x].dtype)
+        or pd.api.types.is_string_dtype(data[x].dtype)
+    ):
+        levels = data.groupby(x, observed=True).size().index.tolist()
+    else:
+        levels = list(data[x].unique())
+    if data.empty or not levels:
+        raise ValueError(f"No x categories to plot for '{x}'.")
+    return levels
+
+
+def _lineplot_style_axis(x: str, y: str, x_vals: np.ndarray, order: Sequence, ax: plt.Axes, **kwargs):
     xlabel = kwargs.get("xlabel", x)
     ylabel = kwargs.get("ylabel", y)
     ylim = kwargs.get("ylim")
 
-    if order is None:
-        xticklabels = kwargs.get("xticklabels", data.groupby([x]).groups.keys())
-    else:
-        xticklabels = kwargs.get("xticklabels", order)
+    xticklabels = kwargs.get("xticklabels", order)
 
     ax.set_xticks(x_vals)
     ax.set_xticklabels(xticklabels)
@@ -645,7 +659,7 @@ def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, order: Sequence[str]) -
         m_se = data.set_index(x)[["mean", "se"]]
     else:
         # Each call already receives one hue group; reindexing one x index also inserts missing categories.
-        m_se = data.groupby(x)[y].agg(["mean", se])
+        m_se = data.groupby(x, observed=True)[y].agg(["mean", se])
     if order is not None:
         m_se = m_se.reindex(order)
     return m_se

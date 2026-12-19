@@ -30,8 +30,10 @@
 ### Bugfixes
 
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
-  orders, preaggregated data, and hue groups with missing categories. Copy caller-provided statistics configuration
-  before using it in boxplots.
+  orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
+  default string and categorical ordering, drop missing x values, and raise a descriptive error when no x categories
+  are available. Ignore unused categorical hue levels. Copy caller-provided statistics configuration before using it
+  in boxplots.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
@@ -51,6 +53,8 @@
 
 - `biopsykit.plotting`: `multi_feature_boxplot` returns a list of axes when creating subplots, including a one-element
   list for a single feature. Previously, a single feature raised an error and multiple features returned a NumPy array.
+  This also applies to the `saliva_multi_feature_boxplot` wrappers in `biopsykit.protocols.plotting` and `BaseProtocol`.
+  Use `np.asarray(axs)` if NumPy array methods or attributes are needed. Caller-supplied axes are returned by identity.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
   (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
