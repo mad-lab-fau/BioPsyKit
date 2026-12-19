@@ -333,8 +333,8 @@ default              Run the default pipeline, consisting of formatting, linting
 
 * Always run `uv sync` with `--all-extras --group dev`. A plain `uv sync` removes the extras from the environment.
 
-* In order to use jupyter notebooks with the project, additionally install the `notebooks` dependency group
-(`uv sync --all-extras --group dev --group notebooks`) and register a new IPython
+* In order to use jupyter notebooks with the project, additionally install the `notebooks` dependency group (`ipykernel`, `ipympl`;
+JupyterLab is not included) (`uv sync --all-extras --group dev --group notebooks`) and register a new IPython
 kernel associated with the venv of the project (`uv run poe register_ipykernel`). 
 When creating a notebook, make to sure to select this kernel (top right corner of the notebook).
 

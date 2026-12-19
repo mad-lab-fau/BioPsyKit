@@ -71,6 +71,9 @@
   runs.
 - Release workflow: Build with `uv build` on the Python version from `.python-version`, drop the unneeded dependency
   installation, and link the correct PyPI project.
+- Docs: Slim the opt-in `notebooks` dependency group to `ipykernel` and `ipympl` (drop `jupyterlab` and the explicit
+  `ipython`). The docs build already executes the example notebooks with the `docs` group, because `docs/conf.py`
+  switches `%matplotlib widget` to `inline`.
 
 ## Version 0.14.0 - September 30, 2026
 ### New Features

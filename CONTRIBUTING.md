@@ -262,7 +262,7 @@ You can instruct Pycharm to automatically reload modules upon changing by adding
 #### Jupyter Lab/Notebooks
 
 The opt-in `notebooks` dependency group includes everything needed to run the example notebooks (`ipykernel`,
-`ipython`, `jupyterlab`, `ipympl`). To make the project environment available as a Jupyter kernel, run:
+`ipympl`). JupyterLab is not included; install it separately if you want it. To make the project environment available as a Jupyter kernel, run:
 
 ```bash
 uv sync --all-extras --group dev --group notebooks
