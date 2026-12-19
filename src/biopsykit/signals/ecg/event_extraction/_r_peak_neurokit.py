@@ -7,7 +7,6 @@ from typing_extensions import Self
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, CanHandleMissingEventsMixin
 from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction
-from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import EcgRawDataFrame, is_ecg_raw_dataframe
 
 __all__ = ["RPeakExtractionNeurokit"]
@@ -64,7 +63,9 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         self.__dict__.pop("ecg_processed_", None)
         self._check_valid_missing_handling()
         is_ecg_raw_dataframe(ecg)
-        ecg = sanitize_input_dataframe_1d(ecg, column="ecg").iloc[:, 0]
+        if len(ecg.columns) > 1:
+            raise ValueError("Dataframe must have only one column to be converted to a Series!")
+        ecg = ecg["ecg"]
 
         try:
             if len(ecg) < 2:
@@ -102,7 +103,7 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
     def _set_empty_results(self, ecg: pd.Series) -> None:
         self.points_ = pd.DataFrame(
             {
-                "r_peak_time": pd.Series(ecg.index[:0]),
+                "r_peak_time": pd.Series(dtype=ecg.index.dtype),
                 "r_peak_sample": pd.Series(dtype="int64"),
                 "rr_interval_ms": pd.Series(dtype="float64"),
                 "r_peak_quality": pd.Series(dtype="float64"),
