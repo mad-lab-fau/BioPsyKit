@@ -140,7 +140,7 @@ It will act as a `develop` branch for just this feature.
 
 ### Project Setup with uv
 
-`BioPsyKit` supports Python 3.10 and newer and uses [uv](https://docs.astral.sh/uv/) to manage Python versions,
+`BioPsyKit` supports Python 3.10–3.12 and uses [uv](https://docs.astral.sh/uv/) to manage Python versions,
 dependencies, and the virtual environment. Install uv (e.g., `brew install uv` or see the
 [installation guide](https://docs.astral.sh/uv/getting-started/installation/)), then run:
 
@@ -152,7 +152,8 @@ uv sync --all-extras --group dev
 
 This creates a `.venv` folder inside the project directory using the Python version pinned in `.python-version`
 (uv downloads it if necessary) and installs `BioPsyKit` in editable mode together with all extras and development
-dependencies. You can point your IDE to `.venv` to use this environment.
+dependencies (the `dev` group: tests, linting, task runner). The documentation and notebook tooling live in the
+opt-in `docs` and `notebooks` groups (add `--group docs` / `--group notebooks`). You can point your IDE to `.venv` to use this environment.
 
 **Always pass `--all-extras --group dev` to `uv sync`.** `uv sync` removes every package that was not requested,
 so a plain `uv sync` uninstalls the extras (e.g., `mne`) from your environment.
@@ -260,11 +261,11 @@ You can instruct Pycharm to automatically reload modules upon changing by adding
 
 #### Jupyter Lab/Notebooks
 
-The development dependencies include everything needed to run the example notebooks (`ipykernel`, `ipywidgets`,
-`ipympl`). To make the project environment available as a Jupyter kernel, run:
+The opt-in `notebooks` dependency group includes everything needed to run the example notebooks (`ipykernel`,
+`ipython`, `jupyterlab`, `ipympl`). To make the project environment available as a Jupyter kernel, run:
 
 ```bash
-uv sync --all-extras --group dev
+uv sync --all-extras --group dev --group notebooks
 uv run poe register_ipykernel
 ``` 
 

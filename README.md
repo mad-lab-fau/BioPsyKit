@@ -273,7 +273,7 @@ print(pipeline_permuter.metric_summary())
 
 ## Installation
 
-``BioPsyKit`` requires Python >=3.10. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip. 
+``BioPsyKit`` supports Python 3.10–3.12 with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip. 
 
 Installation from [PyPi](https://pypi.org/): 
 ```bash
@@ -330,11 +330,13 @@ default              Run the default pipeline, consisting of formatting, linting
 
 * Always run `uv sync` with `--all-extras --group dev`. A plain `uv sync` removes the extras from the environment.
 
-* In order to use jupyter notebooks with the project you need to register a new IPython 
+* In order to use jupyter notebooks with the project, additionally install the `notebooks` dependency group
+(`uv sync --all-extras --group dev --group notebooks`) and register a new IPython
 kernel associated with the venv of the project (`uv run poe register_ipykernel`). 
 When creating a notebook, make to sure to select this kernel (top right corner of the notebook).
 
-* In order to build the documentation, you need to additionally install [pandoc](https://pandoc.org/installing.html).
+* In order to build the documentation, you need to additionally install the `docs` dependency group
+(`uv sync --all-extras --group dev --group docs`) and [pandoc](https://pandoc.org/installing.html).
 ----
 
 See the [Contributing Guidelines](https://biopsykit.readthedocs.io/en/latest/source/contributing/CONTRIBUTING.html) for further information.

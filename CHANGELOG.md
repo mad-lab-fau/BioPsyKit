@@ -39,6 +39,22 @@
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
 
+### Changes
+
+- Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
+  Matplotlib >=3.9, SciPy >=1.13, scikit-learn >=1.5). BioPsyKit declares Python 3.10-3.12. The ECG reference for the
+  NeuroKit DWT Q-peak extractor now contains a Q-peak for the terminal heartbeat (sample 9572, previously missing);
+  all other reference points are unchanged. Frequency HRV runs without any global NumPy alias.
+- Raise runtime dependency floors to match current APIs and backend requirements. Declare directly used `packaging`,
+  `pytz`, `typing-extensions`, the Jinja2 backend needed for table/LaTeX export, and PyWavelets (imported by NeuroKit
+  for ECG delineation).
+- Remove the unused mandatory `ts2vg` dependency. Users selecting NeuroKit's optional visibility-graph detectors must
+  install `ts2vg` separately; the default BioPsyKit pipeline does not use it.
+- Separate the development dependencies into `dev` (tests, Ruff, Poe), `test`, `docs`, and `notebooks` groups; the
+  `docs` and `notebooks` groups are opt-in. Update pytest, coverage, and Poe ranges, and remove unused `toml`,
+  `memory_profiler`, `coverage-badge`, `sphinx_issues`, and `ipywidgets` development dependencies. Keep numpydoc
+  available for tpcp's pytest plugin. Read the Docs installs the `docs` group from the lock file.
+
 ## Version 0.14.0 - September 30, 2026
 ### New Features
 - `biopsykit.signals.icg.event_extraction`: Added `BPointExtractionAbelStuehler2026`, a machine-learning-based
