@@ -71,6 +71,9 @@
   runs.
 - Release workflow: Build with `uv build` on the Python version from `.python-version`, drop the unneeded dependency
   installation, and link the correct PyPI project.
+- CI: Add Python 3.12 and 3.13 to the test matrix (Codecov upload remains on Python 3.10 only).
+- `biopsykit`: Run `poe` tasks with the simple executor, so they use the active environment instead of wrapping each
+  task in `uv run`, which created a new `.venv` when started from a git worktree.
 - Docs: Slim the opt-in `notebooks` dependency group to `ipykernel` and `ipympl` (drop `jupyterlab` and the explicit
   `ipython`). The docs build already executes the example notebooks with the `docs` group, because `docs/conf.py`
   switches `%matplotlib widget` to `inline`.
