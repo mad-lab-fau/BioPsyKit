@@ -1,6 +1,7 @@
 """Module containing several advanced plotting functions."""
 
 from collections.abc import Sequence
+from copy import deepcopy
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -96,7 +97,7 @@ def lineplot(
     """
     x_offset = kwargs.get("x_offset", 0.01)
     multi_x_offset = kwargs.get("multi_x_offset", 0)
-    order = kwargs.get("order")
+    order = kwargs.pop("order", None)
     marker = kwargs.get("marker")
     linestyle = kwargs.get("linestyle")
     hue_order = kwargs.get("hue_order")
@@ -121,15 +122,16 @@ def lineplot(
         grouped = {key: grouped[key] for key in hue_order}
 
     # generate x axis
-    x_vals = data[x].unique()
-    if all(isinstance(x, str) for x in x_vals):
-        x_vals = np.arange(0, len(x_vals))
+    x_levels = list(order) if order is not None else list(data[x].unique())
+    x_vals = np.asarray(x_levels)
+    if all(isinstance(value, str) for value in x_levels):
+        x_vals = np.arange(len(x_levels))
     span = x_vals[-1] - x_vals[0]
     x_offset = span * x_offset
 
     # iterate through groups
     for i, (key, df) in enumerate(grouped.items()):
-        m_se = _get_df_lineplot(df, x, y, hue, order)
+        m_se = _get_df_lineplot(df, x, y, x_levels)
 
         err_kws = kwargs.get("err_kws", {})
         m = marker[i] if marker is not None else None
@@ -147,7 +149,7 @@ def lineplot(
             **err_kws,
         )
 
-    _lineplot_style_axis(data, x, y, x_vals, order, **kwargs)
+    _lineplot_style_axis(data, x, y, x_vals, x_levels, **kwargs)
 
     if show_legend:
         _set_legend_errorbar(**kwargs)
@@ -232,7 +234,7 @@ def stacked_barchart(data: pd.DataFrame, **kwargs) -> tuple[plt.Figure, plt.Axes
     return fig, ax
 
 
-def feature_boxplot(  # noqa: C901
+def feature_boxplot(
     data: pd.DataFrame,
     x: str | None = None,
     y: str | None = None,
@@ -323,8 +325,7 @@ def feature_boxplot(  # noqa: C901
     fig, ax = _plot_get_fig_ax(**kwargs)
     kwargs.update({"ax": ax})
 
-    if stats_kwargs is None:
-        stats_kwargs = {}
+    stats_kwargs = deepcopy(stats_kwargs) if stats_kwargs is not None else {}
 
     ylabel = kwargs.pop("ylabel", None)
     xticklabels = kwargs.pop("xticklabels", None)
@@ -503,8 +504,7 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
     axs: list[plt.Axes] = kwargs.pop("axs", kwargs.pop("ax", None))
     fig, axs = _plot_get_fig_ax_list(features, axs, **kwargs)
 
-    if stats_kwargs is None:
-        stats_kwargs = {}
+    stats_kwargs = deepcopy(stats_kwargs) if stats_kwargs is not None else {}
 
     dict_box_pairs = stats_kwargs.pop("pairs", stats_kwargs.pop("box_pairs", None))
     dict_pvals = stats_kwargs.pop("pvalues", None)
@@ -640,14 +640,14 @@ def _sanitize_palette(data: pd.DataFrame, palette: str | Sequence[str] | None, h
     return palette
 
 
-def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, hue: str, order: Sequence[str]) -> pd.DataFrame:
+def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, order: Sequence[str]) -> pd.DataFrame:
     if "mean" in data.columns and "se" in data.columns:
-        m_se = data
+        m_se = data.set_index(x)[["mean", "se"]]
     else:
-        group_cols = [x] if hue is None else [x, hue]
-        m_se = data[[*group_cols, y]].groupby(group_cols).agg(["mean", se])[y]
+        # Each call already receives one hue group; reindexing one x index also inserts missing categories.
+        m_se = data.groupby(x)[y].agg(["mean", se])
     if order is not None:
-        m_se = m_se.reindex(order, level=0)
+        m_se = m_se.reindex(order)
     return m_se
 
 
@@ -820,7 +820,8 @@ def _plot_get_fig_ax_list(
 ) -> tuple[plt.Figure, list[plt.Axes]]:
     figsize = kwargs.get("figsize")
     if axs is None:
-        fig, axs = plt.subplots(figsize=figsize, ncols=len(features))
+        fig, axs = plt.subplots(figsize=figsize, ncols=len(features), squeeze=False)
+        axs = axs.ravel().tolist()
     else:
         fig = axs[0].get_figure()
     return fig, axs
