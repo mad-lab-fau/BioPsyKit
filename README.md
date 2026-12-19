@@ -273,7 +273,7 @@ print(pipeline_permuter.metric_summary())
 
 ## Installation
 
-``BioPsyKit`` supports Python 3.10–3.12 with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip.
+``BioPsyKit`` supports Python 3.10 and newer (tested on 3.10 and 3.13) with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip.
 
 Installation from [PyPi](https://pypi.org/): 
 ```bash

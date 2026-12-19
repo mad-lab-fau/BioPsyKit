@@ -140,7 +140,7 @@ It will act as a `develop` branch for just this feature.
 
 ### Project Setup with uv
 
-`BioPsyKit` supports Python 3.10–3.12 and uses [uv](https://docs.astral.sh/uv/) to manage Python versions,
+`BioPsyKit` supports Python 3.10 and newer and uses [uv](https://docs.astral.sh/uv/) to manage Python versions,
 dependencies, and the virtual environment. Install uv (e.g., `brew install uv` or see the
 [installation guide](https://docs.astral.sh/uv/getting-started/installation/)), then run:
 

@@ -12,7 +12,7 @@ authors = [
     { name = "Janis Zenkner", email = "janis.zenkner@fau.de" },
     { name = "Luca Abel", email = "luca.abel@fau.de" },
 ]
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.10,<4.0"
 readme = "README.md"
 license = "MIT"
 dependencies = [
