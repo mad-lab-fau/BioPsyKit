@@ -597,7 +597,7 @@ def ads_l(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -
     assessed, motivational, cognitive, somatic, and motor/interactional complaints.
 
     .. note::
-        This implementation assumes a score range of [0, 4].
+        This implementation assumes a score range of [0, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -1585,7 +1585,7 @@ def purpose_life(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = 
     Higher scores indicate greater purpose in life.
 
     .. note::
-        This implementation assumes a score range of [0, 4].
+        This implementation assumes a score range of [1, 5].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -3091,7 +3091,7 @@ def sss(
     * Community Ladder (``Community``): [2]
 
     .. note::
-        This implementation assumes a score range of [0, 10].
+        This implementation assumes a score range of [1, 10].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4471,7 +4471,7 @@ def idq_pre_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = 
     """Compute the **Pre-Scan Imaging Distress Questionnaire** (IDQ_PRE).
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [1, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4527,7 +4527,7 @@ def idq_post_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None =
     """Compute the **Post-Scan Imaging Distress Questionnaire** (IDQ_POST).
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [1, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4824,7 +4824,7 @@ def abi_ms(
     * Vigilance - Specific Factor 4 (``VIG_4``): [26, 29, 30, 32]
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [1, 2].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4925,7 +4925,7 @@ def asi(
     * Cognitive Concerns (Bedenken Kognitiv - ``BKO``): [2, 5, 10]
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [0, 4].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -5090,7 +5090,7 @@ def phq(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> 
     The PHQ-9 is a measure for depression.
 
     .. note::
-        This implementation assumes a score range of [1, 4].
+        This implementation assumes a score range of [0, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -5573,7 +5573,7 @@ def sop(
     * Pessimism (``P``): [2, 6]
 
     .. note::
-        This implementation assumes a score range of [1, 4].
+        This implementation assumes a score range of [1, 6].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -6101,7 +6101,7 @@ def sssq(
     * Community Ladder (``Community``): [2]
 
     .. note::
-        This implementation assumes a score range of [0, 10].
+        This implementation assumes a score range of [1, 5].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
