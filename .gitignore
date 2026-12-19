@@ -42,9 +42,6 @@ __pycache__/
 
 # C extensions
 *.so
-*.cfg
-!.isort.cfg
-!setup.cfg
 *.orig
 *.log
 *.pot
