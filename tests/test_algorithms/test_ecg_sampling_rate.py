@@ -124,6 +124,7 @@ def test_real_biopac_datapoint_runs_with_ecg_stream_rate():
     datapoint = BiopacDataset({"ecg": ecg, "acc": pd.DataFrame({"acc_x": [0.0]})}, {"ecg": 1000, "acc": 100})
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False)
     assert pipeline.safe_run(datapoint) is pipeline
+    assert len(pipeline.rpeaks_) > 3
     assert not hasattr(pipeline.r_peak_algo, "points_")
     pd.testing.assert_frame_equal(datapoint.ecg, original, check_exact=True)
 
