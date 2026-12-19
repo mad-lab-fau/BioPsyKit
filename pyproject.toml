@@ -92,6 +92,11 @@ include = ["src/biopsykit"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.poe]
+# Run tasks in the environment poe was started from. The default ("auto") picks the uv executor because of
+# uv.lock, which wraps tasks in `uv run` and creates/syncs a new `.venv` (e.g., in git worktrees).
+executor = { type = "simple" }
+
 [tool.poe.tasks]
 _format = "ruff format ."
 _auto_fix = "ruff check . --fix-only --show-fixes --exit-zero"
