@@ -6,14 +6,20 @@ questionnaires, protocols, statistics). Source code lives in `src/biopsykit`, te
 
 ## Environment
 
-- Use the existing project environment in `.venv` (Python version pinned in `.python-version`, all extras and the
-  `dev` group installed). Do not create new virtual environments, conda environments, or tox/nox environments, and do
-  not use `pip install`.
+- Use the existing project environment in `.venv` (Python version pinned in `.python-version`). It is synced with
+  `uv sync --all-extras --all-groups`, which installs all extras (e.g., `mne`) and the `dev`, `test`, `docs`, and
+  `notebooks` groups. Do not create new virtual environments, conda environments, or tox/nox environments, and do not
+  use `pip install`. Exception: create a separate env only if the user explicitly approves it, and only inside a
+  worktree (e.g., to test another Python version or a dependency change). Delete it afterwards and never commit it.
 - Run every tool through uv without syncing: `uv run --no-sync <command>`.
-- Never run a plain `uv sync`: it removes the extras (e.g., `mne`) from the environment. If dependencies really have
-  to change, ask first, then edit `pyproject.toml` (or use `uv add`) and run
-  `uv sync --all-extras --group dev` so the lock file and environment stay consistent.
+- Never run a plain `uv sync` or `uv sync --group dev` alone: they remove extras and the docs/notebook tooling from the
+  environment. If dependencies really have to change, ask first, then edit `pyproject.toml` (or use `uv add`), run
+  `uv lock`, and sync the main checkout with `uv sync --all-extras --all-groups`. Never sync the shared venv from a
+  worktree. Verify the lock with `uv lock --check` (add `--no-config` if a user-level uv config interferes).
 - Do not run `uv lock --upgrade` or bump dependency bounds unless the task asks for it.
+- Dependency groups: `dev` (includes `test`, plus Ruff and Poe), `test`, `docs` (Sphinx toolchain and `ipykernel`), and
+  `notebooks` (kernel dependencies only: `ipykernel`, `ipympl`; JupyterLab is not included).
+- Supported Python versions are 3.10 to 3.13; CI tests all of them.
 
 ### Git worktrees
 
@@ -24,6 +30,13 @@ the worktree's sources first on the import path, otherwise the editable install 
 PYTHONPATH="$PWD/src" /Users/richer/Documents/PhD/Code_Repositories/BioPsyKit/BioPsyKit/.venv/bin/python -m pytest tests/<path>
 ```
 
+`poe` tasks run in the active environment (simple executor), so they work the same way. Put the main venv first on
+`PATH`, otherwise a different `ruff` or `pytest` may be picked up:
+
+```bash
+PATH=/Users/richer/Documents/PhD/Code_Repositories/BioPsyKit/BioPsyKit/.venv/bin:$PATH PYTHONPATH="$PWD/src" poe ci_check
+```
+
 ## Commands
 
 - Targeted tests first: `uv run --no-sync pytest tests/<file_or_folder>`
@@ -31,7 +44,8 @@ PYTHONPATH="$PWD/src" /Users/richer/Documents/PhD/Code_Repositories/BioPsyKit/Bi
 - Format and apply safe lint fixes: `uv run --no-sync poe format`
 - Lint: `uv run --no-sync poe lint`
 - Same checks as CI: `uv run --no-sync poe ci_check`
-- Docs: `uv run --no-sync poe docs` (needs `pandoc`)
+- Docs: `uv run --no-sync poe docs` (needs `pandoc`). `docs/conf.py` rewrites `%matplotlib widget` to `inline` for
+  the docs build, so the docs do not need `ipympl`.
 
 Before finishing a task, run the relevant tests and `poe ci_check`, and report what you ran and the result.
 
