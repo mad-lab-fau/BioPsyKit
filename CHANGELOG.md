@@ -47,8 +47,7 @@
 ### Changes
 
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
-  (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI currently runs Python 3.10 and 3.11, and Python 3.12 is resolved in the
-  lock file but has not been run.
+  (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
   Matplotlib >=3.9, SciPy >=1.13, scikit-learn >=1.5).
 - `biopsykit.signals.ecg.event_extraction`: With NeuroKit 0.2.13, `QPeakExtractionMartinez2004Neurokit` detects a
@@ -67,10 +66,15 @@
 ### Internal Changes
 
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
-  releases. Run tests on Python 3.10 and 3.11, install with `uv sync --locked`, and cancel superseded
-  runs.
+  releases. Run tests on Python 3.10, 3.11, 3.12, and 3.13 (Codecov upload on 3.10 only), install with
+  `uv sync --locked`, and cancel superseded runs.
 - Release workflow: Build with `uv build` on the Python version from `.python-version`, drop the unneeded dependency
   installation, and link the correct PyPI project.
+- `biopsykit`: Run `poe` tasks with the simple executor, so they use the active environment instead of wrapping each
+  task in `uv run`, which created a new `.venv` when started from a git worktree.
+- Docs: Slim the opt-in `notebooks` dependency group to `ipykernel` and `ipympl` (drop `jupyterlab` and the explicit
+  `ipython`). The docs build already executes the example notebooks with the `docs` group, because `docs/conf.py`
+  switches `%matplotlib widget` to `inline`.
 
 ## Version 0.14.0 - September 30, 2026
 ### New Features

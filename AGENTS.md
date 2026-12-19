@@ -6,23 +6,41 @@ questionnaires, protocols, statistics). Source code lives in `src/biopsykit`, te
 
 ## Environment
 
-- Use the existing project environment in `.venv` (Python version pinned in `.python-version`, all extras and the
-  `dev` group installed). Do not create new virtual environments, conda environments, or tox/nox environments, and do
-  not use `pip install`.
-- Run every tool through uv without syncing: `uv run --no-sync <command>`.
-- Never run a plain `uv sync`: it removes the extras (e.g., `mne`) from the environment. If dependencies really have
-  to change, ask first, then edit `pyproject.toml` (or use `uv add`) and run
-  `uv sync --all-extras --group dev` so the lock file and environment stay consistent.
+- Use the existing project environment in `.venv` (Python version pinned in `.python-version`). It is synced with
+  `uv sync --all-extras --all-groups`, which installs all extras (e.g., `mne`) and the `dev`, `test`, `docs`, and
+  `notebooks` groups. Do not create new virtual environments, conda environments, or tox/nox environments, and do not
+  use `pip install`. Exception: create a separate env only if the user explicitly approves it, and only inside a
+  worktree (e.g., to test another Python version or a dependency change). Delete it afterwards and never commit it.
+- Run every tool through uv without syncing: `uv run --no-sync <command>`. Worktrees are the exception (see below).
+- Never run a plain `uv sync` or `uv sync --group dev` alone: they remove extras and the docs/notebook tooling from the
+  environment. If dependencies really have to change, ask first, then edit `pyproject.toml` (or use `uv add`), run
+  `uv lock`, and sync the main checkout with `uv sync --all-extras --all-groups`. Never sync the shared venv from a
+  worktree. Verify the lock with `uv lock --check` (add `--no-config` if a user-level uv config interferes).
 - Do not run `uv lock --upgrade` or bump dependency bounds unless the task asks for it.
+- Dependency groups: `dev` (includes `test`, plus Ruff and Poe), `test`, `docs` (Sphinx toolchain and `ipykernel`), and
+  `notebooks` (kernel dependencies only: `ipykernel`, `ipympl`; JupyterLab is not included).
+- Supported Python versions: `requires-python >=3.10`. CI tests 3.10, 3.11, 3.12, and 3.13.
 
 ### Git worktrees
 
-A git worktree has no `.venv` of its own. Do not let uv create one there. Use the main checkout's environment and put
-the worktree's sources first on the import path, otherwise the editable install imports the main checkout's code:
+A git worktree has no `.venv` of its own. Do not let uv create one there (unless the user approved a temporary env).
+Instead of `uv run --no-sync`, use the main checkout's environment and put the worktree's sources first on the import
+path, otherwise the editable install imports the main checkout's code:
 
 ```bash
-PYTHONPATH="$PWD/src" /Users/richer/Documents/PhD/Code_Repositories/BioPsyKit/BioPsyKit/.venv/bin/python -m pytest tests/<path>
+MAIN=/Users/richer/Documents/PhD/Code_Repositories/BioPsyKit/BioPsyKit
+PYTHONPATH="$PWD/src" $MAIN/.venv/bin/python -m pytest tests/<path>
 ```
+
+`poe` tasks run in the active environment (simple executor), so they work the same way. Put the main venv first on
+`PATH`, otherwise a different `ruff` or `pytest` may be picked up:
+
+```bash
+PATH=$MAIN/.venv/bin:$PATH PYTHONPATH="$PWD/src" poe ci_check
+```
+
+Explicit uv commands can still create a `.venv` in a worktree. Use `UV_NO_SYNC=1` for version bumps (`poe version`
+calls `uv version`) and `uv add --no-sync` (or edit `pyproject.toml` and run `uv lock`) for dependency changes.
 
 ## Commands
 
@@ -31,7 +49,8 @@ PYTHONPATH="$PWD/src" /Users/richer/Documents/PhD/Code_Repositories/BioPsyKit/Bi
 - Format and apply safe lint fixes: `uv run --no-sync poe format`
 - Lint: `uv run --no-sync poe lint`
 - Same checks as CI: `uv run --no-sync poe ci_check`
-- Docs: `uv run --no-sync poe docs` (needs `pandoc`)
+- Docs: `uv run --no-sync poe docs` (needs `pandoc`). `docs/conf.py` rewrites `%matplotlib widget` to `inline` for
+  the docs build, so the docs do not need `ipympl`.
 
 Before finishing a task, run the relevant tests and `poe ci_check`, and report what you ran and the result.
 
