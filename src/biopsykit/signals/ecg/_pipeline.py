@@ -2,6 +2,7 @@ import math
 from numbers import Real
 from typing import ClassVar, Protocol, get_args
 
+import numpy as np
 import pandas as pd
 from tpcp import Parameter, Pipeline
 from typing_extensions import Self
@@ -42,8 +43,15 @@ class EcgDatapoint(Protocol):
         Finite positive sampling rate of the ECG stream in Hz.
     """
 
-    ecg: pd.DataFrame
-    sampling_rate_hz: float
+    @property
+    def ecg(self) -> pd.DataFrame:
+        """ECG recording to process."""
+        ...
+
+    @property
+    def sampling_rate_hz(self) -> float:
+        """Finite positive sampling rate of the ECG stream in Hz."""
+        ...
 
 
 class EcgProcessingPipeline(Pipeline):
@@ -176,8 +184,9 @@ class EcgProcessingPipeline(Pipeline):
             One ECG recording with ``ecg`` and ``sampling_rate_hz`` attributes. Sampling-rate attributes
             are checked in order: ``sampling_rate_hz``, ``sampling_rate_hz_ecg`` (BIOPAC/Fibion),
             ``sampling_rate_ecg``, ``fs``, and ``sampling_rate``. Missing attributes and ``None`` values
-            are skipped. All supplied aliases must be finite positive real numbers and agree with
-            each other. Rates of other streams such as ``sampling_rate_hz_acc`` are ignored.
+            are skipped. All supplied aliases must be real numbers representable as finite positive floats
+            and agree with each other. Booleans, dates and durations are invalid rates. Rates of other streams
+            such as ``sampling_rate_hz_acc`` are ignored.
 
         Returns
         -------
@@ -272,18 +281,28 @@ class EcgProcessingPipeline(Pipeline):
         """Resolve ECG rate aliases without masking missing values or conflicting metadata."""
         aliases = ("sampling_rate_hz", "sampling_rate_hz_ecg", "sampling_rate_ecg", "fs", "sampling_rate")
         rates = {}
+        sampling_rate = None
         for alias in aliases:
             value = getattr(datapoint, alias, None)
             if value is None:
                 continue
-            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value <= 0:
-                raise EcgProcessingError(f"Invalid ECG sampling rate in '{alias}': expected a finite positive number.")
+            message = f"Invalid ECG sampling rate in '{alias}': expected a finite positive real number in Hz."
+            if not isinstance(value, Real) or isinstance(value, (bool, np.bool_, np.datetime64, np.timedelta64)):
+                raise EcgProcessingError(message)
+            try:
+                rate = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise EcgProcessingError(message) from exc
+            if not math.isfinite(rate) or rate <= 0:
+                raise EcgProcessingError(message)
+            if sampling_rate is None:
+                sampling_rate = rate
             rates[alias] = value
-        if not rates:
+        if sampling_rate is None:
             raise EcgProcessingError(f"No valid ECG sampling rate found. Tried: {aliases}.")
         if len(set(rates.values())) > 1:
             raise EcgProcessingError(f"Conflicting ECG sampling rate attributes: {rates}.")
-        return float(next(iter(rates.values())))
+        return sampling_rate
 
     @staticmethod
     def _run_hrv(rpeaks, sampling_rate, correction, extraction):

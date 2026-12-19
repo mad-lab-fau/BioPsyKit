@@ -20,6 +20,13 @@
 - `EcgProcessingPipeline`: Read the final annotated ECG from `ecg_processed_`. `ecg_clean_` now contains preprocessing
   output, and `rpeaks_hrv_` exposes the peaks used for HRV. Failed runs clear prior results.
   ([#67](https://github.com/mad-lab-fau/BioPsyKit/pull/67))
+- `biopsykit.signals.ecg`: Added the public structural `EcgDatapoint` protocol (`ecg`, `sampling_rate_hz`).
+  `EcgProcessingPipeline.run` previously used the first present attribute in the order `fs`, `sampling_rate`,
+  `sampling_rate_hz`, `sampling_rate_ecg`. It now checks `sampling_rate_hz`, `sampling_rate_hz_ecg` (BIOPAC/Fibion),
+  `sampling_rate_ecg`, `fs`, `sampling_rate` in that order, skipping missing and `None` values and ignoring other
+  stream rates. All supplied aliases must agree and contain real numbers representable as finite positive floats
+  (excluding booleans, dates and durations). Missing, invalid or conflicting ECG rates raise `EcgProcessingError`
+  before preprocessing. Remove or reconcile conflicting attributes and prefer `sampling_rate_hz` for ECG recordings.
 - `compute_sleep_endpoints()` supports variable epoch lengths and reports durations in minutes. Bed intervals and
   bouts now have exclusive ends. Add one epoch to legacy inclusive bed ends. `total_sleep_duration` spans first to
   last sleep, and sleep efficiency uses time in bed.
@@ -46,12 +53,6 @@
 
 ### Changes
 
-- `biopsykit.signals.ecg`: Added the public structural `EcgDatapoint` protocol (`ecg`, `sampling_rate_hz`).
-  `EcgProcessingPipeline.run` previously used the first present attribute in the order `fs`, `sampling_rate`,
-  `sampling_rate_hz`, `sampling_rate_ecg`. It now checks `sampling_rate_hz`, `sampling_rate_hz_ecg` (BIOPAC/Fibion),
-  `sampling_rate_ecg`, `fs`, `sampling_rate` in that order, skipping missing and `None` values and ignoring other
-  stream rates. All supplied aliases must agree and contain finite positive real numbers (excluding booleans).
-  Missing, invalid or conflicting ECG rates raise `EcgProcessingError` before preprocessing.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
   (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
