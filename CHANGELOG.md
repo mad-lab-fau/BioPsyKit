@@ -39,6 +39,14 @@
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
 
+### Internal Changes
+
+- CI: Pin uv to 0.12.9 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
+  releases. Run the tests on all supported Python versions, install with `uv sync --locked`, and cancel superseded
+  runs.
+- Release workflow: Build with `uv build` on the Python version from `.python-version`, drop the unneeded dependency
+  installation, and link the correct PyPI project.
+
 ## Version 0.14.0 - September 30, 2026
 ### New Features
 - `biopsykit.signals.icg.event_extraction`: Added `BPointExtractionAbelStuehler2026`, a machine-learning-based
