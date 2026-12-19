@@ -135,6 +135,7 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
 
         # get the c_point locations from the c_points dataframe
         c_points = c_points["c_point_sample"]
+        previous_c_point = c_points.shift(1)
 
         # Calculate the second- and third-derivative of the ICG-signal
         second_der = np.gradient(icg)
@@ -142,8 +143,8 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
 
         for idx, data in heartbeats.iloc[1:].iterrows():
             # Get the C-Point location at the current heartbeat id
-            c_point = c_points[idx]
-            prev_c_point = c_points[idx - 1]
+            c_point = c_points.loc[idx]
+            prev_c_point = previous_c_point.loc[idx]
 
             # check if the current or the previous C-Point contain NaN. If this is the case, set the b_point to NaN
             if pd.isna(c_point) or pd.isna(prev_c_point):
