@@ -18,7 +18,7 @@ license = "MIT"
 dependencies = [
     "numpy>=1.26,<2",
     "pandas>=2,<3",
-    "matplotlib<3.9",
+    "matplotlib>=3.6,<4",
     "seaborn>=0,<1",
     "neurokit2>=0,<0.2.11",
     "pingouin>=0.5.2,<0.6",
@@ -42,11 +42,6 @@ dependencies = [
 
 [project.optional-dependencies]
 mne = ["mne>=1.2.1,<2"]
-jupyter = [
-    "IPython>=7,<8",
-    "ipympl>=0.9,<0.10",
-    "ipywidgets>=8,<9",
-]
 
 [project.urls]
 Homepage = "https://github.com/mad-lab-fau/biopsykit"
@@ -54,11 +49,12 @@ Repository = "https://github.com/mad-lab-fau/biopsykit"
 
 [dependency-groups]
 dev = [
-    "black>=25",
     "poethepoet>=0.10.0,<0.11",
     "pytest>=6,<7",
     "pytest-cov>=2,<3",
     "ipykernel>=6,<7",
+    "ipympl>=0.9,<0.10",
+    "ipywidgets>=8,<9",
     "ruff>=0,<1",
     "sphinx>=5,<6",
     "numpydoc>=1,<2",
@@ -86,41 +82,19 @@ include = ["src/biopsykit"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.black]
-line-length = 120
-target-version = ['py310']
-exclude = '''
-(
-  /(
-      \.eggs         # exclude a few common directories in the
-    | \.git          # root of the project
-    | \.hg
-    | \.mypy_cache
-    | \.tox
-    | \.venv
-    | _build
-    | docs
-    | build
-    | dist
-    | \.virtual_documents
-    | \.ipynb_checkpoints
-  )/
-)
-'''
-
 [tool.poe.tasks]
 _format = "ruff format ."
 _auto_fix = "ruff check . --fix-only --show-fixes --exit-zero"
 _auto_fix_unsafe = "ruff check . --fix-only --show-fixes --exit-zero --unsafe-fixes"
-format = ["_auto_fix", "_format"]
+format = { sequence = ["_auto_fix", "_format"], help = "Format all files and apply automatic lint fixes using ruff." }
 format_unsafe = ["_auto_fix_unsafe", "_format"]
 lint = { cmd = "ruff check src --fix", help = "Lint all files with ruff." }
 _lint_ci = "ruff check src --output-format=github"
 _check_format = "ruff format . --check"
 ci_check = { sequence = ["_check_format", "_lint_ci"], help = "Check all potential format and linting issues." }
-test = {cmd = "pytest --cov=biopsykit -cov-report=term-missing --cov-report=xml", help = "Run Pytest with coverage." }
-docs = {"script" = "_tasks:task_docs"}
-version = { "script" = "_tasks:task_update_version" }
+test = {cmd = "pytest --cov=biopsykit --cov-report=term-missing --cov-report=xml", help = "Run Pytest with coverage." }
+docs = { "script" = "_tasks:task_docs", help = "Build the html docs using Sphinx." }
+version = { "script" = "_tasks:task_update_version", help = "Bump the version in pyproject.toml and biopsykit.__init__." }
 register_ipykernel = { cmd = "python -m ipykernel install --user --name biopsykit --display-name biopsykit", help = "Add a new jupyter kernel for the project." }
 remove_ipykernel = { cmd = "jupyter kernelspec uninstall biopsykit", help = "Remove the project specific jupyter kernel."}
 default = {sequence = ["format", "lint", "test"], help = "Run the default pipeline, consisting of formatting, linting, and testing."}
