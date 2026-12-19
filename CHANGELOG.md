@@ -41,8 +41,8 @@
 
 ### Internal Changes
 
-- CI: Pin uv to 0.12.9 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
-  releases. Run the tests on all supported Python versions, install with `uv sync --locked`, and cancel superseded
+- CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
+  releases. Run tests on Python 3.10 and 3.11, install with `uv sync --locked`, and cancel superseded
   runs.
 - Release workflow: Build with `uv build` on the Python version from `.python-version`, drop the unneeded dependency
   installation, and link the correct PyPI project.

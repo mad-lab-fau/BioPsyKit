@@ -23,7 +23,7 @@ jobs:
     - name: Install uv and Python
       uses: astral-sh/setup-uv@v10.4.2
       with:
-        version: "0.12.9"
+        version: "0.14.0"
         enable-cache: true
         cache-dependency-glob: "uv.lock"
         python-version: ${{ matrix.python-version }}
