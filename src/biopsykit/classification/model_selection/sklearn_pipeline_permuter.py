@@ -1,6 +1,8 @@
 """Module for systematically evaluating different combinations of sklearn pipelines."""
 
+import ast
 import functools
+import numbers
 import pickle
 import re
 from collections.abc import Sequence
@@ -28,6 +30,84 @@ from biopsykit.utils._datatype_validation_helper import _assert_file_extension
 from biopsykit.utils._types_internal import path_t, str_t
 
 __all__ = ["SklearnPipelinePermuter"]
+
+
+def _canonical_value(value: Any) -> Any:  # noqa: C901, PLR0911
+    """Convert a hyperparameter value into a hashable, order-independent representation."""
+    if value is None:
+        return ("none",)
+    if isinstance(value, bool | np.bool_):
+        return ("bool", bool(value))
+    if isinstance(value, numbers.Integral):
+        # int and float are distinct hyperparameters (e.g., max_features=1 vs. 1.0), so keep the kind
+        return ("int", int(value))
+    if isinstance(value, float | np.floating):
+        value = float(value)
+        return ("nan",) if value != value else ("float", value)  # noqa: PLR0124
+    if isinstance(value, str | bytes):
+        return (type(value).__name__, value)
+    if isinstance(value, dict):
+        items = sorted(((_canonical_value(k), _canonical_value(v)) for k, v in value.items()), key=repr)
+        return ("dict", tuple(items))
+    if isinstance(value, list | tuple):
+        return (type(value).__name__, tuple(_canonical_value(v) for v in value))
+    if isinstance(value, set | frozenset):
+        return ("set", tuple(sorted((_canonical_value(v) for v in value), key=repr)))
+    if isinstance(value, np.ndarray):
+        return ("array", value.shape, _canonical_value(value.tolist()))
+    if isinstance(value, BaseEstimator):
+        return (
+            "estimator",
+            type(value).__module__,
+            type(value).__qualname__,
+            _canonical_value(value.get_params(deep=False)),
+        )
+    if isinstance(value, type) or (callable(value) and hasattr(value, "__qualname__")):
+        return ("callable", getattr(value, "__module__", None), value.__qualname__)
+    try:
+        hash(value)
+    except TypeError:
+        # unknown unhashable object: only the very same object is the same candidate (never conflate by repr)
+        return ("id", type(value).__qualname__, id(value))
+    return ("hashable", type(value).__module__, type(value).__qualname__, value)
+
+
+def _candidate_key(params: Any) -> Any:
+    """Return a hashable identity of one hyperparameter candidate (the ``params`` entry of ``cv_results_``)."""
+    if isinstance(params, str):
+        # candidates read from csv files are stored as the string representation of the dictionary
+        try:
+            params = ast.literal_eval(params)
+        except (ValueError, SyntaxError):
+            return ("raw", " ".join(params.split()))
+    return _canonical_value(params)
+
+
+def _assign_candidate_ids(results: pd.DataFrame) -> pd.DataFrame:
+    """Re-number ``parameter_combination_id`` so that it identifies the actual hyperparameters of each pipeline.
+
+    Randomized searches can draw different candidates (in a different order) in each outer fold, so the row position
+    of ``cv_results_`` is not a valid identity. The ids are assigned per pipeline in order of first appearance
+    (outer fold, then original id), so that results of ordinary grid searches keep their ids. Candidates drawn more
+    than once in the same outer fold are reduced to their first draw. Results without a ``params`` column (e.g., from
+    legacy csv files) are returned unchanged.
+    """
+    if "params" not in results.columns:
+        return results
+    names = list(results.index.names)
+    pipeline_levels, id_level, fold_level = names[:-2], names[-2], names[-1]
+    df = results.reset_index()
+    df["_key"] = [_candidate_key(p) for p in df["params"]]
+    df["_old_id"] = df[id_level]
+    df = df.sort_values([*pipeline_levels, fold_level, "_old_id"], kind="stable")
+    new_ids = pd.Series(0, index=df.index, dtype=int)
+    for _, group in df.groupby(pipeline_levels, sort=False, dropna=False):
+        mapping: dict[Any, int] = {}
+        new_ids.loc[group.index] = [mapping.setdefault(k, len(mapping)) for k in group["_key"]]
+    df[id_level] = new_ids
+    df = df.drop_duplicates(subset=[*pipeline_levels, id_level, fold_level], keep="first")
+    df = df.drop(columns=["_key", "_old_id"]).set_index(names)
+    return df.sort_index().sort_index(axis=1)
 
 
 def _is_regression_scoring(scoring: str_t) -> bool:
@@ -512,6 +592,13 @@ class SklearnPipelinePermuter:
     def pipeline_score_results(self) -> pd.DataFrame:
         """Return parameter search results for each pipeline combination.
 
+        The index level ``parameter_combination_id`` identifies the hyperparameters of a pipeline combination across
+        all outer folds. It is assigned from the actual hyperparameters (``params`` of ``cv_results_``), not from the
+        row position, because a :class:`~sklearn.model_selection.RandomizedSearchCV` can draw different candidates in
+        a different order in each outer fold. Ids are numbered in order of first appearance, so results of a
+        :class:`~sklearn.model_selection.GridSearchCV` keep their ids. If a candidate was drawn more than once in
+        an outer fold, only its first draw is kept.
+
         Returns
         -------
         :class:`~pandas.DataFrame`
@@ -552,7 +639,8 @@ class SklearnPipelinePermuter:
         df_summary = df_summary.reorder_levels(
             [*df_summary.index.names[2:], df_summary.index.names[1], df_summary.index.names[0]]
         )
-        self.results = df_summary.sort_index().sort_index(axis=1)
+        # use the actual hyperparameters (not the row position) as identity of the parameter combination
+        self.results = _assign_candidate_ids(df_summary.sort_index().sort_index(axis=1))
         return self.results
 
     def metric_summary(self, additional_metrics: str_t | None = None, pos_label: str | None = None) -> pd.DataFrame:
@@ -679,10 +767,18 @@ class SklearnPipelinePermuter:
         -------
         :class:`~pandas.DataFrame`
             dataframe with mean score results for each pipeline combination and each parameter combination,
-            sorted by the highest mean score.
+            sorted by the highest mean score. The column ``("n_outer_folds", "count")`` contains the number of
+            distinct outer folds each candidate was evaluated in.
 
         Notes
         -----
+        Hyperparameter combinations are identified by their actual hyperparameters within each pipeline. Scores are
+        only averaged over the outer folds in which the **same** candidate was evaluated, each fold contributing
+        once (also if the candidate was drawn repeatedly). With a
+        :class:`~sklearn.model_selection.RandomizedSearchCV`, a candidate may be missing in some outer folds; its
+        mean and standard deviation then cover fewer folds, as shown by ``("n_outer_folds", "count")``.
+        Results loaded from csv files are re-identified by their ``params`` column if it is available.
+
         The pipeline with the highest "mean over the mean test scores" does not necessarily correspond to the
         best-performing pipeline as returned by
         :func:`~biopsykit.classification.model_selection.SklearnPipelinePermuter.metric_summary` or
@@ -697,21 +793,26 @@ class SklearnPipelinePermuter:
         :func:`~biopsykit.classification.model_selection.SklearnPipelinePermuter.best_estimator_summary` instead.
 
         """
-        score_results = self.pipeline_score_results()
+        score_results = _assign_candidate_ids(self.pipeline_score_results())
         cols_scoring = [col for col in score_results.columns if any(c for c in ["test", "train"] if c in col)]
-        score_summary_mean = (
-            score_results[cols_scoring]
-            .groupby(score_results.index.names[:-1])
-            .agg(["mean", "std"])
-            .sort_values(by=(f"mean_test_{self.refit}", "mean"), ascending=False)
+        group_levels = score_results.index.names[:-1]
+        score_summary_mean = score_results[cols_scoring].groupby(group_levels).agg(["mean", "std"])
+        n_folds = (
+            score_results.index.to_frame()[score_results.index.names[-1]]
+            .groupby([score_results.index.get_level_values(n) for n in group_levels])
+            .nunique()
         )
-        return score_summary_mean
+        n_folds.index.names = group_levels
+        score_summary_mean[("n_outer_folds", "count")] = n_folds.reindex(score_summary_mean.index).to_numpy()
+        return score_summary_mean.sort_values(by=(f"mean_test_{self.refit}", "mean"), ascending=False)
 
     def best_hyperparameter_pipeline(self) -> pd.DataFrame:
         """Return the evaluation results for the pipeline with the best-performing hyperparameter set.
 
         This returns the pipeline with the **unique** hyperparameter combination that achieved
-        the highest mean score over all outer folds.
+        the highest mean score over all outer folds. Only candidates that were evaluated in **every** outer fold of
+        their pipeline are considered (candidates are matched by their actual hyperparameters, pipelines are never
+        mixed).
 
         Notes
         -----
@@ -734,10 +835,41 @@ class SklearnPipelinePermuter:
         :class:`~pandas.DataFrame`
             dataframe with the evaluation results of the best pipeline over all outer folds
 
+        Raises
+        ------
+        ValueError
+            if no hyperparameter combination was evaluated with a valid score in every outer fold of its pipeline
+
         """
-        score_summary = self.pipeline_score_results()
+        score_summary = _assign_candidate_ids(self.pipeline_score_results())
         score_summary_mean = self.mean_pipeline_score_results()
-        return score_summary.loc[score_summary_mean.index[0]].dropna(how="all", axis=1)
+        pipeline_levels = list(score_summary.index.names[:-2])
+        n_total = (
+            score_summary.index.to_frame()[score_summary.index.names[-1]]
+            .groupby([score_summary.index.get_level_values(n) for n in pipeline_levels])
+            .nunique()
+        )
+        n_total.index.names = pipeline_levels
+        totals = n_total.reindex(score_summary_mean.index.droplevel(-1)).to_numpy()
+        # pandas skips NaN scores when averaging, so also require a valid refit score in every outer fold
+        refit_col = f"mean_test_{self.refit}"
+        n_valid = (
+            score_summary[refit_col]
+            .groupby([score_summary.index.get_level_values(n) for n in score_summary_mean.index.names])
+            .count()
+        )
+        n_valid.index.names = score_summary_mean.index.names
+        n_valid = n_valid.reindex(score_summary_mean.index).to_numpy()
+        is_complete = (score_summary_mean[("n_outer_folds", "count")].to_numpy() == totals) & (n_valid == totals)
+        complete = score_summary_mean[is_complete]
+        if len(complete) == 0:
+            raise ValueError(
+                "No hyperparameter combination has a valid score in every outer fold of its pipeline. "
+                "This can happen with a randomized search that draws different candidates in each outer fold. "
+                "Increase the number of sampled candidates or use `mean_pipeline_score_results()` to inspect "
+                "partially evaluated candidates."
+            )
+        return score_summary.loc[complete.index[0]].dropna(how="all", axis=1)
 
     @staticmethod
     def _check_missing_params(

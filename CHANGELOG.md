@@ -43,6 +43,13 @@
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: `parameter_combination_id` now identifies the actual
+  hyperparameters of a pipeline (int and float values are distinct), not the row position within each outer fold.
+  Randomized searches that draw different candidates per fold no longer mix parameters in
+  `mean_pipeline_score_results()` (mean/std now cover only matching candidates; new column `("n_outer_folds", "count")`)
+  and `best_hyperparameter_pipeline()` only considers candidates with a valid score in every outer fold of their
+  pipeline (otherwise `ValueError`). Repeated draws within a fold keep the first draw. Grid-search results are
+  unchanged; means, ranking and best pipeline of randomized searches may change.
 
 ### Changes
 
