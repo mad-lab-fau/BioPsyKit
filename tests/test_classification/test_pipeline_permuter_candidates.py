@@ -426,3 +426,124 @@ def test_merge_with_ambiguous_source_does_not_become_valid(tmp_path):
     merged = SklearnPipelinePermuter.merge_permuter_instances([good, bad])
     with pytest.raises(ValueError, match="cannot be identified"):
         merged.mean_pipeline_score_results()
+
+
+@pytest.mark.parametrize("precompute", [True, False])
+def test_merge_keeps_every_raw_draw(precompute):
+    p1 = _permuter({"m1": [[(A, 0.99), (A, 0.01), (B, 0.65)], [(A, 0.51), (B, 0.65)]]})
+    p2 = _permuter({"m2": [[(A, 0.2)], [(A, 0.4)]]})
+    if precompute:
+        p1.pipeline_score_results()
+        p2.pipeline_score_results()
+    merged = SklearnPipelinePermuter.merge_permuter_instances([p1, p2])
+    res = merged.results
+    assert len(res) == 7
+    assert res.groupby(level="pipeline_clf").size().to_dict() == {"m1": 5, "m2": 2}
+    summary = _mean_by_label(merged)
+    assert summary[("m1", "A")][0] == pytest.approx(0.505)
+    assert summary[("m1", "B")][0] == pytest.approx(0.65)
+    assert summary[("m2", "A")][0] == pytest.approx(0.3)
+    best = merged.best_hyperparameter_pipeline()
+    assert {p["c"] for p in best["params"]} == {"B"}
+    assert best["mean_test_accuracy"].tolist() == [0.65, 0.65]
+
+
+def test_merge_is_not_masked_by_cached_summaries():
+    p1 = _permuter({"m1": [[(A, 0.9)], [(A, 0.7)]]})
+    p2 = _permuter({"m2": [[(A, 0.1)], [(A, 0.3)]]})
+    assert len(p1.mean_pipeline_score_results()) == 1  # fills the lru_cache of the source
+    merged = SklearnPipelinePermuter.merge_permuter_instances([p1, p2])
+    assert len(merged.mean_pipeline_score_results()) == 2
+
+
+def test_csv_rows_with_unparsable_params_do_not_degrade_parsable_rows(tmp_path):
+    rows = [
+        ["m", 0, 0, 0.9, "{'c': 1}", "1.0"],  # int 1 and float 1.0 share the text "1.0" in a mixed column
+        ["m", 1, 0, 0.1, "{'c': 1.0}", "1.0"],
+        ["m", 2, 0, 0.5, "{'c': Thing()}", "thing"],
+        ["m", 0, 1, 0.3, "{'c': 1.0}", "1.0"],
+        ["m", 1, 1, 0.7, "{'c': 1}", "1.0"],
+        ["m", 2, 1, 0.5, "{'c': Thing()}", "thing"],
+    ]
+    loaded = _load_legacy(tmp_path, rows)
+    mean = loaded.mean_pipeline_score_results()
+    assert sorted(mean[("mean_test_accuracy", "mean")].tolist()) == pytest.approx([0.2, 0.5, 0.8])
+    assert loaded.best_hyperparameter_pipeline()["mean_test_accuracy"].tolist() == pytest.approx([0.9, 0.7])
+
+
+def test_csv_fallback_row_matching_parsed_text_is_rejected_but_other_pipelines_are_independent(tmp_path):
+    ambiguous = [
+        ["m", 0, 0, 0.9, "{'c': 1}", "1.0"],
+        ["m", 1, 0, 0.1, "{'c': 1.0}", "1.0"],
+        ["m", 2, 0, 0.97, "{'c': Thing()}", "1.0"],  # could be int 1 or float 1.0
+    ]
+    with pytest.raises(ValueError, match="cannot be identified"):
+        _load_legacy(tmp_path, ambiguous).mean_pipeline_score_results()
+    independent = [
+        ["m1", 0, 0, 0.9, "{'c': 1}", "1.0"],
+        ["m2", 0, 0, 0.5, "{'c': Thing()}", "1.0"],  # same text, but a different pipeline
+        ["m1", 0, 1, 0.7, "{'c': 1}", "1.0"],
+        ["m2", 0, 1, 0.5, "{'c': Thing()}", "1.0"],
+    ]
+    mean = _load_legacy(tmp_path, independent).mean_pipeline_score_results()
+    assert len(mean) == 2
+    assert set(mean[("n_outer_folds", "count")]) == {2}
+
+
+def test_exported_ambiguous_merge_is_not_trusted_after_reload(tmp_path):
+    header = ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy"]
+    bad = _load_legacy(tmp_path, [["x", 0, 0, 0.9], ["x", 0, 1, 0.8]], header)
+    bad.scoring = "accuracy"
+    good = _permuter({"m": [[(A, 0.9)], [(A, 0.7)]]})
+    merged = SklearnPipelinePermuter.merge_permuter_instances([good, bad])
+    assert "draw_position" not in merged.results.columns
+    out = tmp_path / "merged.csv"
+    merged.export_pipeline_score_results(out)
+    reloaded = SklearnPipelinePermuter.from_csv(out, num_pipeline_steps=1)
+    reloaded.refit = "accuracy"
+    with pytest.raises(ValueError, match="cannot be identified"):
+        reloaded.mean_pipeline_score_results()
+
+
+@pytest.mark.parametrize("bad_value", ["", "-1", "1.5", "x"])
+def test_invalid_draw_position_on_import_fails_closed(tmp_path, bad_value):
+    permuter = _permuter({"m": [[(A, 0.9), (B, 0.6)], [(B, 0.8), (A, 0.7)]]})
+    path = tmp_path / "res.csv"
+    permuter.export_pipeline_score_results(path)
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    df.loc[1, "draw_position"] = bad_value
+    df.to_csv(path, index=False)
+    loaded = SklearnPipelinePermuter.from_csv(path, num_pipeline_steps=1)
+    loaded.refit = "accuracy"
+    assert "draw_position" not in loaded.results.columns
+    with pytest.raises(ValueError, match="cannot be identified"):
+        loaded.best_hyperparameter_pipeline()
+
+
+def test_legacy_fitted_pickle_is_recomputed_from_raw_searches(tmp_path):
+    permuter = _permuter({"m": [[(A, 0.9), (B, 0.6)], [(B, 0.8), (A, 0.7)]]})
+    res = permuter.pipeline_score_results().reset_index()
+    names = list(permuter.results.index.names)
+    res["parameter_combination_id"] = res["draw_position"]  # positional ids of the legacy version
+    legacy = res.drop(columns="draw_position").set_index(names)
+    permuter.results = legacy  # marks the cached results as set, as in old fitted objects
+    path = tmp_path / "legacy.pkl"
+    permuter.to_pickle(path)
+    loaded = SklearnPipelinePermuter.from_pickle(path)
+    assert "draw_position" in loaded.results.columns
+    summary = _mean_by_label(loaded)
+    assert summary[("m", "A")][0] == pytest.approx(0.8)
+    assert summary[("m", "B")][0] == pytest.approx(0.7)
+
+
+def test_legacy_result_only_pickle_is_rejected(tmp_path):
+    permuter = SklearnPipelinePermuter()
+    permuter.refit = "accuracy"
+    index = pd.MultiIndex.from_tuples(
+        [("m", 0, 0), ("m", 1, 1)], names=["pipeline_clf", "parameter_combination_id", "outer_fold"]
+    )
+    permuter.results = pd.DataFrame({"mean_test_accuracy": [0.9, 0.8], "params": [A, B]}, index=index)
+    path = tmp_path / "legacy.pkl"
+    permuter.to_pickle(path)
+    with pytest.raises(ValueError, match="cannot be identified"):
+        SklearnPipelinePermuter.from_pickle(path).mean_pipeline_score_results()

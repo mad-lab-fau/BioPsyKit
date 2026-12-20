@@ -135,25 +135,48 @@ def _params_key(params: dict) -> Any:
 def _csv_candidate_keys(results: pd.DataFrame, file_path: Path) -> list[Any]:
     """Derive candidate identities of a legacy csv file, or raise ``ValueError`` if they are ambiguous.
 
-    The ``params`` column is used if every cell can be parsed. Otherwise, the raw text of the ``param_*`` columns is
-    used, which requires that every row has at least one non-empty ``param_*`` cell. Text identity cannot tell the
-    string ``"1"`` from the number ``1`` and relies on the ``repr`` of non-literal objects.
+    The parsed ``params`` cell is used wherever it can be parsed. Only rows whose ``params`` cell is missing or
+    unparsable fall back to the raw text of their ``param_*`` cells (which needs at least one non-empty cell). Text
+    cannot tell the string ``"1"`` from the number ``1`` (nor ``1`` from ``1.0`` in a mixed column) and relies on the
+    ``repr`` of non-literal objects. Therefore, a fallback row is rejected if its text equals the text of a parsed
+    row of the same pipeline, because it could belong to any of the matching candidates.
     """
     if "params" in results.columns:
         parsed = [_parse_params_text(p) for p in results["params"]]
-        if all(p is not None for p in parsed):
-            return [_params_key(p) for p in parsed]
+    else:
+        parsed = [None] * len(results)
+    if all(p is not None for p in parsed):
+        return [_params_key(p) for p in parsed]
     param_cols = [c for c in results.columns if str(c).startswith("param_")]
-    if param_cols:
-        raw = pd.read_csv(file_path, dtype=str, keep_default_na=False, usecols=param_cols)
-        keys = [frozenset((c, t) for c, t in row.items() if t != "") for _, row in raw.iterrows()]
-        if all(len(k) > 0 for k in keys):
-            return keys
-    raise ValueError(
+    error = ValueError(
         f"The hyperparameter candidates of '{file_path.name}' cannot be identified reliably because the `params` "
-        "column is missing or contains cells that cannot be parsed, and the `param_*` columns are missing or empty "
-        "for some rows. Re-export the results from a fitted permuter."
+        "cells of some rows are missing or cannot be parsed, and their `param_*` cells are not available or are "
+        "ambiguous. Re-export the results from a fitted permuter."
     )
+    if not param_cols:
+        raise error
+    raw = pd.read_csv(file_path, dtype=str, keep_default_na=False, usecols=param_cols)
+    texts = [frozenset((c, t) for c, t in row.items() if t != "") for _, row in raw.iterrows()]
+    pipelines = list(zip(*[results.index.get_level_values(n) for n in results.index.names[:-2]], strict=True))
+    parsed_texts: dict[Any, set] = {}
+    for pipe, par, txt in zip(pipelines, parsed, texts, strict=True):
+        if par is not None:
+            parsed_texts.setdefault(pipe, set()).add(txt)
+    keys = []
+    for pipe, par, txt in zip(pipelines, parsed, texts, strict=True):
+        if par is not None:
+            keys.append(_params_key(par))
+        elif len(txt) == 0 or txt in parsed_texts.get(pipe, set()):
+            raise error
+        else:
+            keys.append(("text", txt))
+    return keys
+
+
+def _valid_draw_positions(draw_position: pd.Series) -> bool:
+    """Check that every row has a non-negative integer ``draw_position``."""
+    values = pd.to_numeric(draw_position, errors="coerce")
+    return bool(values.notna().all() and (values >= 0).all() and (values == values.round()).all())
 
 
 def _assign_candidate_ids(results: pd.DataFrame, keys: Sequence[Any]) -> pd.DataFrame:
@@ -491,6 +514,13 @@ class SklearnPipelinePermuter:
             else:
                 score_summary["draw_position"] = score_summary.index.get_level_values(-2)
                 score_summary = _assign_candidate_ids(score_summary, keys)
+        elif not _valid_draw_positions(score_summary["draw_position"]):
+            # fail closed: incomplete or invalid positions must not make the stored ids trusted
+            pipeline_permuter._candidate_ids_error = (
+                f"The hyperparameter candidates of '{file_path.name}' cannot be identified reliably because the "
+                "column `draw_position` is incomplete or invalid."
+            )
+            score_summary = score_summary.drop(columns="draw_position")
         pipeline_permuter.results = score_summary
         return pipeline_permuter
 
@@ -1147,9 +1177,13 @@ class SklearnPipelinePermuter:
         with file_path.open(mode="rb") as f:
             permuter = pickle.load(f)
         results = getattr(permuter, "_results", None)
-        if results is not None and not permuter._results_set and "draw_position" not in results.columns:
-            # cached results of earlier versions use row positions as ids: recompute them from the stored searches
-            permuter.results = None
+        if results is not None and "draw_position" not in results.columns and permuter.param_searches:
+            # results of earlier versions use row positions as ids: recompute them from the stored raw searches,
+            # but only if the cached results stem from these searches (note: setting `results` marks them as set)
+            fitted = {tuple(name for _, name in key) for key in permuter.param_searches}
+            cached = set(zip(*[results.index.get_level_values(n) for n in results.index.names[:-2]], strict=True))
+            if cached == fitted:
+                permuter.results = None
         return permuter
 
     def update_permuter(
@@ -1197,15 +1231,23 @@ class SklearnPipelinePermuter:
 
     @staticmethod
     def _merge_candidate_ids(results: pd.DataFrame, sources: Sequence[Self]) -> tuple[pd.DataFrame, str | None]:
-        """Re-assign candidate ids of merged results, or return the reason why this is not possible."""
+        """Re-assign candidate ids of merged results, or return the reason why this is not possible.
+
+        If the candidates cannot be identified, ``draw_position`` is removed, so that exported results are not
+        trusted when they are loaded again.
+        """
+        generic = "The hyperparameter candidates of the merged results cannot be identified reliably."
         errors = [e for e in (getattr(s, "_candidate_ids_error", None) for s in sources) if e]
-        if errors:
-            return results, errors[0]
-        if "draw_position" not in results.columns or "params" not in results.columns:
-            return results, "The hyperparameter candidates of the merged results cannot be identified reliably."
-        params = [p if isinstance(p, dict) else _parse_params_text(p) for p in results["params"]]
-        if any(p is None for p in params):
-            return results, "The hyperparameter candidates of the merged results cannot be identified reliably."
+        error = errors[0] if errors else None
+        params = None
+        if error is None and "draw_position" in results.columns and "params" in results.columns:
+            params = [p if isinstance(p, dict) else _parse_params_text(p) for p in results["params"]]
+            if results["draw_position"].isna().any() or any(p is None for p in params):
+                params = None
+        if error is None and params is None:
+            error = generic
+        if error is not None:
+            return results.drop(columns="draw_position", errors="ignore"), error
         return _assign_candidate_ids(results, [_params_key(p) for p in params]), None
 
     @classmethod
@@ -1248,22 +1290,21 @@ class SklearnPipelinePermuter:
                     f"Cannot merge permuter instances with different refit options: {base_permuter.refit} vs. {p.refit}"
                 )
 
+            # materialize the results of both instances before the searches are merged (otherwise the results of
+            # `base_permuter` would already include the searches of `p` and rows would be duplicated or lost)
+            base_results = base_permuter.results
+            p_results = p.results
             SklearnPipelinePermuter._merge_permuter_params(base_permuter, p)
 
-            # merge results dataframes
-            results_concat = pd.concat([base_permuter.results, p.results], axis=0)
-            param_cols = list(results_concat.filter(like="param_").columns)
-            names = list(results_concat.index.names)
-            # drop duplicate parameter combinations in results (of the same pipeline and outer fold)
-            results_concat = (
-                results_concat.reset_index()
-                .drop_duplicates(subset=[*names[:-2], "outer_fold", *param_cols])
-                .set_index(names)
-            )
+            # merge results dataframes (all rows are kept, repeated draws are handled when summarizing)
+            results_concat = pd.concat([base_results, p_results], axis=0)
             # ids are only unique within each permuter, so identify the candidates of the merged results again
             results_concat, error = SklearnPipelinePermuter._merge_candidate_ids(results_concat, [base_permuter, p])
             base_permuter._candidate_ids_error = error
             base_permuter.results = results_concat
+            # results of this instance may have been cached before the merge
+            cls.pipeline_score_results.cache_clear()
+            cls.mean_pipeline_score_results.cache_clear()
 
         return base_permuter
 
