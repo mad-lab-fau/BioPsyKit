@@ -24,18 +24,82 @@
   bouts now have exclusive ends. Add one epoch to legacy inclusive bed ends. `total_sleep_duration` spans first to
   last sleep, and sleep efficiency uses time in bed.
   ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
+- For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
+  grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
 
 ### Bugfixes
 
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: Evaluate all parameter grids in one inner CV
+  search per pipeline combination, so they compete inside the inner CV and one `n_iter` budget applies per
+  combination and outer fold (not per grid). Candidates are built in pipeline step and user list order, so the candidate
+  order, and with an integer `random_state` the sampled parameters, no longer depend on Python's hash seed. Earlier
+  versions depended on it, so seeded results may differ from previous runs. Estimators with their own unseeded
+  randomness can still vary. Preserve caller configuration and limit cache cleanup to a temporary directory owned by the search.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
+- Align out-of-fold predictions by stored test positions and probability columns by the fitted model's class labels.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.
+- `biopsykit.saliva.standard_features` and `biopsykit.saliva.mean_se`: A list of `saliva_type` values now respects
+  `group_cols` (and `keep_index` for `standard_features`) like a single `saliva_type`. Before, the list form ignored them.
+- `biopsykit.saliva.standard_features`: With `keep_index=True`, the aggregated rows are now matched to the original index by
+  their grouping keys. Before, they were assigned by position, which could swap values between subjects when grouping
+  reordered the rows. A non-one-to-one mapping raises `DataFrameTransformationError`.
+- `biopsykit.saliva.auc` and `biopsykit.saliva.slope`: A list of `saliva_type` values now forwards
+  `compute_auc_post` to every analyte, so `*_auc_i_post` is no longer missing. Infinite sample times and
+  `compute_auc_post=True` without any sample time >= 0 raise a `ValueError` instead of a cryptic `IndexError` or
+  silently wrong values. Missing sample times (NaN) give NaN for `auc_i_post` instead of a silent 0.0; missing values
+  or times give NaN for the affected features.
+- Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
+  the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
-- Apply post-stressor AUC options to every saliva analyte. Reject nonfinite sample times and post-stressor AUC
-  requests without any sample at or after stressor onset.
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: `parameter_combination_id` now identifies the
+  actual hyperparameters of a pipeline (int and float values and distinct closures are different candidates), not the
+  row position within each outer fold. Randomized searches that draw different candidates per fold no longer mix
+  parameters in `mean_pipeline_score_results()`. All raw draws stay in `pipeline_score_results()`, `.results` and the
+  csv export (new column `draw_position`); repeated draws are averaged within each outer fold before the mean/std over
+  folds, and the new column `("n_outer_folds", "count")` reports the distinct fold count.
+  `best_hyperparameter_pipeline()` only considers candidates with a finite score in every outer fold of their pipeline
+  (otherwise `ValueError`) and returns one averaged row per fold. `from_csv` re-identifies legacy exports from `params`
+  (parsed without `eval`, with the `param_*` text only as a fallback for unparsable rows, which is rejected if
+  different unparsed `params` share the same text) and makes the summaries raise a `ValueError` if the candidates are
+  ambiguous (cached results without `draw_position` are rejected the same way). `merge_permuter_instances` keeps all
+  raw draws and re-identifies the merged candidates (results of invalid merges lose `draw_position` and are rejected on
+  reload; legacy fitted pickles are recomputed from their stored searches). Grid-search results are unchanged; means, ranking and best pipeline of randomized searches may change.
+
+### Changes
+
+- `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
+  (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
+- `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
+  Matplotlib >=3.9, SciPy >=1.13, scikit-learn >=1.5).
+- `biopsykit.signals.ecg.event_extraction`: With NeuroKit 0.2.13, `QPeakExtractionMartinez2004Neurokit` detects a
+  Q-peak for the terminal heartbeat of the reference ECG (sample 9572, previously missing); all other reference points
+  are unchanged. Frequency HRV runs without any global NumPy alias.
+- `biopsykit`: Raise runtime dependency floors to match current APIs and backend requirements. Declare directly used
+  `packaging`, `pytz`, `typing-extensions`, the Jinja2 backend needed for table/LaTeX export, and PyWavelets (imported
+  by NeuroKit for ECG delineation).
+- `biopsykit`: Remove the unused mandatory `ts2vg` dependency. Users selecting NeuroKit's optional visibility-graph
+  detectors must install `ts2vg` separately; the default BioPsyKit pipeline does not use it.
+- `biopsykit`: Separate the development dependencies into `dev` (tests, Ruff, Poe), `test`, `docs`, and `notebooks`
+  groups; the `docs` and `notebooks` groups are opt-in. Update pytest, coverage, and Poe ranges, and remove unused
+  `toml`, `memory_profiler`, `coverage-badge`, `sphinx_issues`, and `ipywidgets` development dependencies. Keep
+  numpydoc available for tpcp's pytest plugin. Read the Docs installs the `docs` group from the lock file.
+
+### Internal Changes
+
+- CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
+  releases. Run tests on Python 3.10, 3.11, 3.12, and 3.13 (Codecov upload on 3.10 only), install with
+  `uv sync --locked`, and cancel superseded runs.
+- Release workflow: Build with `uv build` on the Python version from `.python-version`, drop the unneeded dependency
+  installation, and link the correct PyPI project.
+- `biopsykit`: Run `poe` tasks with the simple executor, so they use the active environment instead of wrapping each
+  task in `uv run`, which created a new `.venv` when started from a git worktree.
+- Docs: Slim the opt-in `notebooks` dependency group to `ipykernel` and `ipympl` (drop `jupyterlab` and the explicit
+  `ipython`). The docs build already executes the example notebooks with the `docs` group, because `docs/conf.py`
+  switches `%matplotlib widget` to `inline`.
 
 ## Version 0.14.0 - September 30, 2026
 ### New Features

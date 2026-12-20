@@ -541,7 +541,9 @@ def standard_features(
             saliva_col = [saliva]
             if "time" in data:
                 saliva_col = [*saliva_col, "time"]
-            dict_result[saliva] = standard_features(data[saliva_col], saliva_type=saliva)
+            dict_result[saliva] = standard_features(
+                data[saliva_col], saliva_type=saliva, group_cols=group_cols, keep_index=keep_index
+            )
         return dict_result
 
     group_cols = _get_group_cols(data, group_cols, "sample", "standard_features")
@@ -561,7 +563,7 @@ def standard_features(
     )
     if keep_index:
         try:
-            out.index = data.unstack(level="sample").index
+            out = _restore_index(out, data.unstack(level="sample").index, group_cols)
         except ValueError as e:
             raise DataFrameTransformationError(
                 "DataFrame transformation failed: Unable to keep old dataframe index because index does not match with "
@@ -580,6 +582,29 @@ def standard_features(
     is_saliva_feature_dataframe(out, saliva_type)
 
     return _SalivaFeatureDataFrame(out)
+
+
+def _restore_index(out: pd.DataFrame, index: pd.Index, group_cols: Sequence[str]) -> pd.DataFrame:
+    """Assign ``index`` to the aggregated ``out`` by matching the grouping keys, not the row positions.
+
+    Raises
+    ------
+    ValueError
+        if the grouping keys do not map one-to-one to the rows of ``index``
+
+    """
+    group_cols = list(group_cols)
+    if not set(group_cols).issubset(index.names):
+        # no key to align on: fall back to the row order, which requires equal lengths
+        out.index = index
+        return out
+    keys = index.to_frame(index=False)[group_cols]
+    key_index = pd.MultiIndex.from_frame(keys) if len(group_cols) > 1 else pd.Index(keys[group_cols[0]])
+    if not key_index.is_unique or len(key_index) != len(out) or not key_index.isin(out.index).all():
+        raise ValueError("grouping keys do not map one-to-one to the original index")
+    out = out.loc[key_index]
+    out.index = index
+    return out
 
 
 def mean_se(
@@ -620,11 +645,18 @@ def mean_se(
 
     if isinstance(saliva_type, list):
         dict_result = {}
+        # group columns that are data columns (not index levels) must stay in the selection
+        group_data_cols = [
+            col for col in ([group_cols] if isinstance(group_cols, str) else group_cols or []) if col in data.columns
+        ]
         for biomarker in saliva_type:
             biomarker_cols = [biomarker]
             if "time" in data:
                 biomarker_cols = ["time", *biomarker_cols]
-            dict_result[biomarker] = mean_se(data[biomarker_cols], saliva_type=biomarker, remove_s0=remove_s0)
+            biomarker_cols = list(dict.fromkeys([*group_data_cols, *biomarker_cols]))
+            dict_result[biomarker] = mean_se(
+                data[biomarker_cols], saliva_type=biomarker, group_cols=group_cols, remove_s0=remove_s0
+            )
         return dict_result
 
     if remove_s0:

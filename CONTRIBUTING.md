@@ -72,7 +72,7 @@ As a reminder, feature branches...
 
 As soon as your new contribution to `BioPsyKit` is ready, it's time to ensure your code passes all necessary checks, 
 such as formatting, linting, building documentation, and performing tests. To run these checks more easily this project 
-uses [poethepoet](https://github.com/nat-n/poethepoet), a task runner that runs well with poetry and that provides 
+uses [poethepoet](https://github.com/nat-n/poethepoet), a task runner that provides 
 a cross-platform CLI for common tasks. More details on that are explained in a 
 [later Section](#Tools-used-in-BioPsyKit).
 
@@ -138,101 +138,78 @@ It will act as a `develop` branch for just this feature.
 
 ## Development Tools
 
-### Project Setup and Poetry
+### Project Setup with uv
 
-`BioPsyKit` only supports Python 3.7 and newer. First, install a compatible version of Python.
-If you do not want to modify your system installation of Python you can use [conda](https://docs.conda.io/en/latest/)
-or [pyenv](https://github.com/pyenv/pyenv).
-However, there are some issues with using conda.
-Please, check the [trouble shooting guide](#Troubleshooting) below.
-
-`BioPsyKit` uses [poetry](https://python-poetry.org) to manage its dependencies.
-Once you installed poetry, run the following commands to initialize a virtual env and install all development
-dependencies:
+`BioPsyKit` supports Python 3.10 and newer and uses [uv](https://docs.astral.sh/uv/) to manage Python versions,
+dependencies, and the virtual environment. Install uv (e.g., `brew install uv` or see the
+[installation guide](https://docs.astral.sh/uv/getting-started/installation/)), then run:
 
 ```bash
-poetry install
+git clone https://github.com/mad-lab-fau/BioPsyKit.git
+cd BioPsyKit
+uv sync --all-extras --group dev
 ```
-This will create a new folder called `.venv` inside your project dir.
-It contains the python interpreter and all site packages.
-You can point your IDE to this folder to use this version of Python.
-For PyCharm you can find information about this 
-[here](https://www.jetbrains.com/help/pycharm/configuring-python-interpreter.html).
 
-**In case you encounter any issues (with this command or any command below), please check the section on
- [trouble shooting](#trouble-shooting)**.
- 
+This creates a `.venv` folder inside the project directory using the Python version pinned in `.python-version`
+(uv downloads it if necessary) and installs `BioPsyKit` in editable mode together with all extras and development
+dependencies (the `dev` group: tests, linting, task runner). The documentation and notebook tooling live in the
+opt-in `docs` and `notebooks` groups (add `--group docs` / `--group notebooks`). You can point your IDE to `.venv` to use this environment.
+
+**Always pass `--all-extras --group dev` to `uv sync`.** `uv sync` removes every package that was not requested,
+so a plain `uv sync` uninstalls the extras (e.g., `mne`) from your environment.
+
 To add new dependencies:
 
 ```bash
-poetry add <package name>
+uv add <package name>
 
 # Or in case of a dev dependency
-poetry add --dev <package name>
+uv add --group dev <package name>
 ```
 
-For more commands see the [official documentation](https://python-poetry.org/docs/cli/).
+After a `git pull` or after changing `pyproject.toml`, update your environment with:
 
-To update dependencies after the `pyproject.toml` file was changed (It is a good idea to run this after a `git pull`):
 ```bash
-poetry install --no-root
-
-# or (see differences below)
-poetry update
+uv sync --all-extras --group dev
 ```
 
-Running `poetry install` will only install packages that are not yet installed. `poetry update` will also check if 
-newer versions of already installed packages exist.
+To upgrade the locked versions of all dependencies, run `uv lock --upgrade` and then sync again.
+For more commands see the [official documentation](https://docs.astral.sh/uv/).
 
 ### Tools used in BioPsyKit
 
-To make it easier to run command-line tasks this project uses [poethepoet](https://github.com/nat-n/poethepoet) to 
-provide a cross-platform CLI for common tasks.
-
-Install `poethepoet` into your project (so it works inside `poetry shell`):
-```bash
-poetry add --dev poethepoet
-```
-And into your default python environment (so it works outside of `poetry shell`)
-```bash
-pip install poethepoet
-```
-
-All commands need to be executed in the `venv` created by poetry. To list the available tasks, run:
+To make it easier to run command-line tasks this project uses [poethepoet](https://github.com/nat-n/poethepoet) to
+provide a cross-platform CLI for common tasks. `poethepoet` is part of the development dependencies, so you can run
+all tasks in the project environment via `uv run`. To list the available tasks, run:
 
 ```bash
-$ poe
-docs                 Build the html docs using Sphinx.
-format               Reformat all files using black.
-format_check         Check, but not change, formatting using black.
-lint                 Lint all files with Prospector.
+$ uv run poe
+format               Format all files and apply automatic lint fixes using ruff.
+lint                 Lint all files with ruff.
+ci_check             Check all potential format and linting issues.
 test                 Run Pytest with coverage.
-update_version       Bump the version in pyproject.toml and biopsykit.__init__. Pass the options "major", "minor", or "patch" with the `-v` argument to bump the major, minor, or patch version, respectively.
-register_ipykernel   Register a new IPython kernel named `biopsykit` linked to the virtual environment.  
+docs                 Build the html docs using Sphinx.
+version              Bump the version in pyproject.toml and biopsykit.__init__.
+register_ipykernel   Add a new jupyter kernel for the project.
+remove_ipykernel     Remove the project specific jupyter kernel.
+default              Run the default pipeline, consisting of formatting, linting, and testing.
 ```
 
 To run one of the commands execute (e.g. the `test` command):
 ```bash
-poe test
+uv run poe test
 ```
 
 To execute `format`, `lint`, and `test` all together, run:
 ```bash
-poe default
+uv run poe default
 ```
 
 You should run this as often as possible!
 At least once before any `git push`.
 
-To ensure that the whole library uses a consistent **format**, we use [black](https://github.com/psf/black) to
-autoformat our code.
-Black can also be integrated [into your editor](https://black.readthedocs.io/en/stable/integrations/editors.html), 
-if you do not want to run it from the command line.
-Because, it is so easy, we also use *black* to format the test-suite.
-
-For everything *black* can not handle, we use [prospector](http://prospector.landscape.io/en/master/) to handle all 
-other **linting** tasks. *Prospector* runs `pylint`, `pep257`, and `pyflakes` with custom rules to ensure consistent 
-code and docstring style.
+We use [ruff](https://docs.astral.sh/ruff/) for both **formatting** and **linting** (configured in `.ruff.toml`,
+line length 120). Ruff can also be integrated [into your editor](https://docs.astral.sh/ruff/editors/).
 
 For **documentation** we follow the numpy doc-string guidelines and auto-build our API documentation using *Sphinx*.
 To make your life easier, you should also set your IDE tools to support the numpy docstring conventions.
@@ -245,14 +222,14 @@ To make your life easier, you should also set your IDE tools to support the nump
 
 ### Testing and Test Data
 
-`BioPsyKit` uses `pytest` for **testing**. Besides using the `poe`-command, you can also use an IDE integration
-available for most IDEs.
+`BioPsyKit` uses `pytest` for **testing**. Besides using the `poe`-command, you can also run `uv run pytest` directly
+(e.g., `uv run pytest tests/test_saliva`) or use an IDE integration available for most IDEs.
 
 While all automated tests should go in the `tests` folder, it might be helpful to create some external test script 
 from time to time.
 
-For this you can simply install the package locally (using `poetry install`) and even get a Jupyter kernel with all
-dependencies installed (see [IDE Config](#Configure-your-IDE)).
+For this you can simply use the project environment (see [Project Setup](#project-setup-with-uv)) and even get a
+Jupyter kernel with all dependencies installed (see [IDE Config](#Configure-your-IDE)).
 Test data is available under `example_data` and you can import it directly using the `get_...` helper functions:
 
 ```python
@@ -265,9 +242,11 @@ data, fs = get_sleep_imu_example()
 
 #### PyCharm
 
+**Python interpreter**: Select the existing interpreter in `.venv/bin/python`.
+
 **Test runner**: Set the default testrunner to `pytest`. 
 
-**Black**: Refer to this [guide](https://black.readthedocs.io/en/stable/editor_integration.html) 
+**Ruff**: Install the [Ruff plugin](https://plugins.jetbrains.com/plugin/20574-ruff) to format and lint on save.
 
 **Autoreload for the Python console**:
 
@@ -282,12 +261,12 @@ You can instruct Pycharm to automatically reload modules upon changing by adding
 
 #### Jupyter Lab/Notebooks
 
-To set up a Jupyter environment that has ``BioPsyKit`` and all dependencies installed, run the following commands:
+The opt-in `notebooks` dependency group includes everything needed to run the example notebooks (`ipykernel`,
+`ipympl`). JupyterLab is not included; install it separately if you want it. If you use a separately installed JupyterLab as frontend, it needs compatible `ipympl` and `jupyterlab-widgets` installed in its own environment for `%matplotlib widget` plots. To make the project environment available as a Jupyter kernel, run:
 
 ```bash
-# poetry install including root!
-poetry install
-poetry run poe register_ipykernel
+uv sync --all-extras --group dev --group notebooks
+uv run poe register_ipykernel
 ``` 
 
 After this you can start Jupyter as always, but select "biopsykit" as a kernel when you want to run a notebook.
@@ -324,41 +303,22 @@ Releases can often happen and even with small added features.
 
 ### Troubleshooting
 
-#### `poetry not found` when using `zsh` as shell
+#### Packages are missing after running `uv sync`
 
-If you have trouble installing `poetry` while using `zsh` as your shell, check this [issue](https://github.com/python-poetry/poetry/issues/507)
+`uv sync` installs exactly what was requested and removes everything else. If packages from an extra (e.g., `mne`) or
+the development dependencies are missing, rerun:
 
-#### Installation issues while using `conda`
+```bash
+uv sync --all-extras --group dev
+```
 
-Setting up `poetry` with `conda` as the main Python version can be a little tricky.
-First, make sure that you installed poetry in the [recommended way](https://python-poetry.org/docs/#installation) using 
-the PowerShell command.
-
-Then you have 2 options to start using poetry for this package:
-
-1. Using a `conda env` instead of `venv`
-    - Create a new conda env (using the required Python version for this project).
-    - Activate the environment.
-    - Run `poetry install --no-root`. Poetry will 
-    [detect that you are already using a conda env](https://github.com/python-poetry/poetry/pull/1432) and will use it, 
-    instead of creating a new one.
-    - After running the poetry install command you should be able to use poetry without activating the conda env again.
-    - Setup your IDE to use the conda env you created
-2. Using `conda` python and a `venv`
-    - This only works, if your conda **base** env has a Python version supported by the project (>= 3.7)
-    - Activate the base env
-    - Run `poetry install --no-root`. Poetry will create a new venv in the folder `.venv`, because it detects and
-        handles the conda base env 
-        [different than other envs](https://github.com/maksbotan/poetry/blob/b1058fc2304ea3e2377af357264abd0e1a791a6a/poetry/utils/env.py#L295).
-    - Everything else should work like you are not using conda
-    
-#### Warning/Error about outdated/missing dependencies in the lock file when running `install` or `update`
+#### Warning/Error about an outdated lock file
 
 This happens when the `pyproject.toml` file was changed either by a git update or by manual editing.
 To resolve this issue, run the following and then rerun the command you wanted to run:
 
 ```bash
-poetry update --lock
-``` 
+uv lock
+```
 
-This will synchronise the lock file with the packages listed in `pyproject.toml` 
+This will synchronise the lock file with the packages listed in `pyproject.toml`.

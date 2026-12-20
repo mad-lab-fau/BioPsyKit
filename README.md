@@ -273,17 +273,20 @@ print(pipeline_permuter.metric_summary())
 
 ## Installation
 
-``BioPsyKit`` requires Python >=3.8. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip. 
+``BioPsyKit`` supports Python 3.10 and newer (tested on 3.10 and 3.13) with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip.
 
 Installation from [PyPi](https://pypi.org/): 
 ```bash
 pip install biopsykit
 ```
 
+The default ECG pipeline does not require `ts2vg`. Install it separately when selecting a NeuroKit
+visibility-graph detector, for example with `pip install ts2vg`.
+
 Installation from [PyPi](https://pypi.org/) with extras 
-(e.g., `jupyter` to directly install all required dependencies for the use with Jupyter Lab): 
+(e.g., `mne` to directly install all required dependencies for EEG and PSG data): 
 ```bash
-pip install "biopsykit[jupyter]"
+pip install "biopsykit[mne]"
 ```
 
 Installation from local repository copy:
@@ -299,50 +302,45 @@ pip install .
 If you are a developer and want to contribute to ``BioPsyKit`` you can install an editable version of the package from 
 a local copy of the repository.
 
-BioPsyKit uses [poetry](https://python-poetry.org) to manage dependencies and packaging. Once you installed poetry, 
-run the following commands to clone the repository, initialize a virtual env and install all development dependencies:
+BioPsyKit uses [uv](https://docs.astral.sh/uv/) to manage dependencies and packaging. Once you installed uv, 
+run the following commands to clone the repository, initialize a virtual env and install all extras and development 
+dependencies:
 
-#### Without Extras
 ```bash
 git clone https://github.com/mad-lab-fau/BioPsyKit.git
 cd BioPsyKit
-poetry install
-```
-
-#### With all Extras (e.g., extended functionalities for IPython/Jupyter Notebooks)
-```bash
-git clone https://github.com/mad-lab-fau/BioPsyKit.git
-cd BioPsyKit
-poetry install -E mne -E jupyter 
+uv sync --all-extras --group dev
 ```
 
 To run any of the tools required for the development workflow, use the `poe` commands of the 
-[poethepoet](https://github.com/nat-n/poethepoet) task runner:
+[poethepoet](https://github.com/nat-n/poethepoet) task runner via `uv run`:
 
 ```bash
-$ poe
-docs                 Build the html docs using Sphinx.
-format               Reformat all files using black.
-format_check         Check, but not change, formatting using black.
-lint                 Lint all files with Prospector.
+$ uv run poe
+format               Format all files and apply automatic lint fixes using ruff.
+lint                 Lint all files with ruff.
+ci_check             Check all potential format and linting issues.
 test                 Run Pytest with coverage.
-update_version       Bump the version in pyproject.toml and biopsykit.__init__ .
-register_ipykernel   Register a new IPython kernel named `biopsykit` linked to the virtual environment.
-remove_ipykernel     Remove the associated IPython kernel.
+docs                 Build the html docs using Sphinx.
+version              Bump the version in pyproject.toml and biopsykit.__init__.
+register_ipykernel   Add a new jupyter kernel for the project.
+remove_ipykernel     Remove the project specific jupyter kernel.
+default              Run the default pipeline, consisting of formatting, linting, and testing.
 ```
 
 ----
 #### Some Notes
 
-* The `poe` commands are only available if you are in the virtual environment associated with this project. 
-You can either activate the virtual environment manually (e.g., `source .venv/bin/activate`) or use the `poetry shell` 
-command to spawn a new shell with the virtual environment activated.
+* Always run `uv sync` with `--all-extras --group dev`. A plain `uv sync` removes the extras from the environment.
 
-* In order to use jupyter notebooks with the project you need to register a new IPython 
-kernel associated with the venv of the project (`poe register_ipykernel` - see below). 
+* In order to use jupyter notebooks with the project, additionally install the `notebooks` dependency group (`ipykernel`, `ipympl`;
+JupyterLab is not included; a separately installed JupyterLab frontend needs compatible `ipympl` and
+`jupyterlab-widgets` in its own environment for `%matplotlib widget` plots) (`uv sync --all-extras --group dev --group notebooks`) and register a new IPython
+kernel associated with the venv of the project (`uv run poe register_ipykernel`). 
 When creating a notebook, make to sure to select this kernel (top right corner of the notebook).
 
-* In order to build the documentation, you need to additionally install [pandoc](https://pandoc.org/installing.html).
+* In order to build the documentation, you need to additionally install the `docs` dependency group
+(`uv sync --all-extras --group dev --group docs`) and [pandoc](https://pandoc.org/installing.html).
 ----
 
 See the [Contributing Guidelines](https://biopsykit.readthedocs.io/en/latest/source/contributing/CONTRIBUTING.html) for further information.
