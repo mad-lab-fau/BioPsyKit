@@ -47,6 +47,8 @@ calls `uv version`) and `uv add --no-sync` (or edit `pyproject.toml` and run `uv
 - Targeted tests first: `uv run --no-sync pytest tests/<file_or_folder>`
 - Full test suite with coverage: `uv run --no-sync poe test`
 - Format and apply safe lint fixes: `uv run --no-sync poe format`
+  It runs across the whole repository and may reformat unrelated files: check `git status --short` and `git diff`
+  afterwards, keep unrelated changes out of your commits, and preserve other people's uncommitted work.
 - Lint: `uv run --no-sync poe lint`
 - Same checks as CI: `uv run --no-sync poe ci_check`
 - Docs: `uv run --no-sync poe docs` (needs `pandoc`). `docs/conf.py` rewrites `%matplotlib widget` to `inline` for
@@ -71,7 +73,8 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
 
 ## Tests and data
 
-- Add or update tests in `tests` for every behavior change; algorithm tests go in `tests/test_algorithms`.
+- Add or update tests in `tests` for every behavior change; algorithm tests go in `tests/test_algorithms`;
+  classification reporting tests (e.g., `SklearnPipelinePermuter` candidate summaries) go in `tests/test_classification`.
 - Use the existing test data in `tests/test_data` and the `biopsykit.example_data` helpers. Do not download data or
   pretrained models in tests unless the test already does so.
 
