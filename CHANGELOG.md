@@ -29,6 +29,12 @@
 
 ### Bugfixes
 
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: Evaluate all parameter grids in one inner CV
+  search per pipeline combination, so they compete inside the inner CV and one `n_iter` budget applies per
+  combination and outer fold (not per grid). Candidates are built in pipeline step and user list order, so the candidate
+  order, and with an integer `random_state` the sampled parameters, no longer depend on Python's hash seed. Earlier
+  versions depended on it, so seeded results may differ from previous runs. Estimators with their own unseeded
+  randomness can still vary. Preserve caller configuration and limit cache cleanup to a temporary directory owned by the search.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
 - Align out-of-fold predictions by stored test positions and probability columns by the fitted model's class labels.
