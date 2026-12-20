@@ -46,11 +46,14 @@
 - `biopsykit.saliva.standard_features`: With `keep_index=True`, the aggregated rows are now matched to the original index by
   their grouping keys. Before, they were assigned by position, which could swap values between subjects when grouping
   reordered the rows. A non-one-to-one mapping raises `DataFrameTransformationError`.
-- `biopsykit.saliva.auc` and `biopsykit.saliva.slope`: A list of `saliva_type` values now forwards
-  `compute_auc_post` to every analyte, so `*_auc_i_post` is no longer missing. Infinite sample times and
-  `compute_auc_post=True` without any sample time >= 0 raise a `ValueError` instead of a cryptic `IndexError` or
-  silently wrong values. Missing sample times (NaN) give NaN for `auc_i_post` instead of a silent 0.0; missing values
-  or times give NaN for the affected features.
+- `biopsykit.saliva.auc`: A list of `saliva_type` values now forwards `compute_auc_post` to every analyte, so
+  `*_auc_i_post` is no longer missing. `compute_auc_post=True` without any sample time >= 0 raises a `ValueError`
+  instead of a cryptic `IndexError`. Infinite sample times raise a `ValueError` instead of silently giving infinite
+  values. Missing sample times (NaN) give NaN for the affected features; before, a NaN sample was silently dropped
+  from the post-stressor window, which gave 0.0 or a wrong `auc_i_post` (e.g. for times `[-10, 0, nan, 20]`). Shared
+  sample times with a NaN in the `time` column are now recognized as shared and no longer dropped `auc_i_post`.
+- `biopsykit.saliva.slope`: Infinite sample times raise a `ValueError`. Sample times must be strictly increasing
+  among the non-missing times.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN

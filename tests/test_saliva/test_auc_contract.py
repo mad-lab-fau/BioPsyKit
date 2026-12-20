@@ -43,10 +43,33 @@ def multi_subject_data(cortisol, time=None):
     return data
 
 
-@pytest.mark.parametrize("times", [[-30, -20, -10], [-10, 0, np.inf]])
-def test_invalid_post_interval_or_infinite_times_raise_clearly(times):
-    with pytest.raises(ValueError, match="infinite|post|nonnegative"):
+@pytest.mark.parametrize(
+    ("times", "match"),
+    [([-30, -20, -10], "nonnegative"), ([-10, 0, np.inf], "infinite")],
+)
+def test_invalid_post_interval_or_infinite_times_raise_clearly(times, match):
+    with pytest.raises(ValueError, match=match):
         auc(saliva_data()[["cortisol"]], sample_times=times, compute_auc_post=True)
+
+
+def test_infinite_times_raise_in_2d_sample_times():
+    data = multi_subject_data([1, 3, 5, 2, 4, 8])
+    times = np.array([[-10, 0, 10], [-10, 0, np.inf]])
+    with pytest.raises(ValueError, match="infinite"):
+        auc(data, saliva_type="cortisol", sample_times=times)
+
+
+def test_non_increasing_times_with_missing_values_raise():
+    with pytest.raises(ValueError, match="increasing"):
+        auc(saliva_data()[["cortisol"]], sample_times=[0, np.nan, -10])
+    with pytest.raises(ValueError, match="increasing"):
+        auc(
+            multi_subject_data([1, 3, 5, 2, 4, 8]),
+            saliva_type="cortisol",
+            sample_times=[[-10, 0, 10], [0, np.nan, -10]],
+        )
+    result = auc(saliva_data()[["cortisol"]], sample_times=[-10, np.nan, 10])
+    assert result.shape == (1, 2)
 
 
 def test_infinite_times_raise_in_slope():
@@ -79,3 +102,28 @@ def test_missing_values_give_nan_for_affected_features_only():
 
     slopes = slope(data, saliva_type="cortisol", sample_idx=[0, 2], sample_times=[-10, 0, 10])
     np.testing.assert_allclose(slopes.to_numpy().ravel(), [0.2, 0.3, np.nan])
+
+
+def test_shared_time_column_with_nan_matches_sample_times_argument():
+    data = multi_subject_data([1, 3, 5, 2, 4, 8], time=[-10, np.nan, 10] * 2)
+    from_column = auc(data, saliva_type="cortisol", compute_auc_post=True)
+    from_argument = auc(
+        data[["cortisol"]], saliva_type="cortisol", sample_times=[-10, np.nan, 10], compute_auc_post=True
+    )
+    assert "cortisol_auc_i_post" in from_column
+    assert from_column["cortisol_auc_i_post"].isna().all()
+    pd.testing.assert_frame_equal(from_column, from_argument)
+
+
+def test_remove_s0_with_missing_s0_time():
+    index = pd.MultiIndex.from_product([["s1"], ["S0", "S1", "S2", "S3"]], names=["subject", "sample"])
+    data = pd.DataFrame({"cortisol": [1.0, 3.0, 5.0, 7.0]}, index=index)
+    result = auc(data, sample_times=[np.nan, -10, 0, 10], remove_s0=True, compute_auc_post=True)
+    assert result.iloc[0].to_dict() == {"cortisol_auc_g": 100.0, "cortisol_auc_i": 40.0, "cortisol_auc_i_post": 10.0}
+
+
+def test_missing_time_inside_post_window_gives_nan_auc_i_post():
+    index = pd.MultiIndex.from_product([["s1"], ["S1", "S2", "S3", "S4"]], names=["subject", "sample"])
+    data = pd.DataFrame({"cortisol": [1.0, 3.0, 5.0, 7.0]}, index=index)
+    result = auc(data, sample_times=[-10, 0, np.nan, 20], compute_auc_post=True)
+    assert np.isnan(result["cortisol_auc_i_post"].iloc[0])

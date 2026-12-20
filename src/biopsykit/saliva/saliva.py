@@ -282,8 +282,10 @@ def auc(
     So e.g., for cortisol, it will be: ``cortisol_auc_g``.
 
     .. note::
-        Missing saliva values or missing sample times (NaN) result in NaN for the affected features. If any sample
-        time is missing, ``auc_i_post`` is NaN for all subjects.
+        Missing saliva values or missing sample times (NaN) result in NaN for the affected features. If shared (1D)
+        sample times contain a missing time, ``auc_i_post`` is NaN for all subjects, even if no time is ``>= 0``
+        (e.g., ``[-30, nan, -10]``). For per-subject (2D) sample times, ``auc_i_post`` is not computed (a warning
+        is issued).
 
     Parameters
     ----------
