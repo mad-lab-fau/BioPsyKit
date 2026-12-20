@@ -75,6 +75,34 @@ def test_numeric_lineplot_pairs_values_with_positions():
     plt.close(fig)
 
 
+@pytest.mark.parametrize("dtype", ["float32", "Float32"])
+@pytest.mark.parametrize("preaggregated", [False, True])
+@pytest.mark.parametrize("categorical_x", [False, True])
+@pytest.mark.parametrize(
+    ("order", "means", "errors"),
+    [([0.0, 0.1], [20.0, 10.0], [2.0, 1.0]), ([0.1, 0.2], [10.0, np.nan], [1.0, np.nan])],
+)
+def test_lineplot_explicit_floating_order_matches_source_precision(
+    dtype, preaggregated, categorical_x, order, means, errors
+):
+    if preaggregated:
+        data = pd.DataFrame({"time": pd.Series([0.0, 0.1], dtype=dtype), "mean": [20.0, 10.0], "se": [2.0, 1.0]})
+        y = "mean"
+    else:
+        data = pd.DataFrame({"time": pd.Series([0.0, 0.0, 0.1, 0.1], dtype=dtype), "value": [18, 22, 9, 11]})
+        y = "value"
+    if categorical_x:
+        data["time"] = pd.Categorical(data["time"])
+    fig, ax = lineplot(data, x="time", y=y, order=order)
+    line, (lower, upper), _ = ax.containers[0].lines
+    np.testing.assert_array_equal(line.get_xdata(), order)
+    np.testing.assert_allclose(line.get_ydata(), means)
+    np.testing.assert_allclose(lower.get_ydata(), np.asarray(means) - errors)
+    np.testing.assert_allclose(upper.get_ydata(), np.asarray(means) + errors)
+    assert [label.get_text() for label in ax.get_xticklabels()] == [str(level) for level in order]
+    plt.close(fig)
+
+
 @pytest.mark.parametrize("missing_position", [0, 2, 4])
 @pytest.mark.parametrize(
     ("levels", "positions", "means", "labels"),
@@ -124,6 +152,41 @@ def test_lineplot_keeps_missing_hue_categories_aligned(dtype, categorical_hue):
     np.testing.assert_allclose(second[1][0].get_ydata(), [np.nan, 27])
     np.testing.assert_allclose(second[1][1].get_ydata(), [np.nan, 33])
     plt.close(fig)
+
+
+def test_lineplot_explicit_hue_order_rejects_unobserved_categories():
+    data = pd.DataFrame(
+        {
+            "phase": ["A", "B", "A", "B", np.nan],
+            "value": [10, 20, 30, 40, 50],
+            "group": pd.Categorical(
+                ["one", "one", "two", "two", "missing_x"], categories=["one", "unused", "two", "missing_x"]
+            ),
+        }
+    )
+    with pytest.raises(ValueError, match="hue_order.*unused.*missing_x"):
+        lineplot(data, x="phase", y="value", hue="group", hue_order=["two", "unused", "one", "missing_x"])
+
+    fig, ax = lineplot(data, x="phase", y="value", hue="group", hue_order=["two", "one"])
+    assert [container.get_label() for container in ax.containers] == ["two", "one"]
+    np.testing.assert_allclose(ax.containers[0].lines[0].get_ydata(), [30, 40])
+    np.testing.assert_allclose(ax.containers[1].lines[0].get_ydata(), [10, 20])
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("temporal_dtype", ["datetime64[ns]", "timedelta64[ns]"])
+@pytest.mark.parametrize("column", ["value", "mean", "se"])
+def test_lineplot_rejects_temporal_measurement_columns(temporal_dtype, column):
+    data = pd.DataFrame({"phase": ["A", "B"]})
+    if column == "value":
+        y = "value"
+    else:
+        data["mean"] = [10.0, 20.0]
+        data["se"] = [1.0, 2.0]
+        y = "mean"
+    data[column] = pd.Series([10_000_000_000, 20_000_000_000], dtype=temporal_dtype)
+    with pytest.raises(TypeError, match=f"numeric measurement.*{column}"):
+        lineplot(data, x="phase", y=y)
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"order": ["A", "B"]}])

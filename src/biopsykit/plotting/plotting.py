@@ -45,7 +45,7 @@ def lineplot(
     x : str
         column of x axis in ``data``
     y : str
-        column of y axis in ``data``
+        numeric column of y axis in ``data``. For preaggregated data, ``mean`` and ``se`` must be numeric.
     hue : str, optional
         column name of grouping variable that will produce lines with different colors.
         Can be either categorical or numeric. If ``None`` then data will not be grouped.
@@ -64,8 +64,9 @@ def lineplot(
         * ``ylim``: y-axis limits.
         * ``order``: list specifying the order of categorical values along the x axis. By default, string categories
           are sorted, categorical data follow their declared order, and numeric x values retain their input order.
+          Floating-point categories are matched at the source precision, and tick labels use the requested values.
         * ``hue_order``: list specifying the order of processing and plotting for categorical levels
-          of the ``hue`` semantic.
+          of the ``hue`` semantic. Every requested level must have observations with a valid x value.
         * ``marker``: string or list of strings to specify marker style.
           If ``marker`` is a string, then marker of each line will have the same style.
           If ``marker`` is a list, then marker of each line will have a different style.
@@ -109,6 +110,14 @@ def lineplot(
 
     data = data.reset_index().dropna(subset=[x])
     x_levels = _get_lineplot_levels(data, x, order)
+    _validate_lineplot_measurements(data, y)
+
+    grouped = dict(tuple(data.groupby(hue, observed=True))) if hue is not None else {y: data}
+    if hue_order is not None:
+        unobserved = [key for key in hue_order if key not in grouped]
+        if unobserved:
+            raise ValueError(f"hue_order contains unobserved levels: {unobserved}.")
+        grouped = {key: grouped[key] for key in hue_order}
 
     fig, ax = _plot_get_fig_ax(**kwargs)
 
@@ -116,12 +125,6 @@ def lineplot(
     kwargs.setdefault("err_kws", {"capsize": 5})
 
     marker, linestyle = _get_styles(data, style, hue, marker, linestyle)
-
-    grouped = dict(tuple(data.groupby(hue, observed=True))) if hue is not None else {y: data}
-
-    if hue_order is not None:
-        # reorder group dictionary
-        grouped = {key: grouped[key] for key in hue_order}
 
     # generate x axis
     x_vals = np.asarray(x_levels)
@@ -174,6 +177,14 @@ def _get_lineplot_levels(data: pd.DataFrame, x: str, order: Sequence | None) -> 
     if data.empty or not levels:
         raise ValueError(f"No x categories to plot for '{x}'.")
     return levels
+
+
+def _validate_lineplot_measurements(data: pd.DataFrame, y: str) -> None:
+    columns = ["mean", "se"] if {"mean", "se"}.issubset(data.columns) else [y]
+    for column in columns:
+        dtype = data[column].dtype
+        if not pd.api.types.is_numeric_dtype(dtype):
+            raise TypeError(f"lineplot requires numeric measurement columns; '{column}' has dtype {dtype}.")
 
 
 def _lineplot_style_axis(x: str, y: str, x_vals: np.ndarray, order: Sequence, ax: plt.Axes, **kwargs):
@@ -654,14 +665,19 @@ def _sanitize_palette(data: pd.DataFrame, palette: str | Sequence[str] | None, h
     return palette
 
 
-def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, order: Sequence[str]) -> pd.DataFrame:
+def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, order: Sequence) -> pd.DataFrame:
     if "mean" in data.columns and "se" in data.columns:
         m_se = data.set_index(x)[["mean", "se"]]
     else:
         # Each call already receives one hue group; reindexing one x index also inserts missing categories.
         m_se = data.groupby(x, observed=True)[y].agg(["mean", se])
     if order is not None:
-        m_se = m_se.reindex(order)
+        lookup_order = pd.Index(order)
+        source_dtype = m_se.index.categories.dtype if isinstance(m_se.index, pd.CategoricalIndex) else m_se.index.dtype
+        if pd.api.types.is_float_dtype(source_dtype) and pd.api.types.is_numeric_dtype(lookup_order.dtype):
+            # Match the stored floating precision while leaving the display coordinates and labels intact.
+            lookup_order = lookup_order.astype(source_dtype)
+        m_se = m_se.reindex(lookup_order)
     return m_se
 
 

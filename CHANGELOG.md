@@ -32,8 +32,9 @@
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
   default string and categorical ordering, drop missing x values, and raise a descriptive error when no x categories
-  are available. Ignore unused categorical hue levels. Copy caller-provided statistics configuration before using it
-  in boxplots.
+  are available. Match explicit numeric category orders to the source floating-point precision while preserving tick
+  labels. Ignore unused categorical hue levels during grouping and reject explicit unobserved hue levels and nonnumeric
+  measurements with descriptive errors. Copy caller-provided statistics configuration before using it in boxplots.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
