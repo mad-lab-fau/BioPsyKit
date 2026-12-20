@@ -35,6 +35,7 @@ def test_all_parameter_grids_compete_within_each_inner_search():
     assert len(result["cv_results"]) == 4
     assert all(len(fold["params"]) == 2 for fold in result["cv_results"])
     assert all(model.named_steps["clf"].strategy == "most_frequent" for model in result["best_estimator"])
+    assert result["test_accuracy"] == pytest.approx([0.75] * 4)
 
 
 def test_constructor_does_not_rewrite_params_or_unspecified_estimator_seeds():
