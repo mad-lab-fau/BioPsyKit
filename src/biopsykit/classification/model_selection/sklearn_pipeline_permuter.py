@@ -1012,7 +1012,7 @@ class SklearnPipelinePermuter:
 
         scores = [
             score_func(true_labels, predicted_labels, **kwargs)
-            for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=False)
+            for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=True)
         ]
         return pd.Series(scores)
 
