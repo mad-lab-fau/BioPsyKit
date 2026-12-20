@@ -407,7 +407,9 @@ class SklearnPipelinePermuter:
                 pipeline_params = list(filter(lambda p: p[1] is not None, pipeline_params))
                 pipeline_params = [(m, k_new) for m, k in pipeline_params for k_new in k if k is not None]
 
-                cats = {p[0] for p in pipeline_params}
+                # Keep pipeline step order (dict preserves insertion order) so the candidate order, and thus the
+                # seeded random sampling, does not depend on the per-process string hash seed.
+                cats = list(dict.fromkeys(p[0] for p in pipeline_params))
                 pipeline_params = [list(filter(lambda p, c=cat: p[0] == c, pipeline_params)) for cat in cats]
                 pipeline_params = list(product(*pipeline_params))
 

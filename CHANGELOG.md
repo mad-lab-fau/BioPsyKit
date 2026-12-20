@@ -27,8 +27,12 @@
 
 ### Bugfixes
 
-- Evaluate all parameter grids in one inner CV search per pipeline combination. Preserve caller configuration
-  and limit cache cleanup to a temporary directory owned by the search.
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: Evaluate all parameter grids in one inner CV
+  search per pipeline combination, so they compete inside the inner CV and one `n_iter` budget applies per
+  combination and outer fold (not per grid). Candidates are built in pipeline step and user list order, so the same
+  inputs, splits, and integer `random_state` give identical sampled parameters, winners, and outer scores in every
+  Python process. Earlier versions depended on the per-process hash seed, so seeded results may differ from
+  previous runs. Preserve caller configuration and limit cache cleanup to a temporary directory owned by the search.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
