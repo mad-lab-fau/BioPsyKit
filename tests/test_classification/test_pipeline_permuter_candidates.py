@@ -505,7 +505,7 @@ def test_exported_ambiguous_merge_is_not_trusted_after_reload(tmp_path):
         reloaded.mean_pipeline_score_results()
 
 
-@pytest.mark.parametrize("bad_value", ["", "-1", "1.5", "x"])
+@pytest.mark.parametrize("bad_value", ["", "-1", "1.5", "x", "inf", "-inf"])
 def test_invalid_draw_position_on_import_fails_closed(tmp_path, bad_value):
     permuter = _permuter({"m": [[(A, 0.9), (B, 0.6)], [(B, 0.8), (A, 0.7)]]})
     path = tmp_path / "res.csv"

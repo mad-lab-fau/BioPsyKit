@@ -176,7 +176,9 @@ def _csv_candidate_keys(results: pd.DataFrame, file_path: Path) -> list[Any]:
 def _valid_draw_positions(draw_position: pd.Series) -> bool:
     """Check that every row has a non-negative integer ``draw_position``."""
     values = pd.to_numeric(draw_position, errors="coerce")
-    return bool(values.notna().all() and (values >= 0).all() and (values == values.round()).all())
+    return bool(
+        values.notna().all() and np.isfinite(values).all() and (values >= 0).all() and (values == values.round()).all()
+    )
 
 
 def _assign_candidate_ids(results: pd.DataFrame, keys: Sequence[Any]) -> pd.DataFrame:
