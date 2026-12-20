@@ -1,6 +1,7 @@
 """Plot coordinates must retain category/value identity and the requested axes."""
 
 from copy import deepcopy
+from decimal import Decimal
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -103,6 +104,15 @@ def test_lineplot_explicit_floating_order_matches_source_precision(
     plt.close(fig)
 
 
+@pytest.mark.parametrize("dtype", ["float32", "Float32"])
+def test_lineplot_rejects_order_levels_collapsing_at_source_precision(dtype):
+    data = pd.DataFrame({"time": pd.Series([0.1, 0.1, 0.2, 0.2], dtype=dtype), "value": [18, 22, 9, 11]})
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="order.*collapse.*precision"):
+        lineplot(data, x="time", y="value", order=[0.1, 0.100000001, 0.2], ax=ax)
+    plt.close(fig)
+
+
 @pytest.mark.parametrize("missing_position", [0, 2, 4])
 @pytest.mark.parametrize(
     ("levels", "positions", "means", "labels"),
@@ -174,9 +184,80 @@ def test_lineplot_explicit_hue_order_rejects_unobserved_categories():
     plt.close(fig)
 
 
-@pytest.mark.parametrize("temporal_dtype", ["datetime64[ns]", "timedelta64[ns]"])
+@pytest.mark.parametrize("dtype", ["float32", "Float32"])
+@pytest.mark.parametrize("categorical_hue", [False, True])
+def test_lineplot_explicit_hue_order_matches_source_precision(dtype, categorical_hue):
+    data = pd.DataFrame(
+        {
+            "phase": ["A", "B", "A", "B"],
+            "value": [10, 20, 30, 40],
+            "group": pd.Series([0.1, 0.1, 0.2, 0.2], dtype=dtype),
+        }
+    )
+    if categorical_hue:
+        data["group"] = pd.Categorical(data["group"])
+    fig, ax = lineplot(data, x="phase", y="value", hue="group", hue_order=[0.2, 0.1])
+    assert [container.get_label() for container in ax.containers] == ["0.2", "0.1"]
+    np.testing.assert_allclose(ax.containers[0].lines[0].get_ydata(), [30, 40])
+    np.testing.assert_allclose(ax.containers[1].lines[0].get_ydata(), [10, 20])
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("values", "levels", "expected_errors"),
+    [
+        ([18, 22, 9, 11], ["B", "B", "A", "A"], [1.0, 2.0]),
+        ([18.0, 22.0, np.nan, 9.0, 11.0], ["B", "B", "B", "A", "A"], [1.0, np.sqrt(8 / 3)]),
+    ],
+)
+def test_lineplot_accepts_raw_object_numeric_values(values, levels, expected_errors):
+    data = pd.DataFrame({"phase": levels, "value": pd.Series(values, dtype=object)})
+    fig, ax = lineplot(data, x="phase", y="value")
+    line, (lower, upper), _ = ax.containers[0].lines
+    means = np.array([10.0, 20.0])
+    np.testing.assert_allclose(line.get_ydata(), means)
+    np.testing.assert_allclose(lower.get_ydata(), means - expected_errors)
+    np.testing.assert_allclose(upper.get_ydata(), means + expected_errors)
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("means", "errors"),
+    [
+        (pd.Series([10, 20], dtype=object), pd.Series([1, 2], dtype=object)),
+        (pd.Series([10.0, 20.0, np.nan], dtype=object), pd.Series([1.0, 2.0, np.nan], dtype=object)),
+        (
+            pd.Series([Decimal("10"), Decimal("20")], dtype=object),
+            pd.Series([Decimal("1"), Decimal("2")], dtype=object),
+        ),
+        (pd.Series(pd.Categorical([10, 20])), pd.Series(pd.Categorical([1, 2]))),
+    ],
+    ids=["object-ints", "object-floats-with-nan", "decimal", "numeric-categorical"],
+)
+def test_lineplot_accepts_preaggregated_numeric_values(means, errors):
+    data = pd.DataFrame({"phase": ["A", "B", "C"][: len(means)], "mean": means, "se": errors})
+    fig, ax = lineplot(data, x="phase", y="mean")
+    line, (lower, upper), _ = ax.containers[0].lines
+    expected_means = np.array([10.0, 20.0, np.nan])[: len(means)]
+    expected_errors = np.array([1.0, 2.0, np.nan])[: len(errors)]
+    np.testing.assert_allclose(line.get_ydata(), expected_means)
+    np.testing.assert_allclose(lower.get_ydata(), expected_means - expected_errors)
+    np.testing.assert_allclose(upper.get_ydata(), expected_means + expected_errors)
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    "temporal_values",
+    [
+        pd.date_range("2026-01-01", periods=2),
+        pd.date_range("2026-01-01", periods=2, tz="UTC"),
+        pd.to_timedelta([10, 20], unit="s"),
+        pd.period_range("2026-01-01", periods=2, freq="D"),
+    ],
+    ids=["datetime", "datetime-tz", "timedelta", "period"],
+)
 @pytest.mark.parametrize("column", ["value", "mean", "se"])
-def test_lineplot_rejects_temporal_measurement_columns(temporal_dtype, column):
+def test_lineplot_rejects_temporal_measurement_columns(temporal_values, column):
     data = pd.DataFrame({"phase": ["A", "B"]})
     if column == "value":
         y = "value"
@@ -184,7 +265,7 @@ def test_lineplot_rejects_temporal_measurement_columns(temporal_dtype, column):
         data["mean"] = [10.0, 20.0]
         data["se"] = [1.0, 2.0]
         y = "mean"
-    data[column] = pd.Series([10_000_000_000, 20_000_000_000], dtype=temporal_dtype)
+    data[column] = pd.Series(temporal_values)
     with pytest.raises(TypeError, match=f"numeric measurement.*{column}"):
         lineplot(data, x="phase", y=y)
 

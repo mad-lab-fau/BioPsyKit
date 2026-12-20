@@ -65,8 +65,10 @@ def lineplot(
         * ``order``: list specifying the order of categorical values along the x axis. By default, string categories
           are sorted, categorical data follow their declared order, and numeric x values retain their input order.
           Floating-point categories are matched at the source precision, and tick labels use the requested values.
+          Distinct requested levels that collapse at the source precision raise an error.
         * ``hue_order``: list specifying the order of processing and plotting for categorical levels
-          of the ``hue`` semantic. Every requested level must have observations with a valid x value.
+          of the ``hue`` semantic. Floating-point hue levels are matched at the source precision. Every requested
+          level must have observations with a valid x value.
         * ``marker``: string or list of strings to specify marker style.
           If ``marker`` is a string, then marker of each line will have the same style.
           If ``marker`` is a list, then marker of each line will have a different style.
@@ -114,10 +116,14 @@ def lineplot(
 
     grouped = dict(tuple(data.groupby(hue, observed=True))) if hue is not None else {y: data}
     if hue_order is not None:
-        unobserved = [key for key in hue_order if key not in grouped]
+        lookup_order = (
+            _normalize_lineplot_order(hue_order, data[hue].dtype, "hue_order") if hue is not None else hue_order
+        )
+        hue_keys = dict(zip(hue_order, lookup_order, strict=True))
+        unobserved = [key for key, lookup in hue_keys.items() if lookup not in grouped]
         if unobserved:
             raise ValueError(f"hue_order contains unobserved levels: {unobserved}.")
-        grouped = {key: grouped[key] for key in hue_order}
+        grouped = {key: grouped[lookup] for key, lookup in hue_keys.items()}
 
     fig, ax = _plot_get_fig_ax(**kwargs)
 
@@ -183,8 +189,27 @@ def _validate_lineplot_measurements(data: pd.DataFrame, y: str) -> None:
     columns = ["mean", "se"] if {"mean", "se"}.issubset(data.columns) else [y]
     for column in columns:
         dtype = data[column].dtype
-        if not pd.api.types.is_numeric_dtype(dtype):
-            raise TypeError(f"lineplot requires numeric measurement columns; '{column}' has dtype {dtype}.")
+        if (
+            pd.api.types.is_datetime64_any_dtype(dtype)
+            or pd.api.types.is_timedelta64_dtype(dtype)
+            or isinstance(dtype, pd.PeriodDtype)
+        ):
+            raise TypeError(f"lineplot requires numeric measurement values; '{column}' has temporal dtype {dtype}.")
+
+
+def _normalize_lineplot_order(order: Sequence | pd.Index, source_dtype: Any, order_name: str) -> Sequence | pd.Index:
+    if isinstance(source_dtype, pd.CategoricalDtype):
+        source_dtype = source_dtype.categories.dtype
+    if pd.api.types.is_float_dtype(source_dtype):
+        lookup_order = pd.Index(order)
+        if pd.api.types.is_numeric_dtype(lookup_order.dtype):
+            normalized = lookup_order.astype(source_dtype)
+            if normalized.nunique(dropna=False) < lookup_order.nunique(dropna=False):
+                raise ValueError(
+                    f"{order_name} contains distinct levels that collapse at source precision {source_dtype}."
+                )
+            return normalized
+    return order
 
 
 def _lineplot_style_axis(x: str, y: str, x_vals: np.ndarray, order: Sequence, ax: plt.Axes, **kwargs):
@@ -672,11 +697,8 @@ def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, order: Sequence) -> pd.
         # Each call already receives one hue group; reindexing one x index also inserts missing categories.
         m_se = data.groupby(x, observed=True)[y].agg(["mean", se])
     if order is not None:
-        lookup_order = pd.Index(order)
-        source_dtype = m_se.index.categories.dtype if isinstance(m_se.index, pd.CategoricalIndex) else m_se.index.dtype
-        if pd.api.types.is_float_dtype(source_dtype) and pd.api.types.is_numeric_dtype(lookup_order.dtype):
-            # Match the stored floating precision while leaving the display coordinates and labels intact.
-            lookup_order = lookup_order.astype(source_dtype)
+        # Match the stored floating precision while leaving the display coordinates and labels intact.
+        lookup_order = _normalize_lineplot_order(pd.Index(order), m_se.index.dtype, "order")
         m_se = m_se.reindex(lookup_order)
     return m_se
 
