@@ -1,5 +1,7 @@
 """Tests for the hyperparameter candidate identity in ``SklearnPipelinePermuter`` reports."""
 
+import csv
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -84,17 +86,66 @@ def test_partial_candidate_is_not_best_and_counts_are_reported():
 
 def test_no_complete_candidate_raises():
     permuter = _permuter({"m": [[(A, 0.7)], [(B, 0.8)]]})
-    with pytest.raises(ValueError, match="valid score in every outer fold"):
+    with pytest.raises(ValueError, match="finite score in every outer fold"):
         permuter.best_hyperparameter_pipeline()
 
 
-def test_repeated_draw_in_a_fold_is_not_overweighted():
-    permuter = _permuter({"m": [[(A, 0.9), (A, 0.9), (B, 0.1)], [(A, 0.5), (B, 0.3)]]})
+@pytest.mark.parametrize("a_fold_0", [[(A, 0.99), (A, 0.01)], [(A, 0.01), (A, 0.99)]])
+def test_repeated_draws_are_averaged_within_the_fold_first(a_fold_0):
+    # A: fold 0 mean .5 (two draws), fold 1 .51 -> .505 regardless of draw order; B (.65) wins over A
+    permuter = _permuter({"m": [[*a_fold_0, (B, 0.65)], [(A, 0.51), (B, 0.65)]]})
+    res = permuter.pipeline_score_results()
+    assert len(res) == 5  # every raw draw is kept
+    assert sorted(res["draw_position"].tolist()) == [0, 0, 1, 1, 2]
+    summary = _mean_by_label(permuter)
+    assert summary[("m", "A")][0] == pytest.approx(0.505)
+    assert summary[("m", "A")][1] == pytest.approx(np.std([0.5, 0.51], ddof=1))
+    assert summary[("m", "A")][2] == 2
+    best = permuter.best_hyperparameter_pipeline()
+    assert {p["c"] for p in best["params"]} == {"B"}
+    assert len(best) == 2
+    # one row per fold, consistent with the within-fold summary
+
+
+def test_best_returns_one_averaged_row_per_fold_for_repeated_draws():
+    permuter = _permuter({"m": [[(A, 0.99), (A, 0.01)], [(A, 0.51)]]})
+    best = permuter.best_hyperparameter_pipeline()
+    assert best["mean_test_accuracy"].tolist() == pytest.approx([0.5, 0.51])
+
+
+def test_param_columns_do_not_enter_score_aggregation():
+    cv = [_cv_results([(A, 0.9)]), _cv_results([(A, 0.7)])]
+    for r in cv:
+        r["param_max_train_size"] = [5]
+        r["param_test_size"] = [0.2]
+    permuter = SklearnPipelinePermuter()
+    permuter.scoring = permuter.refit = "accuracy"
+    permuter.param_searches[(("clf", "m"),)] = {"cv_results": cv}
     mean = permuter.mean_pipeline_score_results()
-    top = mean.iloc[0]
-    assert top[("mean_test_accuracy", "mean")] == pytest.approx(0.7)
-    assert top[("n_outer_folds", "count")] == 2
-    assert len(permuter.pipeline_score_results()) == 4
+    assert not any("param_" in str(c[0]) for c in mean.columns)
+    assert permuter.best_hyperparameter_pipeline()["param_max_train_size"].tolist() == [5, 5]
+
+
+def test_closures_with_same_qualified_name_are_distinct_candidates():
+    def make_kernel(scale):
+        def kernel(x, y):
+            return scale * x @ y.T
+
+        return kernel
+
+    k1, k2 = make_kernel(1.0), make_kernel(2.0)
+    permuter = _permuter({"m": [[({"c": k1}, 0.9), ({"c": k2}, 0.1)], [({"c": k2}, 0.3), ({"c": k1}, 0.7)]]})
+    mean = permuter.mean_pipeline_score_results()
+    assert sorted(mean[("mean_test_accuracy", "mean")].tolist()) == pytest.approx([0.2, 0.8])
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf])
+def test_nonfinite_refit_scores_cannot_win(bad):
+    permuter = _permuter({"m": [[(A, bad), (B, 0.5)], [(A, 0.9), (B, 0.6)]]})
+    assert {p["c"] for p in permuter.best_hyperparameter_pipeline()["params"]} == {"B"}
+    only_bad = _permuter({"m": [[(A, bad)], [(A, 0.9)]]})
+    with pytest.raises(ValueError, match="finite score"):
+        only_bad.best_hyperparameter_pipeline()
 
 
 def test_pipelines_are_not_mixed():
@@ -177,7 +228,7 @@ def test_randomized_search_fit_matches_candidates_across_folds():
         assert len({tuple(sorted(p.items())) for p in best["params"]}) == 1
         assert len(best) == 3
     else:
-        with pytest.raises(ValueError, match="valid score in every outer fold"):
+        with pytest.raises(ValueError, match="finite score in every outer fold"):
             permuter.best_hyperparameter_pipeline()
 
 
@@ -219,5 +270,159 @@ def test_nan_refit_score_cannot_win():
     best = permuter.best_hyperparameter_pipeline()
     assert {p["c"] for p in best["params"]} == {"B"}
     only_nan = _permuter({"m": [[(A, 0.9)], [(A, np.nan)]]})
-    with pytest.raises(ValueError, match="valid score"):
+    with pytest.raises(ValueError, match="finite score"):
         only_nan.best_hyperparameter_pipeline()
+
+
+def _write_csv(path, header, rows):
+    with path.open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+_LEGACY_HEADER = ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy", "params", "param_c"]
+
+
+def _load_legacy(tmp_path, rows, header=None):
+    path = tmp_path / "legacy.csv"
+    _write_csv(path, header or _LEGACY_HEADER, rows)
+    loaded = SklearnPipelinePermuter.from_csv(path, num_pipeline_steps=1)
+    loaded.refit = "accuracy"
+    return loaded
+
+
+def test_legacy_csv_with_swapped_position_ids_and_numpy_reprs(tmp_path):
+    rows = [
+        ["m", 0, 0, 0.9, "{'c': np.float64(1.0), 'k': 'np.float64(1.0)', 'n': np.int64(3)}", 1.0],
+        ["m", 1, 0, 0.6, "{'c': 2.0, 'k': 'x', 'n': 3}", 2.0],
+        # fold 1: swapped positions and reordered keys
+        ["m", 0, 1, 0.8, "{'n': 3, 'k': 'x', 'c': 2.0}", 2.0],
+        ["m", 1, 1, 0.7, "{'n': np.int64(3), 'c': 1.0, 'k': 'np.float64(1.0)'}", 1.0],
+    ]
+    loaded = _load_legacy(tmp_path, rows)
+    ids = loaded.results.reset_index().set_index(["outer_fold", "draw_position"])["parameter_combination_id"]
+    assert ids.loc[(0, 0)] == ids.loc[(1, 1)] != ids.loc[(0, 1)] == ids.loc[(1, 0)]
+    # same ids everywhere
+    assert loaded.pipeline_score_results().index.equals(loaded.results.index)
+    mean = loaded.mean_pipeline_score_results()
+    assert sorted(mean[("mean_test_accuracy", "mean")].tolist()) == pytest.approx([0.7, 0.8])
+    assert set(mean[("n_outer_folds", "count")]) == {2}
+    best = loaded.best_hyperparameter_pipeline()
+    assert best["mean_test_accuracy"].tolist() == pytest.approx([0.9, 0.7])
+
+
+def test_legacy_csv_strings_are_preserved_verbatim(tmp_path):
+    rows = [
+        ["m", 0, 0, 0.9, "{'c': 'np.float64(1.0)'}", ""],
+        ["m", 1, 0, 0.1, "{'c': np.float64(1.0)}", ""],
+        ["m", 0, 1, 0.5, "{'c': np.float64(1.0)}", ""],
+        ["m", 1, 1, 0.5, "{'c': 'np.float64(1.0)'}", ""],
+    ]
+    mean = _load_legacy(tmp_path, rows).mean_pipeline_score_results()
+    assert sorted(mean[("mean_test_accuracy", "mean")].tolist()) == pytest.approx([0.3, 0.7])
+
+
+def test_legacy_csv_without_params_column_uses_param_text(tmp_path):
+    header = ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy", "param_c"]
+    rows = [["m", 0, 0, 0.9, "A"], ["m", 1, 0, 0.6, "B"], ["m", 0, 1, 0.8, "B"], ["m", 1, 1, 0.7, "A"]]
+    mean = _load_legacy(tmp_path, rows, header).mean_pipeline_score_results()
+    assert sorted(mean[("mean_test_accuracy", "mean")].tolist()) == pytest.approx([0.7, 0.8])
+
+
+def test_legacy_csv_with_unparsable_params_falls_back_to_param_text(tmp_path):
+    rows = [
+        ["m", 0, 0, 0.9, "{'c': SVC()}", "A"],
+        ["m", 1, 0, 0.6, "{'c': <function f at 0x1>}", "B"],
+        ["m", 0, 1, 0.8, "{'c': <function f at 0x1>}", "B"],
+        ["m", 1, 1, 0.7, "{'c': SVC()}", "A"],
+    ]
+    mean = _load_legacy(tmp_path, rows).mean_pipeline_score_results()
+    assert sorted(mean[("mean_test_accuracy", "mean")].tolist()) == pytest.approx([0.7, 0.8])
+
+
+@pytest.mark.parametrize(
+    "header, rows",
+    [
+        # no identity information at all
+        (
+            ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy"],
+            [["m", 0, 0, 0.9], ["m", 0, 1, 0.8]],
+        ),
+        # missing params cells and no param_* columns
+        (
+            ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy", "params"],
+            [["m", 0, 0, 0.9, "{'c': 'A'}"], ["m", 0, 1, 0.8, ""]],
+        ),
+        # missing params cell and empty param_* cell in the same row
+        (_LEGACY_HEADER, [["m", 0, 0, 0.9, "{'c': 'A'}", "A"], ["m", 0, 1, 0.8, "", ""]]),
+        # unparsable params without param_* columns
+        (
+            ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy", "params"],
+            [["m", 0, 0, 0.9, "{'c': Thing()}"], ["m", 0, 1, 0.8, "{'c': Thing()}"]],
+        ),
+    ],
+)
+def test_ambiguous_legacy_csv_is_rejected_for_grouping(tmp_path, header, rows):
+    loaded = _load_legacy(tmp_path, rows, header)
+    assert len(loaded.results) == 2  # raw results stay available
+    with pytest.raises(ValueError, match="cannot be identified"):
+        loaded.mean_pipeline_score_results()
+    with pytest.raises(ValueError, match="cannot be identified"):
+        loaded.best_hyperparameter_pipeline()
+
+
+def test_csv_export_keeps_every_draw_and_ids_survive_roundtrip(tmp_path):
+    permuter = _permuter({"m": [[(A, 0.99), (A, 0.01), (B, 0.65)], [(B, 0.65), (A, 0.51)]]})
+    path = tmp_path / "res.csv"
+    permuter.export_pipeline_score_results(path)
+    loaded = SklearnPipelinePermuter.from_csv(path, num_pipeline_steps=1)
+    loaded.refit = "accuracy"
+    assert len(loaded.results) == 5
+    assert loaded.results.index.tolist() == permuter.results.index.tolist()
+    pd.testing.assert_frame_equal(loaded.mean_pipeline_score_results(), permuter.mean_pipeline_score_results())
+
+
+def test_ambiguous_csv_is_not_trusted_after_reexport(tmp_path):
+    header = ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy"]
+    loaded = _load_legacy(tmp_path, [["m", 0, 0, 0.9], ["m", 0, 1, 0.8]], header)
+    assert "draw_position" not in loaded.results.columns
+    out = tmp_path / "out.csv"
+    loaded.export_pipeline_score_results(out)
+    reloaded = SklearnPipelinePermuter.from_csv(out, num_pipeline_steps=1)
+    reloaded.refit = "accuracy"
+    with pytest.raises(ValueError, match="cannot be identified"):
+        reloaded.mean_pipeline_score_results()
+
+
+def test_cached_legacy_results_without_draw_position_are_rejected():
+    permuter = SklearnPipelinePermuter()
+    permuter.refit = "accuracy"
+    index = pd.MultiIndex.from_tuples(
+        [("m", 0, 0), ("m", 1, 1)], names=["pipeline_clf", "parameter_combination_id", "outer_fold"]
+    )
+    permuter.results = pd.DataFrame({"mean_test_accuracy": [0.9, 0.8], "params": [A, B]}, index=index)
+    with pytest.raises(ValueError, match="cannot be identified"):
+        permuter.best_hyperparameter_pipeline()
+
+
+def test_merge_keeps_pipelines_with_equal_params_separate_and_reidentifies_candidates():
+    p1 = _permuter({"m1": [[(A, 0.9), (B, 0.6)], [(A, 0.7), (B, 0.8)]]})
+    p2 = _permuter({"m2": [[(B, 0.2), (A, 0.4)], [(B, 0.4), (A, 0.6)]]})
+    for p in (p1, p2):
+        p.pipeline_score_results()
+    merged = SklearnPipelinePermuter.merge_permuter_instances([p1, p2])
+    mean = merged.mean_pipeline_score_results()
+    by_pipeline = mean[("n_outer_folds", "count")].groupby(level="pipeline_clf").agg(["size", "min"])
+    assert by_pipeline.to_dict("index") == {"m1": {"size": 2, "min": 2}, "m2": {"size": 2, "min": 2}}
+    assert merged.best_hyperparameter_pipeline()["mean_test_accuracy"].tolist() == pytest.approx([0.9, 0.7])
+
+
+def test_merge_with_ambiguous_source_does_not_become_valid(tmp_path):
+    header = ["pipeline_clf", "parameter_combination_id", "outer_fold", "mean_test_accuracy"]
+    bad = _load_legacy(tmp_path, [["x", 0, 0, 0.9], ["x", 0, 1, 0.8]], header)
+    bad.scoring = "accuracy"
+    good = _permuter({"m": [[(A, 0.9)], [(A, 0.7)]]})
+    merged = SklearnPipelinePermuter.merge_permuter_instances([good, bad])
+    with pytest.raises(ValueError, match="cannot be identified"):
+        merged.mean_pipeline_score_results()
