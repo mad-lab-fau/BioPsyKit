@@ -135,6 +135,21 @@ def test_empty_datetime_index_without_start(tz):
     assert start is None
 
 
+def test_missing_first_timestamp_requires_explicit_elapsed_time_origin():
+    from biopsykit.io.psg import PSGDataset
+
+    start = pd.Timestamp("2026-01-01 12:00:00", tz="UTC")
+    index = pd.DatetimeIndex([pd.NaT, start + pd.Timedelta(seconds=1)])
+    raw = pd.DataFrame({"ECG": [1, 2]}, index=index)
+    dataset = PSGDataset({"ECG": raw}, {"ECG": 1})
+    with pytest.raises(ValueError, match="Cannot determine elapsed-time origin"):
+        dataset.data_as_df("time")
+    pd.testing.assert_index_equal(dataset.data_as_df("utc_datetime").index, index.rename("date"))
+
+    dataset = PSGDataset({"ECG": raw}, {"ECG": 1}, start_time=start)
+    np.testing.assert_allclose(dataset.data_as_df("time").index, [np.nan, 1])
+
+
 def test_epochs_are_half_open_intervals_relative_to_recording_start():
     from biopsykit.io.psg import PSGDataset
 
@@ -192,6 +207,21 @@ def test_edf_header_timezone_can_be_utc(tmp_path):
     _write_edf_plus(path, datetime(2026, 7, 1, 12, 0, 13))
     dataset = PSGDataset.from_edf_file(path, tz=None)
     assert dataset.start_time_datetime == datetime(2026, 7, 1, 12, 0, 13, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "header_clock, reason", [("2026-03-29 02:30:00", "nonexistent"), ("2026-10-25 02:30:00", "ambiguous")]
+)
+def test_edf_header_clock_requires_unambiguous_local_time(tmp_path, header_clock, reason):
+    pytest.importorskip("mne")
+    from biopsykit.io.psg import PSGDataset
+
+    path = tmp_path / "recording.edf"
+    _write_edf_plus(path, datetime.fromisoformat(header_clock))
+    with pytest.raises(
+        ValueError, match=f"EDF header clock {header_clock} is {reason} in recording timezone 'Europe/Berlin'"
+    ):
+        PSGDataset.from_edf_file(path, tz="Europe/Berlin")
 
 
 def test_mne_is_imported_only_for_edf_loading():

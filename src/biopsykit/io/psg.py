@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from pytz.exceptions import AmbiguousTimeError, NonExistentTimeError
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
 from biopsykit.utils._types_internal import path_t
@@ -20,8 +21,11 @@ class PSGDataset:
     Numeric input indices denote sample counters; TimedeltaIndex values denote elapsed time. DatetimeIndex
     values carry absolute times. Channels can be combined only at a common sampling rate. A missing start
     time permits relative time output; absolute output requires an absolute index or a recording start.
+    For a datetime index, elapsed time uses the recording start or the first timestamp. If neither provides
+    a valid origin, requesting elapsed time raises ValueError.
     Epoch IDs are zero-based half-open 30-second intervals relative to the first recording sample.
-    EDF header clocks are interpreted as local times in ``tz`` and converted to UTC. The MNE EDF reader
+    EDF header clocks are interpreted as local times in ``tz`` and converted to UTC. Ambiguous or nonexistent
+    local header clocks during daylight saving transitions raise ValueError. The MNE EDF reader
     discards start-time subseconds and resamples mixed-rate channels to a common sampling rate. Mixed-rate
     rejection applies to explicitly supplied differing channel rates. MNE is imported only when reading EDF files.
     """
@@ -72,6 +76,11 @@ class PSGDataset:
         -------
         PSGDataset : New Dataset instance
 
+        Raises
+        ------
+        ValueError
+            If the EDF header clock is ambiguous or nonexistent in the recording timezone.
+
         """
         path = Path(path)
         if path.is_dir():
@@ -112,6 +121,11 @@ class PSGDataset:
         Returns
         -------
         pd.DataFrame: Combined data as pandas DataFrame with respective index
+
+        Raises
+        ------
+        ValueError
+            If elapsed time is requested for a datetime index with a missing first timestamp and no recording start.
 
         """
         if self.sampling_rate is None:
@@ -269,6 +283,11 @@ class PSGDataset:
         data: mne.io.Raw object
         fs: sampling rate
 
+        Raises
+        ------
+        ValueError
+            If the local EDF header clock is ambiguous or nonexistent in the recording timezone.
+
         """
         # ensure pathlib
         path = Path(path)
@@ -284,7 +303,14 @@ class PSGDataset:
         if isinstance(edf, RawEDF) and edf.info["meas_date"] is not None:
             # MNE labels the local EDF header clock as UTC without converting it.
             local_clock = pd.Timestamp(edf.info["meas_date"]).tz_localize(None)
-            start = local_clock.tz_localize(tz or "UTC").tz_convert("UTC")
+            recording_tz = tz or "UTC"
+            try:
+                start = local_clock.tz_localize(recording_tz, ambiguous="raise", nonexistent="raise").tz_convert("UTC")
+            except (AmbiguousTimeError, NonExistentTimeError) as error:
+                reason = "ambiguous" if isinstance(error, AmbiguousTimeError) else "nonexistent"
+                raise ValueError(
+                    f"EDF header clock {local_clock} is {reason} in recording timezone {recording_tz!r}."
+                ) from error
             edf.set_meas_date(start.to_pydatetime())
 
         # get sampling rate
@@ -329,6 +355,10 @@ class PSGDataset:
             return data
         relative, absolute = self._time_coordinates(data.index)
         if index == "time":
+            if relative is None:
+                raise ValueError(
+                    "Cannot determine elapsed-time origin without a valid first timestamp or recording start."
+                )
             data.index = pd.Index(relative.total_seconds(), name=index_names[index])
             return data
         if absolute is None:
@@ -343,7 +373,7 @@ class PSGDataset:
             data.index = absolute.rename(index_names[index])
         return data
 
-    def _time_coordinates(self, index: pd.Index) -> tuple[pd.TimedeltaIndex, pd.DatetimeIndex | None]:
+    def _time_coordinates(self, index: pd.Index) -> tuple[pd.TimedeltaIndex | None, pd.DatetimeIndex | None]:
         if not np.isfinite(self.sampling_rate) or self.sampling_rate <= 0:
             raise ValueError("The sampling rate must be finite and greater than zero.")
         if isinstance(index, pd.DatetimeIndex):
@@ -354,7 +384,8 @@ class PSGDataset:
             if absolute.empty:
                 return pd.TimedeltaIndex([]), absolute
             origin = self.start_time_datetime if self.start_time_datetime is not None else absolute[0]
-            return absolute - origin, absolute
+            relative = None if pd.isna(origin) else absolute - origin
+            return relative, absolute
         if isinstance(index, pd.TimedeltaIndex):
             relative = index
         else:

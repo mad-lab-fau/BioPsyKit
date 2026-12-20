@@ -27,10 +27,14 @@
 - For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
   grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
 - `biopsykit.io.psg`: EDF header clocks and naive starts are interpreted as local times in the recording timezone
-  and converted to UTC. Genuinely timezone-aware inputs (including UTC RawArray timestamps) retain their instants.
-  Raw datetime indices now change from timezone-naive to UTC-aware, and Unix timestamps from `int64` to `float64` with subsecond
-  resolution. Numeric sample indices are scaled by sampling rate. Epoch membership uses exact half-open 30-second
-  intervals from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
+  and converted to UTC. Ordinary EDF/EDF+ recordings retain their previous UTC and local datetime instants.
+  Genuinely timezone-aware inputs (including RawArray with a UTC measurement date) now yield corrected timestamps.
+  For EDF recordings, the Raw object's `info["meas_date"]` returned by `load_data_raw()` and `start_time_datetime`
+  now represent the corrected UTC instant. Ambiguous or nonexistent local EDF header clocks raise a `ValueError`.
+  Raw datetime indices change from timezone-naive to UTC-aware, and Unix timestamps from `int64` to `float64` with
+  subsecond resolution. Numeric sample indices are scaled by sampling rate. For datetime indices, elapsed time
+  requires a valid recording start or first timestamp. Epoch membership uses exact half-open 30-second intervals
+  from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
   Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
   to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need
   recomputation.
