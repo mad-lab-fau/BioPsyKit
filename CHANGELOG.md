@@ -51,7 +51,7 @@
   instead of a cryptic `IndexError`. Infinite sample times raise a `ValueError` instead of silently giving infinite
   values. Missing sample times (NaN) give NaN for the affected features; before, a NaN sample was silently dropped
   from the post-stressor window, which gave 0.0 or a wrong `auc_i_post` (e.g. for times `[-10, 0, nan, 20]`). Shared
-  sample times with a NaN in the `time` column are now recognized as shared and no longer dropped `auc_i_post`.
+  sample times with a NaN in the `time` column are now recognized as shared, so `auc_i_post` is no longer silently dropped.
 - `biopsykit.saliva.slope`: Infinite sample times raise a `ValueError`. Sample times must be strictly increasing
   among the non-missing times.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
