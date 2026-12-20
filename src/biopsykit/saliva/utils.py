@@ -257,7 +257,10 @@ def _remove_s0(data: SalivaRawDataFrame) -> SalivaRawDataFrame:
 
 
 def _check_sample_times(sample_times: npt.NDArray) -> None:
-    """Check that all sample times are monotonously increasing.
+    """Check that sample times are not infinite and monotonously increasing.
+
+    Missing sample times (NaN) are allowed and features that depend on a missing time are NaN. Monotonicity is
+    checked on the non-missing times of each row (shared 1D times or per-subject 2D times).
 
     Parameters
     ----------
@@ -267,11 +270,15 @@ def _check_sample_times(sample_times: npt.NDArray) -> None:
     Raises
     ------
     ValueError
-        if values in ``sample_times`` are not monotonously increasing
+        if ``sample_times`` contains infinite values or if values in ``sample_times`` are not monotonously increasing
 
     """
-    if np.any(np.diff(sample_times) <= 0):
-        raise ValueError("'sample_times' must be increasing!")
+    if np.isinf(sample_times).any():
+        raise ValueError("'sample_times' must not contain infinite values.")
+    times = np.asarray(sample_times, dtype=float)
+    for row in np.atleast_2d(times):
+        if np.any(np.diff(row[~np.isnan(row)]) <= 0):
+            raise ValueError("'sample_times' must be increasing!")
 
 
 def _get_sample_times(
@@ -287,7 +294,7 @@ def _get_sample_times(
         # check if dataframe has 'time' column
         if "time" in data.columns:
             sample_times = np.array(data.unstack(level="sample")["time"])
-            if np.all(sample_times == sample_times[0]):
+            if all(np.array_equal(row, sample_times[0], equal_nan=True) for row in sample_times):
                 # all subjects have the same saliva times
                 sample_times = sample_times[0]
         else:
