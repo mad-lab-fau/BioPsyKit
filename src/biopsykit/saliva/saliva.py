@@ -281,6 +281,10 @@ def auc(
     preceded by the name of the saliva type to allow better conversion into long-format later on (if desired).
     So e.g., for cortisol, it will be: ``cortisol_auc_g``.
 
+    .. note::
+        Missing saliva values or missing sample times (NaN) result in NaN for the affected features. If any sample
+        time is missing, ``auc_i_post`` is NaN for all subjects.
+
     Parameters
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
@@ -311,6 +315,9 @@ def auc(
     ------
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
+    ValueError
+        if ``sample_times`` contain infinite values, or if ``compute_auc_post`` is ``True`` and no sample time is
+        ``>= 0``
 
     References
     ----------
@@ -369,6 +376,10 @@ def _auc_compute_auc_post(
 ) -> dict[str, np.ndarray]:
     idxs_post = None
     if sample_times.ndim == 1:
+        if np.isnan(sample_times).any():
+            # a missing sample time makes the post-stressor window undefined
+            auc_data["auc_i_post"] = np.full(len(data), np.nan)
+            return auc_data
         idxs_post = np.where(sample_times >= 0)[0]
     elif sample_times.ndim == 2:
         warnings.warn(
@@ -430,6 +441,8 @@ def slope(
     ------
     IndexError
         if invalid `sample_labels` or `sample_idx` is provided
+    ValueError
+        if ``sample_times`` contain infinite values
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
 

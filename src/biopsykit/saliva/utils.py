@@ -257,7 +257,10 @@ def _remove_s0(data: SalivaRawDataFrame) -> SalivaRawDataFrame:
 
 
 def _check_sample_times(sample_times: npt.NDArray) -> None:
-    """Check that all sample times are monotonously increasing.
+    """Check that sample times are not infinite and monotonously increasing.
+
+    Missing sample times (NaN) are allowed; comparisons involving NaN are skipped, and features that depend on a
+    missing time are NaN.
 
     Parameters
     ----------
@@ -267,11 +270,11 @@ def _check_sample_times(sample_times: npt.NDArray) -> None:
     Raises
     ------
     ValueError
-        if values in ``sample_times`` are not monotonously increasing
+        if ``sample_times`` contains infinite values or if values in ``sample_times`` are not monotonously increasing
 
     """
-    if not np.isfinite(sample_times).all():
-        raise ValueError("'sample_times' must contain finite numeric times.")
+    if np.isinf(sample_times).any():
+        raise ValueError("'sample_times' must not contain infinite values.")
     if np.any(np.diff(sample_times) <= 0):
         raise ValueError("'sample_times' must be increasing!")
 

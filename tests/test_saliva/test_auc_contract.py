@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from biopsykit.saliva import auc
+from biopsykit.saliva import auc, slope
 
 
 def saliva_data():
@@ -20,10 +20,62 @@ def test_multianalyte_auc_post_equals_individual_calls():
         single = auc(data[[analyte]], saliva_type=analyte, sample_times=[-10, 0, 10], compute_auc_post=True)
         pd.testing.assert_frame_equal(together[analyte], single)
         assert f"{analyte}_auc_i_post" in single
+    assert together["cortisol"].iloc[0].to_dict() == {
+        "cortisol_auc_g": 60.0,
+        "cortisol_auc_i": 40.0,
+        "cortisol_auc_i_post": 10.0,
+    }
+    assert together["amylase"].iloc[0].to_dict() == {
+        "amylase_auc_g": 120.0,
+        "amylase_auc_i": 80.0,
+        "amylase_auc_i_post": 20.0,
+    }
     pd.testing.assert_frame_equal(data, original)
 
 
-@pytest.mark.parametrize("times", [[-30, -20, -10], [-10, np.nan, 10], [-10, np.inf, 10]])
-def test_invalid_post_interval_or_time_values_raise_clearly(times):
-    with pytest.raises(ValueError, match="finite|post|nonnegative"):
+def multi_subject_data(cortisol, time=None):
+    index = pd.MultiIndex.from_product(
+        [["s1", "s2", "s3"][: len(cortisol) // 3], ["S1", "S2", "S3"]], names=["subject", "sample"]
+    )
+    data = pd.DataFrame({"cortisol": cortisol}, index=index)
+    if time is not None:
+        data["time"] = time
+    return data
+
+
+@pytest.mark.parametrize("times", [[-30, -20, -10], [-10, 0, np.inf]])
+def test_invalid_post_interval_or_infinite_times_raise_clearly(times):
+    with pytest.raises(ValueError, match="infinite|post|nonnegative"):
         auc(saliva_data()[["cortisol"]], sample_times=times, compute_auc_post=True)
+
+
+def test_infinite_times_raise_in_slope():
+    with pytest.raises(ValueError, match="infinite"):
+        slope(saliva_data()[["cortisol"]], sample_idx=[0, 2], sample_times=[-10, 0, np.inf])
+
+
+def test_missing_sample_time_gives_nan_not_error():
+    result = auc(saliva_data()[["cortisol"]], sample_times=[-10, np.nan, 10], compute_auc_post=True)
+    assert result.shape == (1, 3)
+    assert result.isna().all().all()
+
+
+def test_missing_sample_time_in_slope_still_returns_values():
+    result = slope(saliva_data()[["cortisol"]], sample_idx=[0, 2], sample_times=[-10, np.nan, 10])
+    assert result.iloc[0, 0] == pytest.approx(0.2)
+
+
+def test_per_subject_missing_time_only_affects_that_subject():
+    data = multi_subject_data([1, 3, 5, 2, 4, 8], time=[-10, 0, 10, -10, np.nan, 10])
+    result = auc(data, saliva_type="cortisol")
+    np.testing.assert_allclose(result.to_numpy(), [[60.0, 40.0], [np.nan, np.nan]])
+
+
+def test_missing_values_give_nan_for_affected_features_only():
+    data = multi_subject_data([1, 3, 5, 2, np.nan, 8, np.nan, 4, 6])
+    result = auc(data, saliva_type="cortisol", sample_times=[-10, 0, 10], compute_auc_post=True)
+    expected = np.array([[60.0, 40.0, 10.0], [np.nan, np.nan, np.nan], [np.nan, np.nan, 10.0]])
+    np.testing.assert_allclose(result.to_numpy(), expected)
+
+    slopes = slope(data, saliva_type="cortisol", sample_idx=[0, 2], sample_times=[-10, 0, 10])
+    np.testing.assert_allclose(slopes.to_numpy().ravel(), [0.2, 0.3, np.nan])
