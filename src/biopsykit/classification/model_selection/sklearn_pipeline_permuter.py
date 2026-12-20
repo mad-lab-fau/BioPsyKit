@@ -139,12 +139,12 @@ def _csv_candidate_keys(results: pd.DataFrame, file_path: Path) -> list[Any]:
     unparsable fall back to the raw text of their ``param_*`` cells (which needs at least one non-empty cell). Text
     cannot tell the string ``"1"`` from the number ``1`` (nor ``1`` from ``1.0`` in a mixed column) and relies on the
     ``repr`` of non-literal objects. Therefore, a fallback row is rejected if its text equals the text of a parsed
-    row of the same pipeline, because it could belong to any of the matching candidates.
+    row of the same pipeline, or if rows of the same pipeline with the same text have different original ``params``
+    cells (e.g., ``{'c': 1, ...}`` vs. ``{'c': 1.0, ...}`` with both ``param_c`` written as ``1.0``), because the text
+    cannot tell which candidate they belong to.
     """
-    if "params" in results.columns:
-        parsed = [_parse_params_text(p) for p in results["params"]]
-    else:
-        parsed = [None] * len(results)
+    originals = [p if isinstance(p, str) else "" for p in results.get("params", [""] * len(results))]
+    parsed = [_parse_params_text(o) for o in originals]
     if all(p is not None for p in parsed):
         return [_params_key(p) for p in parsed]
     param_cols = [c for c in results.columns if str(c).startswith("param_")]
@@ -162,11 +162,15 @@ def _csv_candidate_keys(results: pd.DataFrame, file_path: Path) -> list[Any]:
     for pipe, par, txt in zip(pipelines, parsed, texts, strict=True):
         if par is not None:
             parsed_texts.setdefault(pipe, set()).add(txt)
+    fallback_originals: dict[Any, set] = {}
+    for pipe, par, txt, orig in zip(pipelines, parsed, texts, originals, strict=True):
+        if par is None:
+            fallback_originals.setdefault((pipe, txt), set()).add(orig)
     keys = []
     for pipe, par, txt in zip(pipelines, parsed, texts, strict=True):
         if par is not None:
             keys.append(_params_key(par))
-        elif len(txt) == 0 or txt in parsed_texts.get(pipe, set()):
+        elif len(txt) == 0 or txt in parsed_texts.get(pipe, set()) or len(fallback_originals[(pipe, txt)]) > 1:
             raise error
         else:
             keys.append(("text", txt))
@@ -491,9 +495,11 @@ class SklearnPipelinePermuter:
         -----
         Files exported by earlier versions (without the column ``draw_position``) store row positions as
         ``parameter_combination_id``. These ids are replaced by the identity of the hyperparameters, which is read
-        from the ``params`` column (plain literals and numpy scalars are parsed safely, nothing is evaluated) or, if
-        that is not possible, from the raw text of the ``param_*`` columns. The text fallback cannot distinguish the
-        string ``"1"`` from the number ``1``. If neither is reliable for every row, the raw results are loaded
+        from the ``params`` column (plain literals and numpy scalars are parsed safely, nothing is evaluated). Only
+        rows whose ``params`` cell cannot be parsed fall back to the raw text of their ``param_*`` cells. The text
+        fallback cannot distinguish the string ``"1"`` from the number ``1``; therefore, rows of a pipeline whose
+        unparsed ``params`` cells differ although their ``param_*`` text is identical (e.g., ``1`` vs. ``1.0``) are
+        rejected as ambiguous. If any candidate cannot be identified reliably, the raw results are loaded
         unchanged, but ``mean_pipeline_score_results`` and ``best_hyperparameter_pipeline`` raise a ``ValueError``.
         The refit metric is not stored in the csv file and has to be set via the ``refit`` attribute to use these
         functions.

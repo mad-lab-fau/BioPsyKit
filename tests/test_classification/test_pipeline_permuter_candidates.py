@@ -547,3 +547,47 @@ def test_legacy_result_only_pickle_is_rejected(tmp_path):
     permuter.to_pickle(path)
     with pytest.raises(ValueError, match="cannot be identified"):
         SklearnPipelinePermuter.from_pickle(path).mean_pipeline_score_results()
+
+
+_STEP_HEADER = [*_LEGACY_HEADER, "param_step"]
+_S1 = "{'c': 1, 'step': StandardScaler()}"
+_S2 = "{'c': 1.0, 'step': StandardScaler()}"
+_AMBIGUOUS_REPR_ROWS = [
+    ["m", 0, 0, 0.9, _S1, "1.0", "StandardScaler()"],
+    ["m", 1, 0, 0.2, _S2, "1.0", "StandardScaler()"],
+    ["m", 0, 1, 0.4, _S2, "1.0", "StandardScaler()"],
+    ["m", 1, 1, 0.8, _S1, "1.0", "StandardScaler()"],
+]
+
+
+def test_fallback_rows_with_different_original_params_for_same_text_are_rejected(tmp_path):
+    loaded = _load_legacy(tmp_path, _AMBIGUOUS_REPR_ROWS, _STEP_HEADER)
+    assert len(loaded.results) == 4  # raw rows are preserved
+    with pytest.raises(ValueError, match="cannot be identified"):
+        loaded.mean_pipeline_score_results()
+    with pytest.raises(ValueError, match="cannot be identified"):
+        loaded.best_hyperparameter_pipeline()
+
+
+def test_fallback_rows_with_consistent_original_params_still_work(tmp_path):
+    rows = [
+        ["m", 0, 0, 0.9, _S1, "1.0", "StandardScaler()"],
+        ["m", 1, 0, 0.2, "{'c': 2, 'step': StandardScaler()}", "2.0", "StandardScaler()"],
+        ["m", 0, 1, 0.4, "{'c': 2, 'step': StandardScaler()}", "2.0", "StandardScaler()"],
+        ["m", 1, 1, 0.8, _S1, "1.0", "StandardScaler()"],
+    ]
+    mean = _load_legacy(tmp_path, rows, _STEP_HEADER).mean_pipeline_score_results()
+    assert sorted(mean[("mean_test_accuracy", "mean")].tolist()) == pytest.approx([0.3, 0.85])
+
+
+def test_merge_of_rejected_csv_stays_rejected_after_reexport(tmp_path):
+    bad = _load_legacy(tmp_path, _AMBIGUOUS_REPR_ROWS, _STEP_HEADER)
+    bad.scoring = "accuracy"
+    good = _permuter({"x": [[(A, 0.9)], [(A, 0.7)]]})
+    merged = SklearnPipelinePermuter.merge_permuter_instances([good, bad])
+    out = tmp_path / "merged.csv"
+    merged.export_pipeline_score_results(out)
+    reloaded = SklearnPipelinePermuter.from_csv(out, num_pipeline_steps=1)
+    reloaded.refit = "accuracy"
+    with pytest.raises(ValueError, match="cannot be identified"):
+        reloaded.mean_pipeline_score_results()

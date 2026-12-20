@@ -51,7 +51,8 @@
   folds, and the new column `("n_outer_folds", "count")` reports the distinct fold count.
   `best_hyperparameter_pipeline()` only considers candidates with a finite score in every outer fold of their pipeline
   (otherwise `ValueError`) and returns one averaged row per fold. `from_csv` re-identifies legacy exports from `params`
-  (parsed without `eval`, with the `param_*` text only as a fallback for unparsable rows) and makes the summaries raise a `ValueError` if the candidates are
+  (parsed without `eval`, with the `param_*` text only as a fallback for unparsable rows, which is rejected if
+  different unparsed `params` share the same text) and makes the summaries raise a `ValueError` if the candidates are
   ambiguous (cached results without `draw_position` are rejected the same way). `merge_permuter_instances` keeps all
   raw draws and re-identifies the merged candidates (results of invalid merges lose `draw_position` and are rejected on
   reload; legacy fitted pickles are recomputed from their stored searches). Grid-search results are unchanged; means, ranking and best pipeline of randomized searches may change.
