@@ -137,7 +137,9 @@ def find_cols(
     return data_filt, cols
 
 
-def zero_pad_columns(data: pd.DataFrame, inplace: bool | None = False) -> pd.DataFrame | None:
+def zero_pad_columns(
+    data: pd.DataFrame, inplace: bool | None = False, *, subset: Sequence[str] | None = None
+) -> pd.DataFrame | None:
     r"""Add zero-padding to numbers at the **end** of column names in a dataframe.
 
     .. warning::
@@ -150,28 +152,34 @@ def zero_pad_columns(data: pd.DataFrame, inplace: bool | None = False) -> pd.Dat
         dataframe with columns to zero-pad
     inplace : bool, optional
         whether to perform the operation inplace or not. Default: ``False``
+    subset : sequence of str, optional
+        Column labels to zero-pad. The padding width is determined from these columns only.
+        Use ``None`` to include all columns or an empty sequence to leave all labels unchanged.
 
     Returns
     -------
     :class:`~pandas.DataFrame` or ``None``
         dataframe with zero-padded columns or ``None`` if ``inplace`` is ``True``
 
+    Raises
+    ------
+    KeyError
+        If any label in ``subset`` is missing from the dataframe.
+
     """
     _assert_is_dtype(data, pd.DataFrame)
-    if not inplace:
-        data = data.copy()
-
-    nums = [re.findall(r"(\d+)$", c) for c in data.columns]
-    nums = [c[0] if len(c) > 0 else "" for c in nums]
-    if len(nums) == 0:
+    if subset is None and data.columns.empty:
         return pd.DataFrame()
-    zfill_num = max(*list(map(len, nums)), 2)
 
-    data.columns = [re.sub(r"(\d+)$", lambda m: m.group(1).zfill(zfill_num), c) for c in data.columns]
+    selected = data.columns if subset is None else pd.Index(subset)
+    missing = selected.difference(data.columns, sort=False)
+    if not missing.empty:
+        raise KeyError(f"Columns in subset not found: {missing.tolist()}")
 
-    if inplace:
-        return None
-    return data
+    suffixes = (re.search(r"\d+$", column) for column in selected)
+    width = max(2, max((len(match[0]) for match in suffixes if match), default=0))
+    labels = {column: re.sub(r"\d+$", lambda match: match[0].zfill(width), column) for column in selected}
+    return data.rename(columns=labels, inplace=bool(inplace))
 
 
 def to_idx(col_idxs: npt.NDArray | Sequence[int]) -> np.ndarray:

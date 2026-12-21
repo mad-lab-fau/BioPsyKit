@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New Features
+
+- `biopsykit.questionnaires.utils.zero_pad_columns`: Add a `subset` argument to pad item numbers in selected
+  columns. The selected columns determine the padding width.
+
 ### Breaking changes
 
 - `biopsykit.signals.imu.static_moment_detection.find_static_moments`: Interval ends are now exclusive, matching slices
