@@ -4,6 +4,9 @@
 
 ### Breaking changes
 
+- `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
+  call `sssq(data, language="german")` or `sssq_g(data)`. German score columns now use the `SSSQ_G_` prefix.
+  The German Worry subscale now includes item 23, which changes its calculated scores.
 - `biopsykit.signals.imu.static_moment_detection.find_static_moments`: Interval ends are now exclusive, matching slices
   `[start:end]`. Convert saved outputs from earlier versions by adding one to their `end` column.
 - `HeartbeatSegmentationNeurokit`: Fixed-length heartbeat ends are now exclusive, and padded, incomplete segments

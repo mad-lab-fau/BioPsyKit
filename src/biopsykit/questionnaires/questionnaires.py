@@ -6092,26 +6092,28 @@ def sssq(
     subscales: dict[str, Sequence[str | int]] | None = None,
     language: Literal["english", "german"] | None = None,
 ) -> pd.DataFrame:
-    """Compute the **Short Stress State Questionnaire in German (SSSQ-G)**.
+    """Compute the **Short Stress State Questionnaire (SSSQ)**.
 
-    The SSSQ-G measures subjective responses to acute stress across affective, cognitive, and motivational domains.
-    This implementation uses the six-factor solution of the 24-item SSSQ-G described by Ringgold et al. (2024).
-    The original English SSSQ has three factors (Distress, Task Engagement, and Worry; Helton & Näswall, 2015).
-    In the German six-factor solution, Distress is divided into Distress and Negative Affect, Task Engagement into
-    Confidence and Motivation, and Worry into Worry and Self-Evaluation.
+    The 24-item questionnaire measures subjective responses to acute stress across affective, cognitive, and
+    motivational domains. The English SSSQ (Helton & Näswall, 2015) has three factors, with one-based item indices:
 
-    The default subscales in this implementation use the following one-based item indices:
+    * Distress (``Distress``): [1, 3, 4, 6, 7, 8, 9, 10]
+    * Task Engagement (``Engagement``): [2, 5, 11, 12, 13, 17, 21, 22]
+    * Worry (``Worry``): [14, 15, 16, 18, 19, 20, 23, 24]
+
+    The German SSSQ-G (Ringgold et al., 2024) uses a six-factor solution:
 
     * Distress (``Distress``): [1, 6, 7, 8, 9]
-    * Worry (``Worry``): [18, 19, 20, 24]
+    * Worry (``Worry``): [18, 19, 20, 23, 24]
     * Confidence (``Confidence``): [2, 5, 17, 21, 22]
     * Negative Affect (``NegativeAffect``): [3, 4, 10]
     * Motivation (``Motivation``): [11, 12, 13]
     * Self-Evaluation (``SelfEvaluation``): [14, 15, 16]
 
-    Subscale scores are computed as item means. With the default subscales, item 23 is included only in the
-    total score. The total score is the mean across all items after reversing items 2, 5, 11, 12, 13, 17, 21, and 22.
-    Higher total scores indicate greater subjective stress.
+    Subscale scores are computed as item means. For the German version, if all 24 items are supplied in their
+    original order, the total score is the mean across all items after reversing items 2, 5, 11, 12, 13, 17, 21,
+    and 22. Higher German total scores indicate greater subjective stress. The English version returns only
+    the three subscale scores by default.
 
     .. note::
         This implementation assumes a score range of [1, 5].
@@ -6136,13 +6138,15 @@ def sssq(
         A dictionary with subscale names (keys) and column names or column indices (count-by-1) (values)
         if only specific subscales should be computed.
     language : str, optional
-        questionnaire language. Currently only ``german`` is supported and used by default.
+        questionnaire language and associated scoring model. Default: ``english``. Select ``german`` for the
+        SSSQ-G six-factor solution, also available via :func:`sssq_g`.
 
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        SSSQ-G subscale means and total score (``SSSQ_Total``), using the existing ``SSSQ_`` column prefix.
+        Subscale means with the ``SSSQ_`` prefix for the English version or ``SSSQ_G_`` for the German version.
+        The German version additionally returns ``SSSQ_G_Total`` if all 24 items are supplied.
 
 
     Raises
@@ -6167,16 +6171,16 @@ def sssq(
     https://doi.org/10.1027/2512-8442/a000160
 
     """
-    score_name = "SSSQ"
     score_range = [1, 5]
-    # TODO add english version
-    supported_versions = ["german"]
+    supported_versions = ["english", "german"]
 
     if language is None:
-        language = "german"
+        language = "english"
 
     if language not in supported_versions:
         raise ValueError(f"questionnaire_version must be one of {supported_versions}, not {language}.")
+
+    score_name = "SSSQ_G" if language == "german" else "SSSQ"
 
     if columns is not None:
         # if columns parameter is supplied: slice columns from dataframe
@@ -6185,24 +6189,56 @@ def sssq(
 
     if subscales is None:
         _assert_num_columns(data, 24)
-        subscales = {
-            "Distress": [1, 6, 7, 8, 9],
-            "Worry": [18, 19, 20, 24],
-            "Confidence": [2, 5, 17, 21, 22],
-            "NegativeAffect": [3, 4, 10],
-            "Motivation": [11, 12, 13],
-            "SelfEvaluation": [14, 15, 16],
-        }
+        if language == "english":
+            subscales = {
+                "Distress": [1, 3, 4, 6, 7, 8, 9, 10],
+                "Engagement": [2, 5, 11, 12, 13, 17, 21, 22],
+                "Worry": [14, 15, 16, 18, 19, 20, 23, 24],
+            }
+        else:
+            subscales = {
+                "Distress": [1, 6, 7, 8, 9],
+                "Worry": [18, 19, 20, 23, 24],
+                "Confidence": [2, 5, 17, 21, 22],
+                "NegativeAffect": [3, 4, 10],
+                "Motivation": [11, 12, 13],
+                "SelfEvaluation": [14, 15, 16],
+            }
 
     _assert_value_range(data, score_range)
 
-    # compute total score
     sssq_data = _compute_questionnaire_subscales(data, score_name, subscales, agg_type="mean")
 
-    # items 2, 5, 11, 12, 13, 17, 21, 22 are reverse coded in the total scale score, but these items are kept as
-    # originally coded in all other analyses and subscales.
-    data_inv = invert(data, score_range, cols=to_idx([2, 5, 11, 12, 13, 17, 21, 22]))
-
-    sssq_data[f"{score_name}_Total"] = data_inv.mean(axis=1)
+    if language == "german" and len(data.columns) == 24:
+        # Reverse-code confidence and motivation items only for the German total score.
+        data_inv = invert(data, score_range, cols=to_idx([2, 5, 11, 12, 13, 17, 21, 22]))
+        sssq_data[f"{score_name}_Total"] = data_inv.mean(axis=1)
 
     return pd.DataFrame(sssq_data, index=data.index)
+
+
+def sssq_g(
+    data: pd.DataFrame,
+    columns: Sequence[str] | pd.Index | None = None,
+    subscales: dict[str, Sequence[str | int]] | None = None,
+) -> pd.DataFrame:
+    """Compute the **Short Stress State Questionnaire in German (SSSQ-G)**.
+
+    Use the six-factor scoring model of Ringgold et al. (2024). See :func:`sssq` for item indices and scoring details.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        dataframe containing questionnaire data
+    columns : list of str or :class:`pandas.Index`, optional
+        list with item column names in their original order
+    subscales : dict, optional
+        dictionary of subscale names and corresponding item indices or column names
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        SSSQ-G subscale means and, when all 24 items are supplied, the total score
+
+    """
+    return sssq(data, columns=columns, subscales=subscales, language="german")
