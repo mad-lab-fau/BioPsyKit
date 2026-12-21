@@ -1,6 +1,8 @@
 """Module for systematically evaluating different combinations of sklearn pipelines."""
 
+import ast
 import functools
+import numbers
 import pickle
 import re
 from collections.abc import Sequence
@@ -8,7 +10,7 @@ from copy import deepcopy
 from inspect import getmembers, signature
 from itertools import product
 from pathlib import Path
-from shutil import rmtree
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -28,6 +30,191 @@ from biopsykit.utils._datatype_validation_helper import _assert_file_extension
 from biopsykit.utils._types_internal import path_t, str_t
 
 __all__ = ["SklearnPipelinePermuter"]
+
+
+_SCORE_COLUMNS = re.compile(r"^(split\d+|mean|std|rank)_(test|train)_")
+_NUMPY_SCALAR_TYPES = {
+    **{f"float{n}": float for n in (16, 32, 64)},
+    **{f"{k}int{n}": int for k in ("", "u") for n in (8, 16, 32, 64)},
+    "bool_": bool,
+    "str_": str,
+}
+
+
+def _canonical_value(value: Any) -> Any:  # noqa: C901, PLR0911
+    """Convert a hyperparameter value into a hashable, order-independent identity.
+
+    int and float stay distinct (e.g., ``max_features=1`` vs. ``1.0``). Unknown hashable objects (including functions
+    and closures) are compared by their own hash/equality, i.e., by object identity unless they define equality;
+    unknown unhashable objects only match themselves.
+    """
+    if value is None:
+        return ("none",)
+    if isinstance(value, bool | np.bool_):
+        return ("bool", bool(value))
+    if isinstance(value, numbers.Integral):
+        return ("int", int(value))
+    if isinstance(value, float | np.floating):
+        value = float(value)
+        return ("nan",) if value != value else ("float", value)  # noqa: PLR0124
+    if isinstance(value, str | bytes):
+        return (type(value).__name__, value)
+    if isinstance(value, dict):
+        return ("dict", frozenset((_canonical_value(k), _canonical_value(v)) for k, v in value.items()))
+    if isinstance(value, list | tuple):
+        return (type(value).__name__, tuple(_canonical_value(v) for v in value))
+    if isinstance(value, set | frozenset):
+        return ("set", frozenset(_canonical_value(v) for v in value))
+    if isinstance(value, np.ndarray):
+        return ("array", value.shape, _canonical_value(value.tolist()))
+    if isinstance(value, BaseEstimator):
+        return (
+            "estimator",
+            type(value).__module__,
+            type(value).__qualname__,
+            _canonical_value(value.get_params(deep=False)),
+        )
+    try:
+        hash(value)
+    except TypeError:
+        return ("id", type(value).__qualname__, id(value))
+    return ("hashable", type(value).__module__, type(value).__qualname__, value)
+
+
+def _safe_literal(node: ast.AST) -> Any:  # noqa: PLR0911
+    """Evaluate a literal expression tree without executing code (``ast`` nodes are only inspected)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str | bytes | int | float | bool | type(None)):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in {"nan", "inf"}:
+        return float(node.id)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+        operand = _safe_literal(node.operand)
+        if isinstance(operand, int | float) and not isinstance(operand, bool):
+            return -operand if isinstance(node.op, ast.USub) else operand
+    if isinstance(node, ast.List):
+        return [_safe_literal(e) for e in node.elts]
+    if isinstance(node, ast.Tuple):
+        return tuple(_safe_literal(e) for e in node.elts)
+    if isinstance(node, ast.Set):
+        return {_safe_literal(e) for e in node.elts}
+    if isinstance(node, ast.Dict) and None not in node.keys:
+        return {_safe_literal(k): _safe_literal(v) for k, v in zip(node.keys, node.values, strict=True)}
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in {"np", "numpy"}
+        and node.func.attr in _NUMPY_SCALAR_TYPES
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        # numpy >= 2 prints scalars as np.float64(1.0)
+        return _NUMPY_SCALAR_TYPES[node.func.attr](_safe_literal(node.args[0]))
+    raise ValueError("unsupported expression")
+
+
+def _parse_params_text(text: Any) -> dict | None:
+    """Parse the string representation of a ``params`` dictionary (as written to csv) without ``eval``.
+
+    Returns ``None`` if the text is not a dictionary of plain literals (and numpy scalars).
+    """
+    if not isinstance(text, str):
+        return None
+    try:
+        params = _safe_literal(ast.parse(text.strip(), mode="eval").body)
+    except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError):
+        return None
+    return params if isinstance(params, dict) and all(isinstance(k, str) for k in params) else None
+
+
+def _params_key(params: dict) -> Any:
+    """Return a hashable identity of one hyperparameter candidate (the ``params`` entry of ``cv_results_``)."""
+    return _canonical_value(dict(params))
+
+
+def _csv_candidate_keys(results: pd.DataFrame, file_path: Path) -> list[Any]:
+    """Derive candidate identities of a legacy csv file, or raise ``ValueError`` if they are ambiguous.
+
+    The parsed ``params`` cell is used wherever it can be parsed. Only rows whose ``params`` cell is missing or
+    unparsable fall back to the raw text of their ``param_*`` cells (which needs at least one non-empty cell). Text
+    cannot tell the string ``"1"`` from the number ``1`` (nor ``1`` from ``1.0`` in a mixed column) and relies on the
+    ``repr`` of non-literal objects. Therefore, a fallback row is rejected if its text equals the text of a parsed
+    row of the same pipeline, or if rows of the same pipeline with the same text have different original ``params``
+    cells (e.g., ``{'c': 1, ...}`` vs. ``{'c': 1.0, ...}`` with both ``param_c`` written as ``1.0``), because the text
+    cannot tell which candidate they belong to.
+    """
+    originals = [p if isinstance(p, str) else "" for p in results.get("params", [""] * len(results))]
+    parsed = [_parse_params_text(o) for o in originals]
+    if all(p is not None for p in parsed):
+        return [_params_key(p) for p in parsed]
+    param_cols = [c for c in results.columns if str(c).startswith("param_")]
+    error = ValueError(
+        f"The hyperparameter candidates of '{file_path.name}' cannot be identified reliably because the `params` "
+        "cells of some rows are missing or cannot be parsed, and their `param_*` cells are not available or are "
+        "ambiguous. Re-export the results from a fitted permuter."
+    )
+    if not param_cols:
+        raise error
+    raw = pd.read_csv(file_path, dtype=str, keep_default_na=False, usecols=param_cols)
+    texts = [frozenset((c, t) for c, t in row.items() if t != "") for _, row in raw.iterrows()]
+    pipelines = list(zip(*[results.index.get_level_values(n) for n in results.index.names[:-2]], strict=True))
+    parsed_texts: dict[Any, set] = {}
+    for pipe, par, txt in zip(pipelines, parsed, texts, strict=True):
+        if par is not None:
+            parsed_texts.setdefault(pipe, set()).add(txt)
+    fallback_originals: dict[Any, set] = {}
+    for pipe, par, txt, orig in zip(pipelines, parsed, texts, originals, strict=True):
+        if par is None:
+            fallback_originals.setdefault((pipe, txt), set()).add(orig)
+    keys = []
+    for pipe, par, txt in zip(pipelines, parsed, texts, strict=True):
+        if par is not None:
+            keys.append(_params_key(par))
+        elif len(txt) == 0 or txt in parsed_texts.get(pipe, set()) or len(fallback_originals[(pipe, txt)]) > 1:
+            raise error
+        else:
+            keys.append(("text", txt))
+    return keys
+
+
+def _valid_draw_positions(draw_position: pd.Series) -> bool:
+    """Check that every row has a non-negative integer ``draw_position``."""
+    values = pd.to_numeric(draw_position, errors="coerce")
+    return bool(
+        values.notna().all() and np.isfinite(values).all() and (values >= 0).all() and (values == values.round()).all()
+    )
+
+
+def _assign_candidate_ids(results: pd.DataFrame, keys: Sequence[Any]) -> pd.DataFrame:
+    """Assign ``parameter_combination_id`` from the candidate identities ``keys`` (one per row of ``results``).
+
+    Ids are numbered per pipeline in order of first appearance (outer fold, then ``draw_position``), so that results
+    of ordinary grid searches keep their ids. All rows are kept, the column ``draw_position`` retains the position of
+    each row in the ``cv_results_`` of its outer fold.
+    """
+    names = list(results.index.names)
+    pipeline_levels, id_level, fold_level = names[:-2], names[-2], names[-1]
+    df = results.reset_index()
+    df["_key"] = list(keys)
+    df = df.sort_values([*pipeline_levels, fold_level, "draw_position"], kind="stable")
+    new_ids = pd.Series(0, index=df.index, dtype=int)
+    for _, group in df.groupby(pipeline_levels, sort=False, dropna=False):
+        mapping: dict[Any, int] = {}
+        new_ids.loc[group.index] = [mapping.setdefault(k, len(mapping)) for k in group["_key"]]
+    df[id_level] = new_ids
+    df = df.drop(columns="_key").sort_values([*names, "draw_position"], kind="stable").set_index(names)
+    return df.sort_index(axis=1)
+
+
+def _per_candidate_fold(results: pd.DataFrame) -> pd.DataFrame:
+    """Reduce repeated draws: average the scores of a candidate within each outer fold (one row per fold)."""
+    score_cols = [c for c in results.columns if _SCORE_COLUMNS.match(str(c))]
+    other_cols = [c for c in results.columns if c not in score_cols and c != "draw_position"]
+    grouped = results.groupby(level=list(results.index.names), sort=True)
+    parts = [grouped[score_cols].mean()]
+    if other_cols:
+        parts.append(grouped[other_cols].first())
+    return pd.concat(parts, axis=1)[[c for c in results.columns if c in score_cols or c in other_cols]]
 
 
 def _is_regression_scoring(scoring: str_t) -> bool:
@@ -218,11 +405,14 @@ class SklearnPipelinePermuter:
 
         self._results_set: bool = False
 
+        self._candidate_ids_error: str | None = None
+        """Reason why candidates of csv-loaded results cannot be identified (``None`` if they can)."""
+
         if model_dict is None and param_dict is None:
             # create empty instance
             return
 
-        self.random_state = RandomState(random_state)
+        self.random_state = None if random_state is None else RandomState(random_state)
 
         self._set_permuter_params(model_dict, param_dict, hyper_search_dict)
 
@@ -241,7 +431,8 @@ class SklearnPipelinePermuter:
 
         model_combinations = list(product(*[[(step, k) for k in list(model_dict[step].keys())] for step in model_dict]))
 
-        # assert that all entries of the param dict are lists for uniform handling
+        param_dict = deepcopy(param_dict)
+        # Normalize a private copy; never replace values inside the caller's mapping.
         for k, v in param_dict.items():
             if isinstance(v, dict):
                 param_dict[k] = [v]
@@ -301,13 +492,44 @@ class SklearnPipelinePermuter:
         :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter`
             ``SklearnPipelinePermuter`` instance with results from csv file
 
+        Notes
+        -----
+        Files exported by earlier versions (without the column ``draw_position``) store row positions as
+        ``parameter_combination_id``. These ids are replaced by the identity of the hyperparameters, which is read
+        from the ``params`` column (plain literals and numpy scalars are parsed safely, nothing is evaluated). Only
+        rows whose ``params`` cell cannot be parsed fall back to the raw text of their ``param_*`` cells. The text
+        fallback cannot distinguish the string ``"1"`` from the number ``1``; therefore, rows of a pipeline whose
+        unparsed ``params`` cells differ although their ``param_*`` text is identical (e.g., ``1`` vs. ``1.0``) are
+        rejected as ambiguous. If any candidate cannot be identified reliably, the raw results are loaded
+        unchanged, but ``mean_pipeline_score_results`` and ``best_hyperparameter_pipeline`` raise a ``ValueError``.
+        The refit metric is not stored in the csv file and has to be set via the ``refit`` attribute to use these
+        functions.
+
         """
         # assert pathlib
         file_path = Path(file_path)
         _assert_file_extension(file_path, ".csv")
         score_summary = pd.read_csv(file_path)
-        score_summary = score_summary.set_index(list(score_summary.columns)[: num_pipeline_steps + 2])
         pipeline_permuter = SklearnPipelinePermuter()
+        index_cols = list(score_summary.columns)[: num_pipeline_steps + 2]
+        score_summary = score_summary.set_index(index_cols)
+        if "draw_position" not in score_summary.columns:
+            # legacy export: ids are row positions of each outer fold, so identify the candidates (once) here
+            try:
+                keys = _csv_candidate_keys(score_summary, file_path)
+            except ValueError as e:
+                # keep the raw results untrusted (no `draw_position`), so that re-exports are rejected as well
+                pipeline_permuter._candidate_ids_error = str(e)
+            else:
+                score_summary["draw_position"] = score_summary.index.get_level_values(-2)
+                score_summary = _assign_candidate_ids(score_summary, keys)
+        elif not _valid_draw_positions(score_summary["draw_position"]):
+            # fail closed: incomplete or invalid positions must not make the stored ids trusted
+            pipeline_permuter._candidate_ids_error = (
+                f"The hyperparameter candidates of '{file_path.name}' cannot be identified reliably because the "
+                "column `draw_position` is incomplete or invalid."
+            )
+            score_summary = score_summary.drop(columns="draw_position")
         pipeline_permuter.results = score_summary
         return pipeline_permuter
 
@@ -351,7 +573,7 @@ class SklearnPipelinePermuter:
         """
         return self._fit(X=X, y=y, outer_cv=outer_cv, inner_cv=inner_cv, scoring=scoring, use_cache=use_cache, **kwargs)
 
-    def _fit(  # noqa: PLR0912, C901
+    def _fit(  # noqa: C901
         self,
         *,
         X: np.ndarray,  # noqa: N803
@@ -374,10 +596,15 @@ class SklearnPipelinePermuter:
         kwargs.setdefault("error_score", "raise")
 
         # Create a temporary folder to store the transformers of the pipeline
-        location = kwargs.pop("cachedir_name", "cachedir")
+        location = kwargs.pop("cachedir_name", None)
         memory = None
+        cache_directory = None
         if use_cache:
-            memory = Memory(location=location, verbose=0)
+            if location is not None:
+                location = Path(location)
+                location.mkdir(parents=True, exist_ok=True)
+            cache_directory = TemporaryDirectory(prefix="biopsykit-", dir=location)
+            memory = Memory(location=cache_directory.name, verbose=0)
 
         if scoring is None:
             scoring = "accuracy"
@@ -388,48 +615,48 @@ class SklearnPipelinePermuter:
             refit = scoring
         self.refit = refit
 
-        for model_combination in tqdm(self.model_combinations, desc="Pipeline Combinations"):
-            if model_combination in self.param_searches:
-                print(f"Skipping {model_combination} since this combination was already fitted!")
-                # continue if we already tried this combination
-                continue
+        try:
+            for model_combination in tqdm(self.model_combinations, desc="Pipeline Combinations"):
+                if model_combination in self.param_searches:
+                    print(f"Skipping {model_combination} since this combination was already fitted!")
+                    # continue if we already tried this combination
+                    continue
 
-            pipeline_params = [
-                (m, self.params[k[1]]) for m, k in zip(self.models.keys(), model_combination, strict=False)
-            ]
-            pipeline_params = list(filter(lambda p: p[1] is not None, pipeline_params))
-            pipeline_params = [(m, k_new) for m, k in pipeline_params for k_new in k if k is not None]
+                pipeline_params = [
+                    (m, self.params[k[1]]) for m, k in zip(self.models.keys(), model_combination, strict=False)
+                ]
+                pipeline_params = list(filter(lambda p: p[1] is not None, pipeline_params))
+                pipeline_params = [(m, k_new) for m, k in pipeline_params for k_new in k if k is not None]
 
-            cats = {p[0] for p in pipeline_params}
-            pipeline_params = [list(filter(lambda p, c=cat: p[0] == c, pipeline_params)) for cat in cats]
-            pipeline_params = list(product(*pipeline_params))
+                # Keep pipeline step order (dict preserves insertion order) so the candidate order, and thus the
+                # seeded random sampling, does not depend on the per-process string hash seed.
+                cats = list(dict.fromkeys(p[0] for p in pipeline_params))
+                pipeline_params = [list(filter(lambda p, c=cat: p[0] == c, pipeline_params)) for cat in cats]
+                pipeline_params = list(product(*pipeline_params))
 
-            pipeline_params = [
-                tuple({f"{step[0]}__{k}": v for k, v in step[1].items()} for step in combi) for combi in pipeline_params
-            ]
-            pipeline_params = [{k: v for x in param for k, v in x.items()} for param in pipeline_params]
+                pipeline_params = [
+                    tuple({f"{step[0]}__{k}": v for k, v in step[1].items()} for step in combi)
+                    for combi in pipeline_params
+                ]
+                pipeline_params = [{k: v for x in param for k, v in x.items()} for param in pipeline_params]
 
-            if kwargs["verbose"] >= 1:
-                print(
-                    f"### Running hyperparameter search for pipeline: "
-                    f"{model_combination} with {len(pipeline_params)} parameter grid(s):"
-                )
+                if kwargs["verbose"] >= 1:
+                    print(
+                        f"### Running hyperparameter search for pipeline: "
+                        f"{model_combination} with {len(pipeline_params)} parameter grid(s):"
+                    )
 
-            for j, param_dict in enumerate(pipeline_params):
                 hyper_search_params = self.hyper_search_dict[model_combination[-1][1]]
                 model_cls = [(step, self.models[step][m]) for step, m in model_combination]
-                for i in range(len(model_cls)):
-                    if isinstance(model_cls[i][1], BaseEstimator):
-                        model_cls[i] = (model_cls[i][0], clone(model_cls[i][1]))
-
+                model_cls = [
+                    (name, clone(model) if isinstance(model, BaseEstimator) else model) for name, model in model_cls
+                ]
                 pipeline = Pipeline(model_cls, memory=memory)
-                if kwargs["verbose"] >= 1:
-                    print(f"Parameter grid #{j} ({hyper_search_params}): {param_dict}")
-
+                # All candidate grids compete inside the inner CV; retain one complete search per combination.
                 result_dict = nested_cv_param_search(
                     X,
                     y,
-                    param_dict=param_dict,
+                    param_dict=pipeline_params,
                     pipeline=pipeline,
                     outer_cv=outer_cv,
                     inner_cv=inner_cv,
@@ -438,21 +665,16 @@ class SklearnPipelinePermuter:
                     random_state=self.random_state,
                     **kwargs,
                 )
-
                 self.param_searches[model_combination] = result_dict
+
+                if save_intermediate:
+                    # Save intermediate results to file
+                    self.to_pickle(file_path)
                 if kwargs["verbose"] >= 1:
                     print("")
-
-            if save_intermediate:
-                # Save intermediate results to file
-                self.to_pickle(file_path)
-            if kwargs["verbose"] >= 1:
-                print("")
-
-        if use_cache:
-            # Delete the temporary cache before exiting
-            memory.clear(warn=False)
-            rmtree(location)
+        finally:
+            if cache_directory is not None:
+                cache_directory.cleanup()
 
     def fit_and_save_intermediate(
         self,
@@ -512,6 +734,14 @@ class SklearnPipelinePermuter:
     def pipeline_score_results(self) -> pd.DataFrame:
         """Return parameter search results for each pipeline combination.
 
+        The index level ``parameter_combination_id`` identifies the hyperparameters of a pipeline combination across
+        all outer folds. It is assigned from the actual hyperparameters (``params`` of ``cv_results_``), not from the
+        row position, because a :class:`~sklearn.model_selection.RandomizedSearchCV` can draw different candidates in
+        a different order in each outer fold. Ids are numbered in order of first appearance, so results of a
+        :class:`~sklearn.model_selection.GridSearchCV` keep their ids. Every raw draw is kept; if a candidate was drawn
+        more than once in an outer fold, the rows share the same index and the column ``draw_position`` holds the
+        position of each draw in ``cv_results_``.
+
         Returns
         -------
         :class:`~pandas.DataFrame`
@@ -532,6 +762,8 @@ class SklearnPipelinePermuter:
                 df_res = pd.DataFrame(res)
                 df_res = df_res.drop(columns=df_res.filter(like="time").columns)
                 df_res.index.name = "parameter_combination_id"
+                # position of the draw in cv_results_; the id is replaced by the candidate identity below
+                df_res["draw_position"] = df_res.index.to_numpy()
                 # note: the best_estimator from the fold does not necessarily correspond to the pipeline returned
                 # from best_pipeline() because the best_pipeline is determined by averaging over all folds and
                 # can hence have a different set of hyperparameters
@@ -552,7 +784,9 @@ class SklearnPipelinePermuter:
         df_summary = df_summary.reorder_levels(
             [*df_summary.index.names[2:], df_summary.index.names[1], df_summary.index.names[0]]
         )
-        self.results = df_summary.sort_index().sort_index(axis=1)
+        df_summary = df_summary.sort_index().sort_index(axis=1)
+        # use the actual hyperparameters (not the row position) as identity of the parameter combination
+        self.results = _assign_candidate_ids(df_summary, [_params_key(p) for p in df_summary["params"]])
         return self.results
 
     def metric_summary(self, additional_metrics: str_t | None = None, pos_label: str | None = None) -> pd.DataFrame:
@@ -679,10 +913,20 @@ class SklearnPipelinePermuter:
         -------
         :class:`~pandas.DataFrame`
             dataframe with mean score results for each pipeline combination and each parameter combination,
-            sorted by the highest mean score.
+            sorted by the highest mean score. The column ``("n_outer_folds", "count")`` contains the number of
+            distinct outer folds each candidate was evaluated in.
 
         Notes
         -----
+        Hyperparameter combinations are identified by their actual hyperparameters within each pipeline. Scores are
+        only averaged over the outer folds in which the **same** candidate was evaluated, each fold contributing
+        once (also if the candidate was drawn repeatedly). With a
+        :class:`~sklearn.model_selection.RandomizedSearchCV`, a candidate may be missing in some outer folds; its
+        mean and standard deviation then cover fewer folds, as shown by ``("n_outer_folds", "count")``.
+        Repeated draws of a candidate are averaged within each outer fold first, so that every outer fold has the same
+        weight in the mean and standard deviation over folds. Results loaded from csv files are identified when
+        loading (see :meth:`from_csv`); if that was not possible, this function raises a ``ValueError``.
+
         The pipeline with the highest "mean over the mean test scores" does not necessarily correspond to the
         best-performing pipeline as returned by
         :func:`~biopsykit.classification.model_selection.SklearnPipelinePermuter.metric_summary` or
@@ -697,21 +941,37 @@ class SklearnPipelinePermuter:
         :func:`~biopsykit.classification.model_selection.SklearnPipelinePermuter.best_estimator_summary` instead.
 
         """
-        score_results = self.pipeline_score_results()
-        cols_scoring = [col for col in score_results.columns if any(c for c in ["test", "train"] if c in col)]
-        score_summary_mean = (
-            score_results[cols_scoring]
-            .groupby(score_results.index.names[:-1])
-            .agg(["mean", "std"])
-            .sort_values(by=(f"mean_test_{self.refit}", "mean"), ascending=False)
-        )
-        return score_summary_mean
+        self._check_candidate_ids()
+        per_fold = _per_candidate_fold(self.pipeline_score_results())
+        cols_scoring = [col for col in per_fold.columns if _SCORE_COLUMNS.match(str(col))]
+        group_levels = list(per_fold.index.names[:-1])
+        score_summary_mean = per_fold[cols_scoring].groupby(level=group_levels).agg(["mean", "std"])
+        n_folds = per_fold.groupby(level=group_levels).size()
+        score_summary_mean[("n_outer_folds", "count")] = n_folds.reindex(score_summary_mean.index).to_numpy()
+        return score_summary_mean.sort_values(by=(f"mean_test_{self.refit}", "mean"), ascending=False)
+
+    def _check_candidate_ids(self) -> None:
+        """Raise a ``ValueError`` if the ids of the results do not reliably identify hyperparameter candidates."""
+        error = getattr(self, "_candidate_ids_error", None)
+        if error is None and "draw_position" not in self.pipeline_score_results().columns:
+            # e.g., cached results of an earlier version, whose ids are row positions
+            error = (
+                "The hyperparameter candidates of the results cannot be identified reliably because they stem from "
+                "an earlier version (column `draw_position` is missing). Load them again with `from_csv()` or fit "
+                "the permuter again."
+            )
+        if error:
+            raise ValueError(error)
 
     def best_hyperparameter_pipeline(self) -> pd.DataFrame:
         """Return the evaluation results for the pipeline with the best-performing hyperparameter set.
 
         This returns the pipeline with the **unique** hyperparameter combination that achieved
-        the highest mean score over all outer folds.
+        the highest mean score over all outer folds. Only candidates that were evaluated in **every** outer fold of
+        their pipeline with a finite score are considered (candidates are matched by their actual hyperparameters,
+        pipelines are never mixed). The result has one row per outer fold; repeated draws of the candidate within a
+        fold are averaged, consistent with
+        :func:`~biopsykit.classification.model_selection.SklearnPipelinePermuter.mean_pipeline_score_results`.
 
         Notes
         -----
@@ -734,10 +994,35 @@ class SklearnPipelinePermuter:
         :class:`~pandas.DataFrame`
             dataframe with the evaluation results of the best pipeline over all outer folds
 
+        Raises
+        ------
+        ValueError
+            if no hyperparameter combination was evaluated with a finite score in every outer fold of its pipeline,
+            or if the candidates of the results cannot be identified reliably
+
         """
-        score_summary = self.pipeline_score_results()
+        self._check_candidate_ids()
+        per_fold = _per_candidate_fold(self.pipeline_score_results())
         score_summary_mean = self.mean_pipeline_score_results()
-        return score_summary.loc[score_summary_mean.index[0]].dropna(how="all", axis=1)
+        group_levels = list(per_fold.index.names[:-1])
+        pipeline_levels = list(per_fold.index.names[:-2])
+        # candidates of a pipeline are all evaluated on the same outer folds: count distinct folds per pipeline
+        n_total = per_fold.index.to_frame(index=False).groupby(pipeline_levels)[per_fold.index.names[-1]].nunique()
+        totals = n_total.reindex(score_summary_mean.index.droplevel(-1)).to_numpy()
+        # require a finite refit score in every outer fold (pandas skips NaN, and inf would dominate any mean)
+        refit_col = f"mean_test_{self.refit}"
+        n_finite = np.isfinite(per_fold[refit_col]).groupby(level=group_levels).sum()
+        n_finite = n_finite.reindex(score_summary_mean.index).to_numpy()
+        is_complete = (score_summary_mean[("n_outer_folds", "count")].to_numpy() == totals) & (n_finite == totals)
+        complete = score_summary_mean[is_complete]
+        if len(complete) == 0:
+            raise ValueError(
+                "No hyperparameter combination has a finite score in every outer fold of its pipeline. "
+                "This can happen with a randomized search that draws different candidates in each outer fold. "
+                "Increase the number of sampled candidates or use `mean_pipeline_score_results()` to inspect "
+                "partially evaluated candidates."
+            )
+        return per_fold.loc[complete.index[0]].dropna(how="all", axis=1)
 
     @staticmethod
     def _check_missing_params(
@@ -899,7 +1184,16 @@ class SklearnPipelinePermuter:
         file_path = Path(file_path)
         _assert_file_extension(file_path, ".pkl")
         with file_path.open(mode="rb") as f:
-            return pickle.load(f)
+            permuter = pickle.load(f)
+        results = getattr(permuter, "_results", None)
+        if results is not None and "draw_position" not in results.columns and permuter.param_searches:
+            # results of earlier versions use row positions as ids: recompute them from the stored raw searches,
+            # but only if the cached results stem from these searches (note: setting `results` marks them as set)
+            fitted = {tuple(name for _, name in key) for key in permuter.param_searches}
+            cached = set(zip(*[results.index.get_level_values(n) for n in results.index.names[:-2]], strict=True))
+            if cached == fitted:
+                permuter.results = None
+        return permuter
 
     def update_permuter(
         self,
@@ -944,6 +1238,27 @@ class SklearnPipelinePermuter:
 
         return permuter_01
 
+    @staticmethod
+    def _merge_candidate_ids(results: pd.DataFrame, sources: Sequence[Self]) -> tuple[pd.DataFrame, str | None]:
+        """Re-assign candidate ids of merged results, or return the reason why this is not possible.
+
+        If the candidates cannot be identified, ``draw_position`` is removed, so that exported results are not
+        trusted when they are loaded again.
+        """
+        generic = "The hyperparameter candidates of the merged results cannot be identified reliably."
+        errors = [e for e in (getattr(s, "_candidate_ids_error", None) for s in sources) if e]
+        error = errors[0] if errors else None
+        params = None
+        if error is None and "draw_position" in results.columns and "params" in results.columns:
+            params = [p if isinstance(p, dict) else _parse_params_text(p) for p in results["params"]]
+            if results["draw_position"].isna().any() or any(p is None for p in params):
+                params = None
+        if error is None and params is None:
+            error = generic
+        if error is not None:
+            return results.drop(columns="draw_position", errors="ignore"), error
+        return _assign_candidate_ids(results, [_params_key(p) for p in params]), None
+
     @classmethod
     def merge_permuter_instances(cls, permuter: Sequence[Self] | Sequence[path_t]) -> Self:
         """Merge two (or more) :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter` instances.
@@ -984,17 +1299,21 @@ class SklearnPipelinePermuter:
                     f"Cannot merge permuter instances with different refit options: {base_permuter.refit} vs. {p.refit}"
                 )
 
+            # materialize the results of both instances before the searches are merged (otherwise the results of
+            # `base_permuter` would already include the searches of `p` and rows would be duplicated or lost)
+            base_results = base_permuter.results
+            p_results = p.results
             SklearnPipelinePermuter._merge_permuter_params(base_permuter, p)
 
-            # merge results dataframes
-            results_concat = pd.concat([base_permuter.results, p.results], axis=0)
-            param_cols = list(results_concat.filter(like="param_").columns)
-            # drop duplicate parameter combinations in results
-            results_concat = results_concat.reset_index("outer_fold").drop_duplicates(
-                subset=["outer_fold", *param_cols]
-            )
-            results_concat = results_concat.set_index("outer_fold", append=True)
+            # merge results dataframes (all rows are kept, repeated draws are handled when summarizing)
+            results_concat = pd.concat([base_results, p_results], axis=0)
+            # ids are only unique within each permuter, so identify the candidates of the merged results again
+            results_concat, error = SklearnPipelinePermuter._merge_candidate_ids(results_concat, [base_permuter, p])
+            base_permuter._candidate_ids_error = error
             base_permuter.results = results_concat
+            # results of this instance may have been cached before the merge
+            cls.pipeline_score_results.cache_clear()
+            cls.mean_pipeline_score_results.cache_clear()
 
         return base_permuter
 
@@ -1012,7 +1331,7 @@ class SklearnPipelinePermuter:
 
         scores = [
             score_func(true_labels, predicted_labels, **kwargs)
-            for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=False)
+            for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=True)
         ]
         return pd.Series(scores)
 
