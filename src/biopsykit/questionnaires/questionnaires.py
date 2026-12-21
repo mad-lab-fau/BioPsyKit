@@ -6092,10 +6092,13 @@ def sssq(
     subscales: dict[str, Sequence[str | int]] | None = None,
     language: Literal["english", "german"] | None = None,
 ) -> pd.DataFrame:
-    """Compute the **Short Stress State Questionnaire (SSSQ)**.
+    """Compute the **Short Stress State Questionnaire in German (SSSQ-G)**.
 
-    The SSSQ assesses subjective responses to acute stress, including affect, cognition, and motivation.
-    This implementation supports the 24-item German version (SSSQ-G) described by Ringgold et al. (2024).
+    The SSSQ-G measures subjective responses to acute stress across affective, cognitive, and motivational domains.
+    This implementation uses the six-factor solution of the 24-item SSSQ-G described by Ringgold et al. (2024).
+    The original English SSSQ has three factors (Distress, Task Engagement, and Worry; Helton & Näswall, 2015).
+    In the German six-factor solution, Distress is divided into Distress and Negative Affect, Task Engagement into
+    Confidence and Motivation, and Worry into Worry and Self-Evaluation.
 
     The default subscales in this implementation use the following one-based item indices:
 
@@ -6139,7 +6142,7 @@ def sssq(
     Returns
     -------
     :class:`~pandas.DataFrame`
-        SSSQ subscale means and total score (``SSSQ_Total``).
+        SSSQ-G subscale means and total score (``SSSQ_Total``), using the existing ``SSSQ_`` column prefix.
 
 
     Raises
@@ -6154,6 +6157,10 @@ def sssq(
 
     References
     ----------
+    Helton, W. S., & Näswall, K. (2015). Short Stress State Questionnaire: Factor Structure and State Change
+    Assessment. *European Journal of Psychological Assessment*, 31(1), 20-30.
+    https://doi.org/10.1027/1015-5759/a000200
+
     Ringgold, V., Shields, G. S., Hauck, F., Kurz, M., Schindler-Gmelch, L., Abel, L., Richer, R.,
     Eskofier, B. M., & Rohleder, N. (2024). The Short Stress State Questionnaire in German (SSSQ-G):
     A Multi-Study Validation. *European Journal of Health Psychology*, 31(4), 189-200.
