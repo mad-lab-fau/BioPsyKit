@@ -6094,12 +6094,21 @@ def sssq(
 ) -> pd.DataFrame:
     """Compute the **Short Stress State Questionnaire (SSSQ)**.
 
-    The SSSQ
+    The SSSQ assesses subjective responses to acute stress, including affect, cognition, and motivation.
+    This implementation supports the 24-item German version (SSSQ-G) described by Ringgold et al. (2024).
 
-    It consists of the subscales with the item indices (count-by-one, i.e., the first question has the index 1!):
+    The default subscales in this implementation use the following one-based item indices:
 
-    * Socioeconomic Status Ladder (``SocioeconomicStatus``): [1]
-    * Community Ladder (``Community``): [2]
+    * Distress (``Distress``): [1, 6, 7, 8, 9]
+    * Worry (``Worry``): [18, 19, 20, 24]
+    * Confidence (``Confidence``): [2, 5, 17, 21, 22]
+    * Negative Affect (``NegativeAffect``): [3, 4, 10]
+    * Motivation (``Motivation``): [11, 12, 13]
+    * Self-Evaluation (``SelfEvaluation``): [14, 15, 16]
+
+    Subscale scores are computed as item means. With the default subscales, item 23 is included only in the
+    total score. The total score is the mean across all items after reversing items 2, 5, 11, 12, 13, 17, 21, and 22.
+    Higher total scores indicate greater subjective stress.
 
     .. note::
         This implementation assumes a score range of [1, 5].
@@ -6123,22 +6132,32 @@ def sssq(
     subscales : dict, optional
         A dictionary with subscale names (keys) and column names or column indices (count-by-1) (values)
         if only specific subscales should be computed.
+    language : str, optional
+        questionnaire language. Currently only ``german`` is supported and used by default.
 
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        SSS score
+        SSSQ subscale means and total score (``SSSQ_Total``).
 
 
     Raises
     ------
     ValueError
-        if ``subscales`` is supplied and dict values are something else than a list of strings or a list of ints
+        if an unsupported language is supplied or ``subscales`` dict values are something other than lists of
+        strings or integers
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if number of columns does not match
     :exc:`~biopsykit.utils.exceptions.ValueRangeError`
         if values are not within the required score range
+
+    References
+    ----------
+    Ringgold, V., Shields, G. S., Hauck, F., Kurz, M., Schindler-Gmelch, L., Abel, L., Richer, R.,
+    Eskofier, B. M., & Rohleder, N. (2024). The Short Stress State Questionnaire in German (SSSQ-G):
+    A Multi-Study Validation. *European Journal of Health Psychology*, 31(4), 189-200.
+    https://doi.org/10.1027/2512-8442/a000160
 
     """
     score_name = "SSSQ"
