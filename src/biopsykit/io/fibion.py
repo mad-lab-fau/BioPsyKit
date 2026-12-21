@@ -151,18 +151,19 @@ class FibionDataset:
 
     @classmethod
     def from_folder(cls, path: path_t, tz: str | None = "Europe/Berlin"):
-        """Create a new Dataset from a valid .edf file.
+        """Create a new Dataset from a folder containing EDF or CSV files.
 
         Parameters
         ----------
         path : :class:`pathlib.Path` or str
-            Path to the file
+            Path to the folder
         tz : str, optional
             Timezone str of the recording. This can be used to localize the start and end time.
             Note, this should not be the timezone of your current PC, but the timezone relevant for the specific
             recording.
 
         """
+        path = Path(path)
         csv_files = sorted(path.glob("*.csv"))
         edf_files = sorted(path.glob("*.edf"))
 

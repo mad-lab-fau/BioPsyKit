@@ -32,7 +32,7 @@
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
 - `biopsykit.io.fibion`: Fibion CSV loading works without the optional MNE backend. EDF loading imports it on demand
-  and names the correct `biopsykit[mne]` extra if it is missing. EDF paths accept strings as documented.
+  and names the correct `biopsykit[mne]` extra if it is missing. EDF file and folder paths accept strings as documented.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.

@@ -1,7 +1,15 @@
-"""CSV-only Fibion loading must work without the optional EDF backend."""
+"""Test Fibion loading with and without the optional EDF backend."""
 
 import subprocess
 import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from biopsykit.io.fibion import FibionDataset
+
+EDF_PATH = Path(__file__).parent / "../test_data/fibion/ecg-synthetic.edf"
 
 
 def test_fibion_optional_mne_backend(tmp_path):
@@ -12,6 +20,7 @@ def test_fibion_optional_mne_backend(tmp_path):
     # A fresh interpreter prevents incidental imports from hiding this boundary.
     script = """
 import sys
+from pathlib import Path
 from types import ModuleType
 import pandas as pd
 from biopsykit.io.fibion import FibionDataset
@@ -21,6 +30,12 @@ assert dataset.ecg["ecg"].tolist() == [1, 2]
 assert dataset.ecg.index.tolist() == [0.0, 0.5]
 assert dataset.sampling_rate_hz_ecg == 2
 assert dataset.start_time_unix.timestamp() == 1000
+for path_type in (Path, str):
+    folder_dataset = FibionDataset.from_folder(path_type(Path(sys.argv[1]).parent))
+    pd.testing.assert_frame_equal(folder_dataset.ecg, dataset.ecg)
+    assert folder_dataset.sampling_rate_hz_ecg == dataset.sampling_rate_hz_ecg
+    assert folder_dataset.start_time_unix == dataset.start_time_unix
+assert "mne" not in sys.modules
 
 sys.modules["mne"] = None
 try:
@@ -58,3 +73,20 @@ pd.testing.assert_frame_equal(
 """
     result = subprocess.run([sys.executable, "-c", script, str(csv_path)], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("path_type", [Path, str])
+def test_fibion_load_edf_file_and_folder(path_type):
+    pytest.importorskip("mne")
+    # The synthetic EDF has one ECG channel sampled at 4 Hz for one second,
+    # starting at midnight UTC on January 1, 2026. Its physical and digital
+    # ranges are identical, so stored integers represent microvolts directly.
+    expected = pd.DataFrame({"ecg": [-100.0, 0.0, 100.0, 200.0]}, index=pd.Index([0.0, 0.25, 0.5, 0.75], name="time"))
+    for dataset in (
+        FibionDataset.from_edf_file(path_type(EDF_PATH)),
+        FibionDataset.from_folder(path_type(EDF_PATH.parent)),
+    ):
+        pd.testing.assert_frame_equal(dataset.ecg, expected)
+        assert dataset.sampling_rate_hz_ecg == 4
+        assert dataset.start_time_unix == pd.Timestamp("2026-01-01", tz="UTC")
+        assert dataset.channels == ["ecg"]
