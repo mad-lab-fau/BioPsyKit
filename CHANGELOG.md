@@ -29,6 +29,10 @@
 
 ### Bugfixes
 
+- `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
+  list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
+  "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
+  duration when grouping by subject alone, restoring previously discarded samples for affected inputs.
 - `biopsykit.classification.model_selection.SklearnPipelinePermuter`: Evaluate all parameter grids in one inner CV
   search per pipeline combination, so they compete inside the inner CV and one `n_iter` budget applies per
   combination and outer fold (not per grid). Candidates are built in pipeline step and user list order, so the candidate
