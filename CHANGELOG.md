@@ -74,6 +74,7 @@
 
 ### Changes
 
+- `biopsykit.stats.StatsPipeline`: Configure number formatting in LaTeX statements and tables with `number_format`.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
   (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,

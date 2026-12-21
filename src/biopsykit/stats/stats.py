@@ -2,7 +2,9 @@
 
 import re
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from functools import partial
+from numbers import Real
 from pathlib import Path
 from typing import Any, Literal
 
@@ -617,6 +619,8 @@ class StatsPipeline:
         stats_test: str | None = None,
         index: tuple | str | None = None,
         data: pd.Series | None = None,
+        *,
+        number_format: str | None = None,
     ) -> str:
         """Generate LaTeX output from statistical results.
 
@@ -630,6 +634,10 @@ class StatsPipeline:
             Default: ``None``
         data : :class:`~pandas.DataFrame`, optional
             dataframe with optional external statistical results
+        number_format : str, optional
+            Python fixed-point, general, or scientific format specifier for test statistics and effect sizes,
+            such as ``".2f"``, ``".3g"``, or ``".2e"``.
+            Default: ``None`` uses three decimal places and displays whole numbers without decimals.
 
         Returns
         -------
@@ -649,19 +657,20 @@ class StatsPipeline:
         if index is not None:
             data = data.loc[index].squeeze()
 
+        format_number = self._latex_number_formatter(number_format, math_mode=True)
         if isinstance(data, pd.DataFrame):
             data = self._stats_to_index_set_index(data)
-            return data.apply(self._stats_to_latex_row, axis=1)
-        return self._stats_to_latex_row(data)
+            return data.apply(self._stats_to_latex_row, axis=1, format_number=format_number)
+        return self._stats_to_latex_row(data, format_number=format_number)
 
-    def _stats_to_latex_row(self, row: pd.Series) -> str:
+    def _stats_to_latex_row(self, row: pd.Series, *, format_number: Callable[[Any], str]) -> str:
         pval = self._format_pval(row)
         eff_name = self._get_effsize_name(row)
         eff_name_print = f"{eff_name}_row"
         if "T" in row:
             dof = self._format_dof(row["dof"])
-            tval = self._format_number(row["T"])
-            effsize = self._format_number(row[eff_name])
+            tval = format_number(row["T"])
+            effsize = format_number(row[eff_name])
             return f"$t({dof}) = {tval}, p {pval}, {MAP_LATEX_EXPORT[eff_name_print]} = {effsize}$"
         if "F" in row:
             rename_dict = {"ddof1": "df1", "ddof2": "df2", "DF": "df", "DF1": "df1", "DF2": "df2"}
@@ -669,24 +678,24 @@ class StatsPipeline:
             dofs = (row["df1"], row["df2"]) if "df1" in row else (row["df"],)
             dofs = [self._format_dof(dof) for dof in dofs]
             dofs = ",".join(dofs)
-            fval = self._format_number(row["F"])
+            fval = format_number(row["F"])
             ret_string = rf"$F({dofs}) = {fval}, p {pval}$"
             if eff_name is not None:
-                effsize = self._format_number(row[eff_name])
+                effsize = format_number(row[eff_name])
                 ret_string = ret_string[:-1] + rf", {MAP_LATEX_EXPORT[eff_name_print][1:-1]} = {effsize}$"
             return ret_string
         if "U-val" in row:
-            effsize = self._format_number(row[eff_name])
-            uval = self._format_number(row["U-val"])
+            effsize = format_number(row[eff_name])
+            uval = format_number(row["U-val"])
             return f"$U = {uval}, p {pval}, {MAP_LATEX_EXPORT[eff_name_print]} = {effsize}$"
         if "W-val" in row:
-            effsize = self._format_number(row[eff_name])
-            wval = self._format_number(row["W-val"])
+            effsize = format_number(row[eff_name])
+            wval = format_number(row["W-val"])
             return f"$W = {wval}, p {pval}, {MAP_LATEX_EXPORT[eff_name_print]} = {effsize}$"
         return ""
 
     def _format_pval(self, row: pd.Series) -> str:
-        pval = round(self._filter_pcol(row)[0], 3)
+        pval = round(self._filter_pcol(row).iloc[0], 3)
         if pval < 0.001:
             pval = "< 0.001"
         elif pval > 0.999:
@@ -706,6 +715,8 @@ class StatsPipeline:
         index_kws: dict[str, Any] | None = None,
         column_kws: dict[str, Any] | None = None,
         show_a_b: bool | None = False,
+        *,
+        number_format: str | None = None,
         **kwargs,
     ) -> str:
         r"""Convert statistical result dataframe to LaTeX table.
@@ -771,6 +782,10 @@ class StatsPipeline:
         show_a_b : bool, optional
             ``True`` to add the names of the measurements (columns "A" and "B") to the output table,
             ``False`` otherwise. Only needed for pairwise tests (:func:`~pingouin.pairwise_tests`). Default: ``False``
+        number_format : str, optional
+            Python fixed-point, general, or scientific format specifier for numeric table cells, such as
+            ``".2f"``, ``".3g"``, or ``".2e"``. P-values retain their usual precision and significance markers.
+            Default: ``None`` uses three decimal places and displays whole numbers without decimals.
         kwargs
             additional keywords that are passed to :meth:`~pandas.DataFrame.to_latex`.
             The following default arguments will be passed if not specified otherwise:
@@ -817,6 +832,7 @@ class StatsPipeline:
         kwargs.setdefault("escape", False)
         kwargs.setdefault("position", "th!")
 
+        format_number = self._latex_number_formatter(number_format)
         pcol = str(self._filter_pcol(data).name)
         data = self._extract_data_latex_table(
             data, stats_test=stats_test, pcol=pcol, collapse_dof=collapse_dof, show_a_b=show_a_b
@@ -827,7 +843,7 @@ class StatsPipeline:
         if len(data.index.names) > 1:
             data.index = data.index.droplevel(-1)
         data = data.assign(**{pcol: data.loc[:, pcol].apply(self._format_pvals_stars)})
-        data = data.map(self._format_number)
+        data = data.map(format_number)
 
         if unstack_levels is not None:
             data = data.stack()
@@ -843,8 +859,20 @@ class StatsPipeline:
         data_latex = data.to_latex(**kwargs)
         return self._apply_latex_code_correction(data_latex, si_table_format)
 
+    def _latex_number_formatter(self, number_format: str | None, *, math_mode: bool = False) -> Callable[[Any], str]:
+        if number_format is not None and re.fullmatch(r"[-+ ]?(?:\.\d+)?[eEfFgG]", number_format) is None:
+            raise ValueError("number_format must use fixed-point, general, or scientific format, such as '.2f'")
+        return partial(self._format_number, number_format=number_format, math_mode=math_mode)
+
     @staticmethod
-    def _format_number(val) -> str:
+    def _format_number(val, *, number_format: str | None = None, math_mode: bool = False) -> str:
+        if number_format is not None and isinstance(val, Real):
+            output = format(val, number_format)
+            if math_mode:
+                significand, marker, exponent = output.lower().partition("e")
+                if marker:
+                    return rf"{significand}\times 10^{{{int(exponent)}}}"
+            return output
         if isinstance(val, float):
             if val % 1 == 0:
                 return str(int(val))
