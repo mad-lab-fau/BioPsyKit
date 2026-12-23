@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New Features
+
+- `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
+  that receive too few R-peaks.
+
 ### Breaking changes
 
 - `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
@@ -29,9 +34,26 @@
   ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
 - For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
   grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
+- `biopsykit.signals.ecg`: Too few R-peaks are invalid input. Outlier detectors, `RPeakOutlierDetectionChain`,
+  `RPeakOutlierCorrection`, `RPeakOutlierCorrectionHrvLipponen2019`, `HrvExtraction`, and `EcgProcessingPipeline`
+  now raise `InsufficientRPeaksError` (`"<Component> requires at least <N> R-peaks, got <M>."`) before computing,
+  instead of failing with `IndexError`, `ZeroDivisionError`, or NeuroKit errors. Minimum R-peaks: Berntson,
+  physiological, quality, RR-statistics, RR-difference detectors and Lipponen correction 2; correlation detector 4;
+  `RPeakOutlierCorrection` 3; `HrvExtraction` 2 (time), 4 (frequency, nonlinear); a chain the maximum of its
+  detectors; the pipeline the maximum of its configured steps (4 for the default pipeline). The pipeline checks
+  right after R-peak extraction; steps that run later (e.g., correction or HRV after outlier removal) raise the same
+  error (`RPeakOutlierCorrection` appends "(after outlier removal)" to the count) if too few peaks remain. No
+  partial results are published. Inputs with enough R-peaks are unchanged.
+  `RPeakExtractionNeurokit` still returns typed empty results.
 
 ### Bugfixes
 
+- `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
+  and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
+  `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
+  `handle_missing_events="warn"`/`"ignore"`. The `"warn"` policy emits a warning;
+  `"raise"` raises `EcgProcessingError` with the original cause. Previous results are cleared before each call.
+  Downstream components raise `InsufficientRPeaksError` for such empty results.
 - `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
   list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
   "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
