@@ -4,6 +4,10 @@
 
 ### New Features
 
+- `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
+  keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
+  (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
+  transition. The default `"raise"` keeps the previous `ValueError`.
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
 
@@ -34,6 +38,20 @@
   ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
 - For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
   grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
+- `biopsykit.io.psg`: EDF header clocks and naive starts are interpreted as local times in the recording timezone
+  and converted to UTC. Ordinary EDF/EDF+ recordings retain their previous UTC and local datetime instants.
+  Genuinely timezone-aware inputs (including RawArray with a UTC measurement date) now yield corrected timestamps.
+  For EDF recordings, the Raw object's `info["meas_date"]` returned by `load_data_raw()` and `start_time_datetime`
+  now represent the corrected UTC instant. Ambiguous or nonexistent local EDF header clocks raise a `ValueError`.
+  Raw datetime indices change from timezone-naive to UTC-aware, and Unix timestamps from `int64` to `float64` with
+  subsecond resolution. Numeric sample indices are scaled by sampling rate. For datetime indices, elapsed time
+  requires a valid recording start or first timestamp; without either, the elapsed-time origin is undefined and the
+  input is invalid (`ValueError`), while missing time points elsewhere propagate as NaN for those samples only.
+  Epoch membership uses exact half-open 30-second intervals
+  from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
+  Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
+  to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need
+  recomputation.
 - `biopsykit.signals.ecg`: Too few R-peaks are invalid input. Outlier detectors, `RPeakOutlierDetectionChain`,
   `RPeakOutlierCorrection`, `RPeakOutlierCorrectionHrvLipponen2019`, `HrvExtraction`, and `EcgProcessingPipeline`
   now raise `InsufficientRPeaksError` (`"<Component> requires at least <N> R-peaks, got <M>."`) before computing,
@@ -105,6 +123,8 @@
 
 ### Changes
 
+- `biopsykit.io.psg`: Missing starts permit relative time output. Load MNE only when reading EDF files and accept
+  string paths in `from_edf_file`.
 - `biopsykit.questionnaires`: Align the documented item ranges of PHQ-9, SCI, and nine other questionnaire scorers
   with their existing input validators. Correct the SSSQ-G description, subscale definitions, and return documentation.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
@@ -126,6 +146,8 @@
 
 ### Internal Changes
 
+- `biopsykit.io.psg`: The internal epoch IDs use the nullable `Int64` dtype. Missing time points give `<NA>`
+  instead of raising an error. A leading missing time without a recording start is invalid input (`ValueError`).
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
   releases. Run tests on Python 3.10, 3.11, 3.12, and 3.13 (Codecov upload on 3.10 only), install with
   `uv sync --locked`, and cancel superseded runs.
