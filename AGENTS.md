@@ -12,7 +12,7 @@ questionnaires, protocols, statistics). Source code lives in `src/biopsykit`, te
   use `pip install`. Exception: create a separate env only if the user explicitly approves it, and only inside a
   worktree (e.g., to test another Python version or a dependency change). Delete it afterwards and never commit it.
   If the user approved testing other Python or dependency versions, prefer an ephemeral uv environment:
-  `uv run --isolated --python 3.13 --extra mne --with "mne==1.10.0" python -m pytest tests/<path>`
+  `uv run --isolated --python 3.13 --extra mne --group test --with "mne==1.10.0" python -m pytest tests/<path>`
   (add `--resolution lowest-direct` for the lowest allowed versions). It creates no `.venv` in the worktree and does
   not touch the shared `.venv`.
 - Run every tool through uv without syncing: `uv run --no-sync <command>`. Worktrees are the exception (see below).
