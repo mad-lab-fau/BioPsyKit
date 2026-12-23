@@ -1,7 +1,7 @@
 """Module providing functions for plotting ECG data."""
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Literal, Optional
 
 import matplotlib as mpl
 import matplotlib.dates as mdates
@@ -16,9 +16,11 @@ from fau_colors import cmaps, colors_all
 from neurokit2.hrv.hrv_frequency import _hrv_frequency_show
 from neurokit2.hrv.hrv_utils import _hrv_get_rri
 
+from biopsykit.signals.ecg._hrv import correct_rpeaks_for_hrv, resolve_hrv_algos
+from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
 from biopsykit.signals.ecg.ecg import _assert_ecg_input
-from biopsykit.utils.array_handling import sanitize_input_1d
-from biopsykit.utils.dtypes import EcgResultDataFrame
+from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
+from biopsykit.utils.dtypes import EcgResultDataFrame, RPeakResultDataFrame
 
 if TYPE_CHECKING:
     from biopsykit.signals.ecg import EcgProcessor
@@ -399,12 +401,10 @@ def _hr_plot_style_axis(heart_rate: pd.DataFrame, ax: plt.Axes):
 
 
 def hrv_plot(
-    ecg_processor: Optional["EcgProcessor"] = None,
-    key: str | None = None,
-    ecg_signal: pd.DataFrame | None = None,
-    rpeaks: pd.DataFrame | None = None,
-    sampling_rate: int | None = 256,
+    rpeaks: RPeakResultDataFrame,
+    sampling_rate_hz: float,
     plot_psd: bool | None = True,
+    hrv_r_peak_correction_algo: RPeakOutlierCorrectionHrvLipponen2019 | Literal["default"] | None = "default",
     **kwargs,
 ) -> tuple[plt.Figure, Sequence[plt.Axes]]:
     """Plot Heart Rate Variability results.
@@ -415,27 +415,28 @@ def hrv_plot(
     * `bottom left`: Power Spectral Density (PSD) plot of RR intervals
     * `right`: Poincaré plot of RR intervals
 
-    To use this function, either simply pass an :class:`~biopsykit.signals.ecg.EcgProcessor` object together with
-    a ``key`` indicating which phase needs to be processed should be processed or the two dataframes ``ecg_signal``
-    and ``heart_rate`` resulting from :meth:`~biopsykit.signals.ecg.EcgProcessor.ecg_process()`.
+    The R-peaks are corrected with ``hrv_r_peak_correction_algo`` before plotting, in the same way as before HRV
+    extraction in :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`.
+
+    .. versionchanged:: 0.14.0
+        The legacy ``ecg_processor``, ``key``, and ``ecg_signal`` arguments were removed. R-peaks must be passed
+        in the new R-peak format (``r_peak_sample``, ``rr_interval_ms``) and ``sampling_rate`` was renamed to
+        ``sampling_rate_hz`` (required).
 
 
     Parameters
     ----------
-    ecg_processor : :class:`~biopsykit.signals.ecg.EcgProcessor`, optional
-        ``EcgProcessor`` object. If this argument is passed, the ``key`` argument needs to be supplied as well.
-    key : str, optional
-        Dictionary key of the phase to process. Needed when ``ecg_processor`` is passed as argument.
-    ecg_signal : :class:`~pandas.DataFrame`, optional
-        dataframe with processed ECG signal. Output from :meth:`~biopsykit.signals.ecg.EcgProcessor.ecg_process()`.
-    rpeaks : :class:`~biopsykit.utils.dtypes.RPeakDataFrame`, optional
-        Dataframe with detected R peaks. Output from :meth:`~biopsykit.signals.ecg.EcgProcessor.ecg_process()`.
-    sampling_rate : float, optional
-        Sampling rate of recorded data in Hz. Not needed if ``ecg_processor`` is supplied as parameter.
-        Default: 256
+    rpeaks : :class:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+        Dataframe with detected R-peaks, e.g., ``rpeaks_`` of :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`.
+        Needs the columns ``r_peak_sample`` and ``rr_interval_ms`` (the latter only if the correction is enabled).
+    sampling_rate_hz : float
+        Sampling rate of the ECG signal in Hz
     plot_psd : bool, optional
         Whether to plot power spectral density (PDF) from frequency-based HRV analysis in a subplot or not.
         Default: ``True``
+    hrv_r_peak_correction_algo : RPeakOutlierCorrectionHrvLipponen2019 or None or "default", optional
+        algorithm to correct R-peaks before plotting. ``"default"`` uses ``RPeakOutlierCorrectionHrvLipponen2019()``,
+        ``None`` plots the R-peaks as they are. The passed instance is not modified. Default: ``"default"``
     **kwargs
         Additional parameters to configure the plot. Parameters include:
 
@@ -453,6 +454,12 @@ def hrv_plot(
     ax : :class:`~matplotlib.axes.Axes`
         axes object
 
+    Raises
+    ------
+    ValueError
+        If the R-peak data are invalid or contain missing values
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`
+        If there are too few R-peaks
 
     See Also
     --------
@@ -464,19 +471,18 @@ def hrv_plot(
         plot Power Spectral Density (PSD) of RR intervals
 
     """
-    from biopsykit.signals.ecg import EcgProcessor  # noqa: PLC0415
-
-    _assert_ecg_input(ecg_processor, key, ecg_signal, rpeaks)
-
+    removed = [name for name in ("ecg_processor", "key", "ecg_signal", "sampling_rate") if name in kwargs]
+    if removed:
+        raise TypeError(
+            f"hrv_plot() no longer accepts {removed}. Pass the R-peaks (r_peak_sample, rr_interval_ms) and "
+            "'sampling_rate_hz' directly."
+        )
     title = kwargs.get("title")
     plt.rcParams["mathtext.default"] = "regular"
 
-    if ecg_processor is not None:
-        rpeaks = ecg_processor.rpeaks[key]
-        sampling_rate = ecg_processor.sampling_rate
-
     # perform R peak correction before computing HRV measures
-    rpeaks = EcgProcessor.correct_rpeaks(rpeaks=rpeaks, sampling_rate=sampling_rate)
+    correction, _ = resolve_hrv_algos(hrv_r_peak_correction_algo, None)
+    rpeaks = correct_rpeaks_for_hrv(rpeaks, sampling_rate_hz, correction)
 
     fig = plt.figure(constrained_layout=False, figsize=kwargs.get("figsize", (14, 7)))
 
@@ -502,10 +508,10 @@ def hrv_plot(
     else:
         fig.suptitle("Heart Rate Variability (HRV)", fontweight="bold")
 
-    rr_distribution_plot(rpeaks, sampling_rate, ax=axs["dist"])
-    hrv_poincare_plot(rpeaks, sampling_rate, axs=[axs["poin"], axs["poin_x"], axs["poin_y"]])
+    rr_distribution_plot(rpeaks, sampling_rate_hz, ax=axs["dist"])
+    hrv_poincare_plot(rpeaks, sampling_rate_hz, axs=[axs["poin"], axs["poin_x"], axs["poin_y"]])
     if plot_psd:
-        hrv_frequency_plot(rpeaks, sampling_rate, ax=axs["freq"])
+        hrv_frequency_plot(rpeaks, sampling_rate_hz, ax=axs["freq"])
 
     fig.tight_layout()
     return fig, list(axs.values())
@@ -564,7 +570,7 @@ def hr_distribution_plot(heart_rate: pd.DataFrame, **kwargs) -> tuple[plt.Figure
 
 
 def rr_distribution_plot(
-    rpeaks: pd.DataFrame, sampling_rate: int | None = 256, **kwargs
+    rpeaks: RPeakResultDataFrame, sampling_rate_hz: float, **kwargs
 ) -> tuple[plt.Figure, plt.Axes]:
     """Plot distribution of RR intervals (histogram) with boxplot and rugplot.
 
@@ -573,10 +579,11 @@ def rr_distribution_plot(
 
     Parameters
     ----------
-    rpeaks : :class:`~pandas.DataFrame`, optional
-        dataframe with R peaks. Output of :meth:`~biopsykit.signals.ecg.EcgProcessor.ecg_process()`.
-    sampling_rate : float, optional
-        Sampling rate of recorded data in Hz. Default: 256
+    rpeaks : :class:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+        dataframe with R-peaks (column ``r_peak_sample``), e.g., ``rpeaks_`` of
+        :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`. RR intervals are derived from the R-peak samples.
+    sampling_rate_hz : float
+        Sampling rate of the ECG signal in Hz
     **kwargs
         Additional parameters to configure the plot. Parameters include:
 
@@ -604,7 +611,7 @@ def rr_distribution_plot(
     else:
         fig = ax.get_figure()
 
-    rri = _get_rr_intervals(rpeaks, sampling_rate)
+    rri = _get_rr_intervals(rpeaks, sampling_rate_hz, min_rpeaks=2)
 
     sns.set_palette(sns.light_palette(colors_all.fau, 3, reverse=True)[:-1])
     sns.histplot(rri, ax=ax, bins=10, kde=False, alpha=0.5, zorder=1)
@@ -720,7 +727,7 @@ def individual_beats_plot(
 
 
 def hrv_poincare_plot(
-    rpeaks: pd.DataFrame, sampling_rate: int | None = 256, **kwargs
+    rpeaks: RPeakResultDataFrame, sampling_rate_hz: float, **kwargs
 ) -> tuple[plt.Figure, Sequence[plt.Axes]]:
     """Plot Heart Rate Variability as Poincaré Plot.
 
@@ -729,10 +736,11 @@ def hrv_poincare_plot(
 
     Parameters
     ----------
-    rpeaks : :class:`~biopsykit.utils.dtypes.RPeakDataFrame`
-            Dataframe with detected R peaks. Output from :meth:`~biopsykit.signals.ecg.EcgProcessor.ecg_process()`.
-    sampling_rate : float, optional
-        Sampling rate of recorded data in Hz. Default: 256
+    rpeaks : :class:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+        Dataframe with detected R-peaks (column ``r_peak_sample``), e.g., ``rpeaks_`` of
+        :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`. RR intervals are derived from the R-peak samples.
+    sampling_rate_hz : float
+        Sampling rate of the ECG signal in Hz
     **kwargs
         Additional parameters to configure the plot. Parameters include:
 
@@ -769,7 +777,7 @@ def hrv_poincare_plot(
     else:
         fig = axs[0].get_figure()
 
-    rri = _get_rr_intervals(rpeaks, sampling_rate)
+    rri = _get_rr_intervals(rpeaks, sampling_rate_hz, min_rpeaks=4)
 
     mean_rri = float(np.mean(rri))
     sd = np.ediff1d(rri)
@@ -886,7 +894,7 @@ def hrv_poincare_plot(
     return fig, axs
 
 
-def hrv_frequency_plot(rpeaks: pd.DataFrame, sampling_rate: int | None = 256, **kwargs) -> tuple[plt.Figure, plt.Axes]:
+def hrv_frequency_plot(rpeaks: RPeakResultDataFrame, sampling_rate_hz: float, **kwargs) -> tuple[plt.Figure, plt.Axes]:
     """Plot Power Spectral Density (PSD) of RR intervals.
 
     This plot is also used as subplot in :func:`~biopsykit.signals.ecg.plotting.hrv_plot`.
@@ -894,10 +902,11 @@ def hrv_frequency_plot(rpeaks: pd.DataFrame, sampling_rate: int | None = 256, **
 
     Parameters
     ----------
-    rpeaks : :class:`~biopsykit.utils.dtypes.RPeakDataFrame`
-            Dataframe with detected R peaks. Output from :meth:`~biopsykit.signals.ecg.EcgProcessor.ecg_process()`.
-    sampling_rate : float, optional
-        Sampling rate of recorded data in Hz. Default: 256
+    rpeaks : :class:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+        Dataframe with detected R-peaks (column ``r_peak_sample``), e.g., ``rpeaks_`` of
+        :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`.
+    sampling_rate_hz : float
+        Sampling rate of the ECG signal in Hz
     **kwargs
         Additional parameters to configure the plot. Parameters include:
 
@@ -927,13 +936,15 @@ def hrv_frequency_plot(rpeaks: pd.DataFrame, sampling_rate: int | None = 256, **
     else:
         fig = ax.get_figure()
 
-    rpeaks = sanitize_input_1d(rpeaks["R_Peak_Idx"])
+    rpeaks = correct_rpeaks_for_hrv(rpeaks, sampling_rate_hz, None)
+    _assert_min_rpeaks(rpeaks, 4, "hrv_frequency_plot")
+    rpeaks = rpeaks["r_peak_sample"].to_numpy()
 
-    rri, rri_time, _ = _hrv_get_rri(rpeaks, sampling_rate=sampling_rate)
+    rri, rri_time, _ = _hrv_get_rri(rpeaks, sampling_rate=sampling_rate_hz)
     rri, rri_time, fs = nk.intervals_process(
-        rri, intervals_time=rri_time, interpolate=True, interpolation_rate=sampling_rate
+        rri, intervals_time=rri_time, interpolate=True, interpolation_rate=sampling_rate_hz
     )
-    hrv = nk.hrv_frequency(rpeaks, sampling_rate)
+    hrv = nk.hrv_frequency(rpeaks, sampling_rate_hz)
     out_bands = hrv[["HRV_ULF", "HRV_VLF", "HRV_LF", "HRV_HF", "HRV_VHF"]]
     out_bands.columns = [col.replace("HRV_", "") for col in out_bands.columns]
     _hrv_frequency_show(rri, out_bands, sampling_rate=fs, ax=ax)
@@ -950,7 +961,8 @@ def hrv_frequency_plot(rpeaks: pd.DataFrame, sampling_rate: int | None = 256, **
     return fig, ax
 
 
-def _get_rr_intervals(rpeaks: pd.DataFrame, sampling_rate: int | None = 256) -> np.array:
-    rri = (np.ediff1d(rpeaks["R_Peak_Idx"], to_begin=0) / sampling_rate) * 1000
-    rri = rri[1:]
-    return rri
+def _get_rr_intervals(rpeaks: pd.DataFrame, sampling_rate_hz: float, min_rpeaks: int) -> np.ndarray:
+    """Return RR intervals in ms derived from the R-peak samples (validated, no missing values)."""
+    rpeaks = correct_rpeaks_for_hrv(rpeaks, sampling_rate_hz, None)
+    _assert_min_rpeaks(rpeaks, min_rpeaks, "HRV plot")
+    return np.diff(rpeaks["r_peak_sample"].to_numpy(dtype=float)) / sampling_rate_hz * 1000

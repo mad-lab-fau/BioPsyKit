@@ -7,6 +7,7 @@ import pandas as pd
 from pandas._libs.lib import is_timedelta_or_timedelta64_array
 
 from biopsykit.utils._datatype_validation_helper import _assert_len_list
+from biopsykit.utils.data_processing import split_dict_into_subphases
 from biopsykit.utils.dtypes import SalivaMeanSeDataFrame
 from biopsykit.utils.exceptions import ValidationError
 
@@ -68,3 +69,24 @@ def _check_sample_times_match(data: SalivaMeanSeDataFrame, sample_times: Sequenc
             "Number of saliva samples in data does not match number of samples in 'sample_times'. "
             f"Expected {len(data)}, got {len(sample_times)}."
         )
+
+
+def _split_rpeak_dict_into_subphases(data_dict: dict, subphases: dict[str, int]) -> dict:
+    """Split R-peak dataframes in a nested dictionary into subphases based on their ``r_peak_time``.
+
+    The R-peak schema (:obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`) stores the R-peak time in the column
+    ``r_peak_time`` and has the running ``heartbeat_id`` as index. Subphases can only be derived from datetime
+    R-peak times.
+    """
+    result_dict = {}
+    for key, value in data_dict.items():
+        if isinstance(value, dict):
+            result_dict[key] = _split_rpeak_dict_into_subphases(value, subphases)
+            continue
+        if not isinstance(value, pd.DataFrame):
+            raise ValidationError(f"Expected dict or DataFrame, got {type(value)}.")
+        if "r_peak_time" not in value.columns or not pd.api.types.is_datetime64_any_dtype(value["r_peak_time"]):
+            raise ValueError("Splitting R-peaks into subphases requires the datetime column 'r_peak_time'.")
+        subphase_dict = split_dict_into_subphases({key: value.set_index("r_peak_time")}, subphases)[key]
+        result_dict[key] = {name: df.reset_index().rename_axis("heartbeat_id") for name, df in subphase_dict.items()}
+    return result_dict

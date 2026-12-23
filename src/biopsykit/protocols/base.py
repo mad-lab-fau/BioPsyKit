@@ -4,7 +4,7 @@ import json
 from collections.abc import Iterable, Sequence
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -12,8 +12,10 @@ from tqdm.auto import tqdm
 
 import biopsykit.protocols.plotting as plot
 from biopsykit.io import write_pandas_dict_excel
-from biopsykit.protocols._utils import _check_sample_times_match, _get_sample_times
-from biopsykit.signals.ecg import EcgProcessor
+from biopsykit.protocols._utils import _check_sample_times_match, _get_sample_times, _split_rpeak_dict_into_subphases
+from biopsykit.signals.ecg._hrv import compute_hrv_from_rpeaks, resolve_hrv_algos
+from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
+from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dtype
 from biopsykit.utils._types_internal import T, path_t
 from biopsykit.utils.data_processing import (
@@ -424,7 +426,12 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             dictionary with heart rate data of all subjects collected during the protocol.
         rpeak_data : :obj:`~biopsykit.utils.dtypes.SubjectDataDict`, optional
             dictionary with rpeak data of all subjects collected during the protocol. Needed if heart rate
-            variability should be computed.
+            variability should be computed. Each dataframe must be a
+            :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame` (e.g., ``rpeaks_`` of
+            :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` or ``points_`` of
+            :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`), i.e., with the columns
+            ``r_peak_sample`` and ``rr_interval_ms``. The legacy columns ``R_Peak_Idx`` and ``RR_Interval`` are
+            not supported anymore.
         study_part : str, optional
             string indicating to which study part data belongs to or ``None`` if data has no individual study parts.
             Default: ``None``
@@ -563,11 +570,23 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         select_phases: bool | None = False,
         split_into_subphases: bool | None = False,
         dict_levels: Sequence[str] | None = None,
-        hrv_params: dict[str, Any] | None = None,
+        *,
+        sampling_rate_hz: float,
+        hrv_r_peak_correction_algo: RPeakOutlierCorrectionHrvLipponen2019 | Literal["default"] | None = "default",
+        hrv_extraction_algo: HrvExtraction | None = None,
         add_conditions: bool | None = False,
         params: dict[str, Any] | None = None,
     ):
         """Compute heart rate variability ensemble from one study part.
+
+        HRV is computed from the R-peaks in ``rpeak_data`` (see
+        :meth:`~biopsykit.protocols.BaseProtocol.add_hr_data`) in the same way as
+        :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` does: the R-peaks are first corrected with
+        ``hrv_r_peak_correction_algo`` (optional) and HRV parameters are then extracted with ``hrv_extraction_algo``.
+        Neither algorithm instance passed to this function is modified.
+
+        Phases with missing values in the R-peak data result in NaN for this phase. Phases with too few R-peaks
+        raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
         The different processing steps can be enabled or disabled by setting the function parameters to
         ``True`` or ``False``, respectively. Parameters that are required for a specific processing step can be
@@ -596,9 +615,16 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             list with names of dictionary levels which will also be the index level names of the resulting dataframe
             or ``None`` to use default level names: ["subject", "phase"] (if ``split_into_subphases`` is ``False``)
             or ["subject", "phase", "subphase"] (if ``split_into_subphases`` is ``True``).
-        hrv_params : dict, optional
-            dictionary with parameters to configure HRV processing or ``None`` to use default parameter.
-            See :func:`~biopsykit.signals.ecg.EcgProcessor.hrv_process` for an overview on available parameters.
+        sampling_rate_hz : float
+            sampling rate of the ECG signal the R-peaks were extracted from in Hz (keyword-only, required).
+        hrv_r_peak_correction_algo : RPeakOutlierCorrectionHrvLipponen2019 or None or "default", optional
+            algorithm to correct R-peaks before extracting HRV parameters. ``"default"`` uses
+            ``RPeakOutlierCorrectionHrvLipponen2019()``, ``None`` disables the correction.
+            Default: ``"default"``
+        hrv_extraction_algo : :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction`, optional
+            algorithm to extract HRV parameters, e.g., ``HrvExtraction(hrv_types="all")``. ``None`` uses
+            ``HrvExtraction()`` (time- and frequency-domain parameters, including ``HRV_MeanHR``).
+            Default: ``None``
         add_conditions : bool, optional
             ``True`` to add subject conditions to dataframe data. Information on which subject belongs to which
             condition can be provided as :obj:`~biopsykit.utils.dtypes.SubjectConditionDataFrame` or
@@ -618,10 +644,9 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         data_dict = self.rpeak_data[study_part].copy()
 
-        if hrv_params is None:
-            hrv_params = {}
         if params is None:
             params = {}
+        correction, extraction = resolve_hrv_algos(hrv_r_peak_correction_algo, hrv_extraction_algo)
 
         if select_phases:
             param = params.get("select_phases")
@@ -629,9 +654,9 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         if split_into_subphases:
             param = params.get("split_into_subphases")
-            data_dict = split_dict_into_subphases(data_dict, param)
+            data_dict = _split_rpeak_dict_into_subphases(data_dict, param)
 
-        hrv_result = self._compute_hrv_dict(data_dict, hrv_params, dict_levels)
+        hrv_result = self._compute_hrv_dict(data_dict, sampling_rate_hz, correction, extraction, dict_levels)
         # drop most inner level (comes from neurokit's hrv function and is not needed)
         hrv_result = hrv_result.droplevel(level=-1)
 
@@ -641,16 +666,23 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         self.hrv_results[result_id] = hrv_result
 
     def _compute_hrv_dict(
-        self, rpeak_dict: dict[str, Any], hrv_params: dict[str, Any], dict_levels: Sequence[str]
+        self,
+        rpeak_dict: dict[str, Any],
+        sampling_rate_hz: float,
+        correction: RPeakOutlierCorrectionHrvLipponen2019 | None,
+        extraction: HrvExtraction,
+        dict_levels: Sequence[str],
     ) -> pd.DataFrame:
         result_dict = {}
         for key, value in tqdm(list(rpeak_dict.items()), desc=dict_levels[0]):
             _assert_is_dtype(value, (dict, pd.DataFrame))
             if isinstance(value, dict):
                 # nested dictionary
-                result_dict[key] = self._compute_hrv_dict(value, hrv_params, dict_levels[1:])
+                result_dict[key] = self._compute_hrv_dict(
+                    value, sampling_rate_hz, correction, extraction, dict_levels[1:]
+                )
             else:
-                result_dict[key] = EcgProcessor.hrv_process(rpeaks=value, **hrv_params)
+                result_dict[key] = compute_hrv_from_rpeaks(value, sampling_rate_hz, correction, extraction)
 
         return pd.concat(result_dict, names=[dict_levels[0]])
 
