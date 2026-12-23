@@ -193,16 +193,18 @@ def _fit_cv_obj_one_fold(cv_obj, x_train, y_train, groups_train):
         else:
             cv_obj.fit(x_train, y_train, groups=groups_train)
     except ValueError as e:
-        if "Classification metrics can't handle a mix of multiclass and continuous targets" in e.args[0]:
+        message = str(e)
+        if "Classification metrics can't handle a mix of multiclass and continuous targets" in message:
             raise ValueError(
                 "Error when attempting to fit estimator. "
                 "It seems that you are trying to fit a regression model, "
                 "but specified metrics for classification. "
                 "Please check your code and provide other evaluation metrics if necessary!"
             ) from e
-        if "An empty dict was passed." in e.args[0]:
+        if "An empty dict was passed." in message:
             raise ValueError("No scoring metric was specified for the estimator!") from e
-        raise ValueError from e
+        # Any other ValueError (including subclasses such as EcgProcessingError) propagates unchanged.
+        raise
     return cv_obj
 
 

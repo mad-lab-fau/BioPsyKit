@@ -42,6 +42,10 @@
 
 ### Bugfixes
 
+- `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
+  raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
+  traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
+  translated messages (regression with classification metrics, missing scoring metric) are unchanged.
 - `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
   list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
   "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
