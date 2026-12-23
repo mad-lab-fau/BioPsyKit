@@ -15,6 +15,7 @@ from biopsykit.utils._types_internal import path_t
 __all__ = ["PSGDataset"]
 
 _AMBIGUOUS_OPTIONS = {"raise": "raise", "dst": True, "standard": False}
+_ORIGIN_ERROR = "Cannot determine elapsed-time origin without a valid first timestamp or recording start."
 _NONEXISTENT_OPTIONS = {"raise": "raise", "shift_forward": "shift_forward", "shift_backward": "shift_backward"}
 
 
@@ -90,8 +91,8 @@ class PSGDataset:
             Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
             "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
             nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
-            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
-            microsecond precision by MNE).
+            (01:00 UTC) or 01:59:59.999999 local time (00:59:59.999999 UTC), the last
+            microsecond before the gap.
 
         Returns
         -------
@@ -104,6 +105,7 @@ class PSGDataset:
             matching ``edf_clock_*`` option is "raise", or if an option has an unsupported value.
 
         """
+        cls._validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent)
         path = Path(path)
         if path.is_dir():
             data_dict, fs, start_time = cls.load_data_folder(
@@ -227,8 +229,8 @@ class PSGDataset:
             Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
             "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
             nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
-            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
-            microsecond precision by MNE).
+            (01:00 UTC) or 01:59:59.999999 local time (00:59:59.999999 UTC), the last
+            microsecond before the gap.
 
         Returns
         -------
@@ -242,6 +244,7 @@ class PSGDataset:
         ValueError: if more than one .edf file is found in the folder
 
         """
+        cls._validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent)
         folder_path = Path(folder_path)
         _assert_is_dir(folder_path)
 
@@ -293,8 +296,8 @@ class PSGDataset:
             Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
             "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
             nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
-            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
-            microsecond precision by MNE).
+            (01:00 UTC) or 01:59:59.999999 local time (00:59:59.999999 UTC), the last
+            microsecond before the gap.
 
         Returns
         -------
@@ -359,8 +362,8 @@ class PSGDataset:
             Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
             "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
             nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
-            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
-            microsecond precision by MNE).
+            (01:00 UTC) or 01:59:59.999999 local time (00:59:59.999999 UTC), the last
+            microsecond before the gap.
 
         Returns
         -------
@@ -374,14 +377,7 @@ class PSGDataset:
             matching ``edf_clock_*`` option is "raise", or if an option has an unsupported value.
 
         """
-        if edf_clock_ambiguous not in _AMBIGUOUS_OPTIONS:
-            raise ValueError(
-                f"edf_clock_ambiguous must be one of {list(_AMBIGUOUS_OPTIONS)}, got {edf_clock_ambiguous!r}."
-            )
-        if edf_clock_nonexistent not in _NONEXISTENT_OPTIONS:
-            raise ValueError(
-                f"edf_clock_nonexistent must be one of {list(_NONEXISTENT_OPTIONS)}, got {edf_clock_nonexistent!r}."
-            )
+        cls._validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent)
         # ensure pathlib
         path = Path(path)
         _assert_file_extension(path, ".edf")
@@ -415,6 +411,17 @@ class PSGDataset:
 
         return edf, fs
 
+    @staticmethod
+    def _validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent) -> None:
+        if edf_clock_ambiguous not in _AMBIGUOUS_OPTIONS:
+            raise ValueError(
+                f"edf_clock_ambiguous must be one of {list(_AMBIGUOUS_OPTIONS)}, got {edf_clock_ambiguous!r}."
+            )
+        if edf_clock_nonexistent not in _NONEXISTENT_OPTIONS:
+            raise ValueError(
+                f"edf_clock_nonexistent must be one of {list(_NONEXISTENT_OPTIONS)}, got {edf_clock_nonexistent!r}."
+            )
+
     @classmethod
     def _create_dt_index(cls, starttime, times_array):
         """Create a datetime index from the start time and the times array."""
@@ -425,14 +432,16 @@ class PSGDataset:
         start = pd.Timestamp(starttime)
         start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
         index = start + pd.to_timedelta(times_array, unit="s")
-        epochs, _ = cls._generate_epochs(index)
+        epochs, _ = cls._generate_epochs(index, origin=start)
         return index, epochs, start
 
     @classmethod
-    def _generate_epochs(cls, datetime_index):
+    def _generate_epochs(cls, datetime_index, origin=None):
         if len(datetime_index) == 0:
             return pd.array([], dtype="Int64"), None
-        start = datetime_index[0]
+        start = datetime_index[0] if origin is None else origin
+        if pd.isna(start):
+            raise ValueError(_ORIGIN_ERROR)
         elapsed = (datetime_index - start).total_seconds()
         # Nullable Int64: missing time points (NaT/NaN) give <NA>, all other samples keep their epoch number.
         return pd.array(np.floor(np.asarray(elapsed, dtype=float) / 30), dtype="Int64"), start
@@ -454,9 +463,7 @@ class PSGDataset:
         relative, absolute = self._time_coordinates(data.index)
         if index == "time":
             if relative is None:
-                raise ValueError(
-                    "Cannot determine elapsed-time origin without a valid first timestamp or recording start."
-                )
+                raise ValueError(_ORIGIN_ERROR)
             data.index = pd.Index(relative.total_seconds(), name=index_names[index])
             return data
         if absolute is None:

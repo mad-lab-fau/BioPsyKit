@@ -49,8 +49,7 @@
   from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
   Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
   to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need
-  recomputation. The epoch IDs returned for PSG samples now use the nullable `Int64` dtype (previously `int64`),
-  and samples with a missing time point get `<NA>` instead of raising an error.
+  recomputation.
 
 ### Bugfixes
 
@@ -128,6 +127,8 @@
 
 ### Internal Changes
 
+- `biopsykit.io.psg`: The internal epoch IDs use the nullable `Int64` dtype. Missing time points give `<NA>`
+  instead of raising an error. A leading missing time without a recording start is invalid input (`ValueError`).
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
   releases. Run tests on Python 3.10, 3.11, 3.12, and 3.13 (Codecov upload on 3.10 only), install with
   `uv sync --locked`, and cancel superseded runs.

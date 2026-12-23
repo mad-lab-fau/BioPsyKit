@@ -360,3 +360,38 @@ def test_invalid_dst_options_raise_value_error(tmp_path, kwargs, name):
 
     with pytest.raises(ValueError, match=f"{name} must be one of"):
         PSGDataset.load_data_raw(tmp_path / "recording.edf", **kwargs)
+
+
+def test_epochs_with_leading_missing_time_require_an_origin():
+    from biopsykit.io.psg import PSGDataset
+
+    start = pd.Timestamp("2026-01-01 00:00:00", tz="UTC")
+    index = pd.DatetimeIndex([pd.NaT, start + pd.Timedelta(seconds=10), start + pd.Timedelta(seconds=40)])
+    with pytest.raises(ValueError, match="Cannot determine elapsed-time origin"):
+        PSGDataset._generate_epochs(index)
+    epochs, origin = PSGDataset._generate_epochs(index, origin=start)
+    assert epochs.tolist() == [pd.NA, 0, 1]
+    assert origin == start
+    with pytest.raises(ValueError, match="Cannot determine elapsed-time origin"):
+        PSGDataset._create_dt_index(None, np.array([np.nan, 1.0]))
+
+
+def test_epoch_origin_is_the_recording_start_in_the_public_path():
+    from biopsykit.io.psg import PSGDataset
+
+    start = pd.Timestamp("2026-01-01 12:00:13.125", tz="UTC")
+    times = np.arange(380) / 4
+    index, epochs, origin = PSGDataset._create_dt_index(start, times)
+    assert origin == start == index[0]
+    expected, _ = PSGDataset._generate_epochs(index)
+    assert epochs.tolist() == expected.tolist()
+
+
+@pytest.mark.parametrize("kwargs", [{"edf_clock_ambiguous": "NaT"}, {"edf_clock_nonexistent": "NaT"}])
+@pytest.mark.parametrize("method", ["load_data_folder", "from_edf_file"])
+def test_invalid_dst_options_raise_before_folder_checks(tmp_path, kwargs, method):
+    from biopsykit.io.psg import PSGDataset
+
+    for path in (tmp_path, tmp_path / "does_not_exist"):
+        with pytest.raises(ValueError, match="must be one of"):
+            getattr(PSGDataset, method)(path, **kwargs)
