@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### New Features
+
+- `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
+  keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
+  (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
+  transition. The default `"raise"` keeps the previous `ValueError`.
+
 ### Breaking changes
 
 - `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
@@ -42,7 +49,8 @@
   from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
   Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
   to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need
-  recomputation.
+  recomputation. The epoch IDs returned for PSG samples now use the nullable `Int64` dtype (previously `int64`),
+  and samples with a missing time point get `<NA>` instead of raising an error.
 
 ### Bugfixes
 
