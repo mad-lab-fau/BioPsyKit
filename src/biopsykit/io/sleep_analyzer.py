@@ -15,6 +15,7 @@ from biopsykit.sleep.utils import split_nights
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_has_columns, _assert_is_dir
 from biopsykit.utils._types_internal import path_t
 from biopsykit.utils.dtypes import SleepEndpointDataFrame, is_sleep_endpoint_dataframe
+from biopsykit.utils.file_handling import _glob_files
 from biopsykit.utils.time import tz
 
 __all__ = [
@@ -89,7 +90,7 @@ def load_withings_sleep_analyzer_raw_folder(
 
     _assert_is_dir(folder_path)
 
-    raw_files = sorted(folder_path.glob("raw_sleep-monitor_*.csv"))
+    raw_files = _glob_files(folder_path, "raw_sleep-monitor_*.csv")
     if len(raw_files) == 0:
         raise ValueError(f"No sleep analyzer raw files found in {folder_path}!")
     data_sources = [re.findall(r"raw_sleep-monitor_(\S*).csv", s.name)[0] for s in raw_files]

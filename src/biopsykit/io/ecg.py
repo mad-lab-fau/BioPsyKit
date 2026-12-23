@@ -10,7 +10,7 @@ import pandas as pd
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
 from biopsykit.utils._types_internal import path_t
 from biopsykit.utils.dtypes import HeartRatePhaseDict, HeartRateSubjectDataDict, is_hr_phase_dict
-from biopsykit.utils.file_handling import get_subject_dirs, is_excel_file
+from biopsykit.utils.file_handling import _glob_files, get_subject_dirs, is_excel_file
 from biopsykit.utils.time import tz
 
 __all__ = [
@@ -156,7 +156,7 @@ def load_hr_phase_dict_folder(
 
     dict_hr_subjects = {}
     if subfolder_pattern is None:
-        file_list = sorted(base_path.glob("*"))
+        file_list = _glob_files(base_path, "*")
         file_list = [f for f in file_list if re.search(filename_pattern, f.name)]
         if len(file_list) == 0:
             raise FileNotFoundError(f"No files matching the pattern '{filename_pattern}' found in {base_path}.")
@@ -180,9 +180,9 @@ def _load_hr_phase_dict_single_subject(subject_dir: Path, filename_pattern: str)
     # first try to search for files with glob (assuming that a regex string without capture group was passed),
     # then try to search via regex search (assuming that a regex string with capture group was passed,
     # which should actually not be done if subfolder_pattern is passed)
-    file_list = sorted(subject_dir.glob(filename_pattern))
+    file_list = _glob_files(subject_dir, filename_pattern)
     if len(file_list) == 0:
-        file_list = sorted(subject_dir.glob("*"))
+        file_list = _glob_files(subject_dir, "*")
         # then extract the ones that match
         file_list = [f for f in file_list if re.search(filename_pattern, f.name)]
 
@@ -336,7 +336,7 @@ def load_hr_phase_dict_csv(
     folder_path = Path(folder_path)
     _assert_is_dir(folder_path)
 
-    file_list = sorted(folder_path.glob("*.csv"))
+    file_list = _glob_files(folder_path, "*.csv")
     if len(file_list) == 0:
         raise ValueError(f"No csv files found in {folder_path}!")
 

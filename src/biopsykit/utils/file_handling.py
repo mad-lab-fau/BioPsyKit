@@ -10,6 +10,29 @@ from biopsykit.utils._datatype_validation_helper import _assert_file_extension
 from biopsykit.utils._types_internal import path_t
 
 
+def _glob_files(folder: path_t, pattern: str) -> list[Path]:
+    """List sorted entries of a folder matching a glob pattern, ignoring macOS AppleDouble files.
+
+    macOS writes companion files named ``._<name>`` (AppleDouble files) next to the real files on external drives.
+    These are matched by patterns such as ``*.edf`` but do not contain valid data, so they are excluded.
+    Other hidden files are not filtered.
+
+    Parameters
+    ----------
+    folder : :class:`~pathlib.Path` or str
+        folder to search in
+    pattern : str
+        glob pattern, passed to :meth:`~pathlib.Path.glob`
+
+    Returns
+    -------
+    list of :class:`~pathlib.Path`
+        sorted list of matching paths whose name does not start with ``._``
+
+    """
+    return sorted(p for p in Path(folder).glob(pattern) if not p.name.startswith("._"))
+
+
 def mkdirs(dir_list: path_t | Sequence[path_t]) -> None:
     """Batch-create a list of directories.
 
@@ -67,7 +90,7 @@ def get_subject_dirs(base_path: path_t, pattern: str) -> Sequence[Path] | None:
     """
     # ensure pathlib
     base_path = Path(base_path)
-    subject_dirs = [p for p in sorted(base_path.glob("*")) if p.is_dir()]
+    subject_dirs = [p for p in _glob_files(base_path, "*") if p.is_dir()]
     subject_dirs = list(filter(lambda s: len(re.findall(pattern, s.name)) > 0, subject_dirs))
     if len(subject_dirs) == 0:
         raise FileNotFoundError(f"No subfolders matching the pattern '{pattern}' found in {base_path}.")
