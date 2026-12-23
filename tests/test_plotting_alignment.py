@@ -113,25 +113,74 @@ def test_lineplot_rejects_order_levels_collapsing_at_source_precision(dtype):
     plt.close(fig)
 
 
-@pytest.mark.parametrize("missing_position", [0, 2, 4])
+@pytest.mark.parametrize("preaggregated", [False, True])
 @pytest.mark.parametrize(
-    ("levels", "positions", "means", "labels"),
-    [([10, 10, 0, 0], [10, 0], [20, 10], ["10.0", "0.0"]), (["B", "B", "A", "A"], [0, 1], [10, 20], ["A", "B"])],
+    ("levels", "missing_count"),
+    [
+        ([np.nan, 10, 0, 20], 1),
+        ([10, np.nan, 0, np.nan], 2),
+        ([np.nan] * 4, 4),
+        (["B", "A", "C", None], 1),
+        (pd.to_datetime(["2026-01-01", "2026-01-02", None, "2026-01-04"]), 1),
+    ],
 )
-def test_lineplot_ignores_missing_x_values(missing_position, levels, positions, means, labels):
-    data = pd.DataFrame({"phase": levels, "value": [18.0, 22.0, 9.0, 11.0]})
-    missing = pd.DataFrame({"phase": [np.nan], "value": [999.0]})
-    data = pd.concat([data.iloc[:missing_position], missing, data.iloc[missing_position:]], ignore_index=True)
-    fig, ax = lineplot(data, x="phase", y="value")
-    np.testing.assert_allclose(ax.lines[0].get_xdata(), positions)
-    np.testing.assert_allclose(ax.lines[0].get_ydata(), means)
-    assert [label.get_text() for label in ax.get_xticklabels()] == labels
+def test_lineplot_rejects_missing_x_values_before_creating_figure(preaggregated, levels, missing_count):
+    if preaggregated:
+        data = pd.DataFrame({"time": levels, "mean": [18.0, 22.0, 9.0, 11.0], "se": [1.0] * 4})
+        y = "mean"
+    else:
+        data = pd.DataFrame({"time": levels, "value": [18.0, 22.0, 9.0, 11.0]})
+        y = "value"
+    figures_before = plt.get_fignums()
+    with pytest.raises(ValueError, match=rf"lineplot: {missing_count} row.*'time'; x values must not be missing"):
+        lineplot(data, x="time", y=y)
+    assert plt.get_fignums() == figures_before
+
+
+def test_lineplot_rejects_missing_x_index_before_creating_figure():
+    data = pd.DataFrame({"value": [10, 20]}, index=pd.Index([0.0, np.nan], name="time"))
+    figures_before = plt.get_fignums()
+    with pytest.raises(ValueError, match="lineplot: 1 row has.*'time'; x values must not be missing"):
+        lineplot(data, x="time", y="value")
+    assert plt.get_fignums() == figures_before
+
+
+@pytest.mark.parametrize("preaggregated", [False, True])
+@pytest.mark.parametrize("categorical_hue", [False, True])
+@pytest.mark.parametrize(("groups", "missing_count"), [(["one", "one", None, None], 2), ([None] * 4, 4)])
+def test_lineplot_rejects_missing_hue_values_before_creating_figure(
+    preaggregated, categorical_hue, groups, missing_count
+):
+    if preaggregated:
+        data = pd.DataFrame({"time": [0, 1, 0, 1], "mean": [10.0, 20.0, 30.0, 40.0], "se": [1.0] * 4})
+        y = "mean"
+    else:
+        data = pd.DataFrame({"time": [0, 1, 0, 1], "value": [10.0, 20.0, 30.0, 40.0]})
+        y = "value"
+    data["group"] = pd.Categorical(groups, categories=["one", "two"]) if categorical_hue else groups
+    figures_before = plt.get_fignums()
+    with pytest.raises(ValueError, match=rf"lineplot: {missing_count} rows.*'group'; hue values must not be missing"):
+        lineplot(data, x="time", y=y, hue="group")
+    assert plt.get_fignums() == figures_before
+
+
+@pytest.mark.parametrize("dtype", ["float64", "Float64", "Int64"])
+def test_lineplot_preserves_missing_measurement_behavior(dtype):
+    data = pd.DataFrame(
+        {"time": [0, 0, 0, 10, 10, 20, 20], "value": pd.Series([18, 22, np.nan, 9, 11, np.nan, np.nan], dtype=dtype)}
+    )
+    fig, ax = lineplot(data, x="time", y="value")
+    line, (lower, upper), _ = ax.containers[0].lines
+    means = np.array([20.0, 10.0, np.nan])
+    errors = np.array([np.sqrt(8 / 3), 1.0, np.nan])
+    np.testing.assert_allclose(line.get_xdata(), [0, 10, 20])
+    np.testing.assert_allclose(line.get_ydata(), means)
+    np.testing.assert_allclose(lower.get_ydata(), means - errors)
+    np.testing.assert_allclose(upper.get_ydata(), means + errors)
     plt.close(fig)
 
 
-@pytest.mark.parametrize(
-    ("levels", "order"), [([], None), ([np.nan], None), (["A"], []), ([], ["A"]), (["A"], [np.nan])]
-)
+@pytest.mark.parametrize(("levels", "order"), [([], None), (["A"], []), ([], ["A"]), (["A"], [np.nan])])
 def test_lineplot_rejects_empty_x_levels(levels, order):
     data = pd.DataFrame({"phase": levels, "value": [1.0] * len(levels)})
     with pytest.raises(ValueError, match="No x categories to plot for 'phase'"):
@@ -167,15 +216,13 @@ def test_lineplot_keeps_missing_hue_categories_aligned(dtype, categorical_hue):
 def test_lineplot_explicit_hue_order_rejects_unobserved_categories():
     data = pd.DataFrame(
         {
-            "phase": ["A", "B", "A", "B", np.nan],
-            "value": [10, 20, 30, 40, 50],
-            "group": pd.Categorical(
-                ["one", "one", "two", "two", "missing_x"], categories=["one", "unused", "two", "missing_x"]
-            ),
+            "phase": ["A", "B", "A", "B"],
+            "value": [10, 20, 30, 40],
+            "group": pd.Categorical(["one", "one", "two", "two"], categories=["one", "unused", "two", "other_unused"]),
         }
     )
-    with pytest.raises(ValueError, match="hue_order.*unused.*missing_x"):
-        lineplot(data, x="phase", y="value", hue="group", hue_order=["two", "unused", "one", "missing_x"])
+    with pytest.raises(ValueError, match="hue_order.*unused.*other_unused"):
+        lineplot(data, x="phase", y="value", hue="group", hue_order=["two", "unused", "one", "other_unused"])
 
     fig, ax = lineplot(data, x="phase", y="value", hue="group", hue_order=["two", "one"])
     assert [container.get_label() for container in ax.containers] == ["two", "one"]

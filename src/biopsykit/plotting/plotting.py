@@ -43,12 +43,13 @@ def lineplot(
     data : :class:`~pandas.DataFrame`
         data to plot
     x : str
-        column of x axis in ``data``
+        column of x axis in ``data``. Missing x values are invalid.
     y : str
         numeric column of y axis in ``data``. For preaggregated data, ``mean`` and ``se`` must be numeric.
+        Missing measurement values are allowed.
     hue : str, optional
         column name of grouping variable that will produce lines with different colors.
-        Can be either categorical or numeric. If ``None`` then data will not be grouped.
+        Can be either categorical or numeric, without missing values. If ``None`` then data will not be grouped.
     style : str, optional
         column name of grouping variable that will produce lines with different dashes and/or marker.
         If ``None`` then lines will not have different styles.
@@ -110,7 +111,8 @@ def lineplot(
     if style is None:
         style = hue
 
-    data = data.reset_index().dropna(subset=[x])
+    data = data.reset_index()
+    _validate_lineplot_grouping_keys(data, x, hue)
     x_levels = _get_lineplot_levels(data, x, order)
     _validate_lineplot_measurements(data, y)
 
@@ -167,6 +169,18 @@ def lineplot(
     if kwargs.pop("tight_layout", True):
         fig.tight_layout()
     return fig, ax
+
+
+def _validate_lineplot_grouping_keys(data: pd.DataFrame, x: str, hue: str | None) -> None:
+    for role, column in (("x", x), ("hue", hue)):
+        if column is None:
+            continue
+        missing_count = data[column].isna().sum()
+        if missing_count:
+            rows = "row has" if missing_count == 1 else "rows have"
+            raise ValueError(
+                f"lineplot: {missing_count} {rows} a missing value in '{column}'; {role} values must not be missing."
+            )
 
 
 def _get_lineplot_levels(data: pd.DataFrame, x: str, order: Sequence | None) -> list:

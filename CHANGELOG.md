@@ -78,8 +78,11 @@
 
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
-  default string and categorical ordering, drop missing x values, and raise a descriptive error when no x categories
-  are available. Match explicit numeric x and hue orders to the source floating-point precision while preserving labels,
+  default string and categorical ordering. Raise a descriptive `ValueError` for missing x or hue values before
+  creating a figure, identifying the column and affected row count. Previously, missing numeric x values could cause
+  Matplotlib's `'x' and 'y' must have the same size` error, and missing hue values were silently omitted. Missing
+  measurement values remain allowed. Raise a descriptive error when no x categories are available. Match explicit
+  numeric x and hue orders to the source floating-point precision while preserving labels,
   and reject distinct requested levels that collapse at that precision. Ignore unused categorical hue levels during
   grouping and reject explicit unobserved hue levels and temporal measurement dtypes with descriptive errors. Copy
   caller-provided statistics configuration before using it in boxplots.
