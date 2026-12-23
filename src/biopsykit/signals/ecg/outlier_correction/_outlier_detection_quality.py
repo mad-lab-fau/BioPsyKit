@@ -13,14 +13,14 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
 
     This class detects R-peak outliers based on the quality of the ECG signal.
 
-    Requires at least 1 R-peaks (one quality value per peak). Fewer R-peaks raise
+    Requires at least 2 R-peaks (the same flat minimum as the other RR-based detectors). Fewer R-peaks raise
     :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     """
 
     quality_threshold: float
 
-    _MIN_RPEAKS: ClassVar[int] = 1
+    _MIN_RPEAKS: ClassVar[int] = 2
 
     def __init__(self, quality_threshold: float = 0.4) -> None:
         """Initialize new ``RPeakOutlierDetectionQuality`` algorithm instance.

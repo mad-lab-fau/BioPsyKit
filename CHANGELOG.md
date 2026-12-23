@@ -37,8 +37,8 @@
 - `biopsykit.signals.ecg`: Too few R-peaks are invalid input. Outlier detectors, `RPeakOutlierDetectionChain`,
   `RPeakOutlierCorrection`, `RPeakOutlierCorrectionHrvLipponen2019`, `HrvExtraction`, and `EcgProcessingPipeline`
   now raise `InsufficientRPeaksError` (`"<Component> requires at least <N> R-peaks, got <M>."`) before computing,
-  instead of failing with `IndexError`, `ZeroDivisionError`, or NeuroKit errors. Minimum R-peaks: quality detector 1;
-  Berntson, physiological, RR-statistics, RR-difference detectors and Lipponen correction 2; correlation detector 4;
+  instead of failing with `IndexError`, `ZeroDivisionError`, or NeuroKit errors. Minimum R-peaks: Berntson, physiological,
+  quality, RR-statistics, RR-difference detectors and Lipponen correction 2; correlation detector 4;
   `RPeakOutlierCorrection` 3; `HrvExtraction` 2 (time), 4 (frequency, nonlinear); a chain the maximum of its
   detectors; the pipeline the maximum of its configured steps (4 for the default pipeline). The pipeline raises
   right after R-peak extraction and publishes no partial results. Inputs with enough R-peaks are unchanged.

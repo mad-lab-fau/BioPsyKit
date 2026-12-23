@@ -51,7 +51,7 @@ def assert_uniform_error(err, name, minimum, got):
 DETECTORS = [
     (RPeakOutlierDetectionBerntson1990, 2),
     (RPeakOutlierDetectionPhysiological, 2),
-    (RPeakOutlierDetectionQuality, 1),
+    (RPeakOutlierDetectionQuality, 2),
     (RPeakOutlierDetectionRRIntervalStatistics, 2),
     (RPeakOutlierDetectionRRDiffIntervalStatistics, 2),
     (RPeakOutlierDetectionCorrelation, 4),
