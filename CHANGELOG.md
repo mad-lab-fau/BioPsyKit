@@ -119,8 +119,6 @@
 
 ### Changes
 
-- `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`, so invalid
-  ECG input can be caught with `except ValueError`.
 - `biopsykit.questionnaires`: Align the documented item ranges of PHQ-9, SCI, and nine other questionnaire scorers
   with their existing input validators. Correct the SSSQ-G description, subscale definitions, and return documentation.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
