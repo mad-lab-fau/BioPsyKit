@@ -44,6 +44,7 @@ __all__ = [
     "PhaseDict",
     "QPeakDataFrame",
     "RPeakDataFrame",
+    "RPeakResultDataFrame",
     "SalivaFeatureDataFrame",
     "SalivaMeanSeDataFrame",
     "SalivaRawDataFrame",
@@ -76,6 +77,7 @@ __all__ = [
     "is_phase_dict",
     "is_q_peak_dataframe",
     "is_r_peak_dataframe",
+    "is_r_peak_result_dataframe",
     "is_saliva_feature_dataframe",
     "is_saliva_mean_se_dataframe",
     "is_saliva_raw_dataframe",
@@ -152,6 +154,10 @@ class _HeartRateDataFrame(pd.DataFrame):
 
 
 class _RPeakDataFrame(pd.DataFrame):
+    pass
+
+
+class _RPeakResultDataFrame(pd.DataFrame):
     pass
 
 
@@ -420,6 +426,35 @@ The dataframe is expected to have the following columns:
 * ``R_Peak_Idx``: Array index of detected R peak in the raw ECG signal
 * ``RR_Interval``: Interval between the current and the successive R peak in seconds
 * ``R_Peak_Outlier``: 1.0 when a detected R peak was classified as outlier, 0.0 else
+
+"""
+
+RPeakResultDataFrame = _RPeakResultDataFrame | pd.DataFrame
+""":class:`~pandas.DataFrame` containing R-peak locations as produced by the ECG pipeline algorithms.
+
+This is the format of ``points_`` of :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit` and
+of :attr:`~biopsykit.signals.ecg.EcgProcessingPipeline.rpeaks_`. It replaces the legacy
+:obj:`~biopsykit.utils.dtypes.RPeakDataFrame`.
+
+The dataframe is expected to have *at least* the following column:
+
+* ``r_peak_sample``: Sample index of the R-peak in the ECG signal (must be strictly increasing)
+
+Optionally, the dataframe can contain additional columns, such as:
+
+* ``rr_interval_ms``: Interval between the current and the successive R-peak in milliseconds (required by
+  :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019`)
+* ``r_peak_time``: Time stamp of the R-peak (a :class:`~pandas.Timestamp` if the ECG has a datetime index)
+* ``r_peak_quality``: Signal quality indicator in the range of [0, 1]
+* ``heart_rate_bpm``: Heart rate in beats per minute, derived from the RR interval
+
+The index level is named ``heartbeat_id``. Output of
+:class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019` only contains
+``r_peak_sample``.
+
+.. note::
+    Legacy ``R_Peak_Idx`` (samples) and ``RR_Interval`` (seconds) columns map to ``r_peak_sample`` and
+    ``rr_interval_ms`` (milliseconds).
 
 """
 
@@ -1575,6 +1610,62 @@ def is_r_peak_dataframe(data: EcgRawDataFrame, raise_exception: bool | None = Tr
         if raise_exception is True:
             raise ValidationError(
                 "The passed object does not seem to be a RPeakDataFrame. "
+                f"The validation failed with the following error:\n\n{e!s}"
+            ) from e
+        return False
+    return True
+
+
+def is_r_peak_result_dataframe(
+    data: RPeakResultDataFrame, require_rr_interval: bool | None = False, raise_exception: bool | None = True
+) -> bool | None:
+    """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`.
+
+    Only the structure is validated (columns and numeric dtypes). Values (e.g., missing, infinite, or non-increasing
+    samples) are checked by the consumers.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        data to check if it is a ``RPeakResultDataFrame``
+    require_rr_interval : bool, optional
+        ``True`` to additionally require the column ``rr_interval_ms``. Default: ``False``
+    raise_exception : bool, optional
+        whether to raise an exception or return a bool value
+
+    Returns
+    -------
+    ``True`` if ``data`` is a ``RPeakResultDataFrame``
+    ``False`` otherwise (if ``raise_exception`` is ``False``)
+
+    Raises
+    ------
+    ValidationError
+        if ``raise_exception`` is ``True`` and ``data`` is not a ``RPeakResultDataFrame``
+
+    See Also
+    --------
+    :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+        dataframe format
+
+    """
+    try:
+        _assert_is_dtype(data, pd.DataFrame)
+        if {"R_Peak_Idx", "RR_Interval"}.issubset(data.columns):
+            raise ValidationError(
+                "Found the legacy R-peak columns 'R_Peak_Idx' and 'RR_Interval' (in seconds). "
+                "Convert them to 'r_peak_sample' and 'rr_interval_ms' (in milliseconds) or use R-peaks from "
+                "RPeakExtractionNeurokit / EcgProcessingPipeline."
+            )
+        columns = ["r_peak_sample", "rr_interval_ms"] if require_rr_interval else ["r_peak_sample"]
+        _assert_has_columns(data, column_sets=[columns])
+        for col in columns:
+            if not pd.api.types.is_numeric_dtype(data[col]) or pd.api.types.is_bool_dtype(data[col]):
+                raise ValidationError(f"Column '{col}' is not numeric!")
+    except ValidationError as e:
+        if raise_exception is True:
+            raise ValidationError(
+                "The passed object does not seem to be a RPeakResultDataFrame. "
                 f"The validation failed with the following error:\n\n{e!s}"
             ) from e
         return False
