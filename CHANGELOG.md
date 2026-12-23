@@ -36,7 +36,9 @@
   now represent the corrected UTC instant. Ambiguous or nonexistent local EDF header clocks raise a `ValueError`.
   Raw datetime indices change from timezone-naive to UTC-aware, and Unix timestamps from `int64` to `float64` with
   subsecond resolution. Numeric sample indices are scaled by sampling rate. For datetime indices, elapsed time
-  requires a valid recording start or first timestamp. Epoch membership uses exact half-open 30-second intervals
+  requires a valid recording start or first timestamp; without either, the elapsed-time origin is undefined and the
+  input is invalid (`ValueError`), while missing time points elsewhere propagate as NaN for those samples only.
+  Epoch membership uses exact half-open 30-second intervals
   from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
   Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
   to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need

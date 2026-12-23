@@ -22,7 +22,9 @@ class PSGDataset:
     values carry absolute times. Channels can be combined only at a common sampling rate. A missing start
     time permits relative time output; absolute output requires an absolute index or a recording start.
     For a datetime index, elapsed time uses the recording start or the first timestamp. If neither provides
-    a valid origin, requesting elapsed time raises ValueError.
+    a valid origin, the elapsed-time origin is undefined, which is invalid input, and requesting elapsed time
+    raises ValueError. Missing (NaT/NaN) time points elsewhere in the index propagate as NaN to the affected
+    samples only; all other samples keep their values and coordinates.
     Epoch IDs are zero-based half-open 30-second intervals relative to the first recording sample.
     EDF header clocks are interpreted as local times in ``tz`` and converted to UTC. Ambiguous or nonexistent
     local header clocks during daylight saving transitions raise ValueError. The MNE EDF reader

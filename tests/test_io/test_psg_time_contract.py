@@ -248,3 +248,30 @@ def test_mne_is_imported_only_for_edf_loading():
     )
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
     subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+
+@pytest.mark.parametrize("datetime_index", [False, True])
+@pytest.mark.parametrize("mode", ["time", "utc", "utc_datetime", "local_datetime"])
+def test_missing_time_point_only_affects_its_own_sample(datetime_index, mode):
+    from biopsykit.io.psg import PSGDataset
+
+    start = pd.Timestamp("2026-01-01 12:00:00", tz="UTC")
+    if datetime_index:
+        index = pd.DatetimeIndex([start, pd.NaT, start + pd.Timedelta(seconds=1), start + pd.Timedelta(seconds=1.5)])
+    else:
+        index = [0, np.nan, 2, 3]
+    raw = pd.DataFrame({"ECG": [10.0, 20.0, 30.0, 40.0]}, index=index)
+    dataset = PSGDataset({"ECG": raw}, {"ECG": 2}, start)
+    result = dataset.data_as_df(mode)
+    np.testing.assert_array_equal(result["ECG"].to_numpy(), raw["ECG"].to_numpy())
+    index_values = result.index
+    if mode in ("time", "utc"):
+        offset = start.timestamp() if mode == "utc" else 0
+        np.testing.assert_allclose(index_values, offset + np.array([0, np.nan, 1, 1.5]), rtol=0, atol=2.5e-7)
+    else:
+        assert list(index_values.isna()) == [False, True, False, False]
+        assert index_values[[0, 2, 3]].tolist() == [
+            start,
+            start + pd.Timedelta(seconds=1),
+            start + pd.Timedelta(seconds=1.5),
+        ]
