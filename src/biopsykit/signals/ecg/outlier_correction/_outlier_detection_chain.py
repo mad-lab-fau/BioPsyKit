@@ -17,6 +17,9 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
     Each detector receives a separate copy of the original ECG and R-peaks. No beats are removed or corrected
     between detectors. Configured algorithms remain unexecuted; clones are retained in ``detectors_``.
 
+    Requires as many R-peaks as the most demanding configured detector (0 for an empty chain); fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` before any detector runs.
+
     Parameters
     ----------
     detectors : sequence of (str, BaseRPeakOutlierDetection), optional
@@ -35,9 +38,6 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
 
     Examples
     --------
-    Requires as many R-peaks as the most demanding configured detector (0 for an empty chain); fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` before any detector runs.
-
     Configure a child with ``chain.set_params(detectors__physiological__hr_thresholds=(40, 180))``.
     Within an ECG pipeline the parameter path is
     ``outlier_detection_algo__detectors__physiological__hr_thresholds``.
@@ -82,6 +82,7 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
         return self
 
     def _required_rpeaks(self) -> int:
+        self._validate_detectors()
         return max((detector._required_rpeaks() for _, detector in self.detectors), default=0)
 
     def _validate_detectors(self) -> None:

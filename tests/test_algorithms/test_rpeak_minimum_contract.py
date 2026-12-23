@@ -236,3 +236,38 @@ def test_pipeline_with_raise_policy_keeps_extractor_error(datapoint):
     with pytest.raises(EcgProcessingError) as err:
         pipeline.run(flat)
     assert not isinstance(err.value, InsufficientRPeaksError)
+
+
+@pytest.mark.parametrize("imputation_type", ["linear_interpolation", "moving_average"])
+@pytest.mark.parametrize("n_valid", [0, 1, 2])
+def test_outlier_correction_requires_valid_peaks_after_outlier_removal(imputation_type, n_valid, extracted):
+    ecg, peaks = extracted
+    p = peaks.iloc[:6]
+    mask = pd.DataFrame({"is_outlier": [False] * n_valid + [True] * (len(p) - n_valid)}, index=p.index)
+    with pytest.raises(InsufficientRPeaksError) as err:
+        RPeakOutlierCorrection(imputation_type=imputation_type).correct_outlier(
+            ecg=ecg, rpeaks=p, outlier_detection_results=mask
+        )
+    assert_uniform_error(err, "RPeakOutlierCorrection", 3, f"{n_valid} (after outlier removal)")
+    assert str(err.value).startswith("RPeakOutlierCorrection requires at least 3 R-peaks, got ")
+
+
+@pytest.mark.parametrize("compute_hrv", [True, False])
+def test_pipeline_with_detector_flagging_everything_raises_uniform_error(compute_hrv, datapoint):
+    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=compute_hrv)
+    pipeline.set_params(outlier_detection_algo=RPeakOutlierDetectionPhysiological(hr_thresholds=(10, 20)))
+    with pytest.raises(InsufficientRPeaksError) as err:
+        pipeline.run(datapoint)
+    assert str(err.value).startswith("RPeakOutlierCorrection requires at least 3 R-peaks, got ")
+    assert str(err.value).endswith("(after outlier removal).")
+    assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
+
+
+def test_invalid_detector_in_chain_keeps_type_error_in_detector_and_pipeline(extracted, datapoint):
+    ecg, peaks = extracted
+    chain = RPeakOutlierDetectionChain(detectors=[("a", object())])
+    with pytest.raises(TypeError, match="must inherit BaseRPeakOutlierDetection"):
+        chain.detect_outlier(ecg=ecg, rpeaks=peaks, sampling_rate_hz=FS)
+    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline().set_params(outlier_detection_algo=chain)
+    with pytest.raises(TypeError, match="must inherit BaseRPeakOutlierDetection"):
+        pipeline.run(datapoint)

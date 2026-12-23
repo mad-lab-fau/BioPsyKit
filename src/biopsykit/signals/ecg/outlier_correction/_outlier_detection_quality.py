@@ -13,8 +13,8 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
 
     This class detects R-peak outliers based on the quality of the ECG signal.
 
-    Requires at least 2 R-peaks (the same flat minimum as the other RR-based detectors). Fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+    Requires at least 2 R-peaks (contract minimum for outlier detectors). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     """
 

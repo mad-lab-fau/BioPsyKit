@@ -45,10 +45,11 @@ class EcgProcessingPipeline(Pipeline):
     The pipeline's ``handle_missing_events`` policy is forwarded to all supporting cloned steps.
     Results are replaced together on success and cleared before each run, including failed reruns.
 
-    Too few R-peaks are invalid input: right after extraction, the pipeline raises
+    Too few R-peaks are invalid input. Right after extraction, the pipeline raises
     :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` if the extracted R-peaks do not meet the
     largest minimum of the configured outlier detection, outlier correction, and HRV steps (at least 3 for
-    outlier correction, more for e.g. the correlation detector or frequency-domain HRV). No partial results are
+    outlier correction, more for e.g. the correlation detector or frequency-domain HRV). Outlier correction can
+    leave fewer R-peaks, so later steps can raise the same error mid-run. In every case no partial results are
     published.
 
     See :doc:`/guides/outlier_detection_chain` for detector configuration and

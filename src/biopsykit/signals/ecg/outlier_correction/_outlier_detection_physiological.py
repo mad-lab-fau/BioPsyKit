@@ -13,8 +13,8 @@ class RPeakOutlierDetectionPhysiological(BaseRPeakOutlierDetection):
 
     This algorithm detects outliers in R-peak data using physiological limits based on the RR intervals.
 
-    Requires at least 2 R-peaks (RR intervals are only defined for at least two peaks). Fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+    Requires at least 2 R-peaks (contract minimum for outlier detectors). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     """
 

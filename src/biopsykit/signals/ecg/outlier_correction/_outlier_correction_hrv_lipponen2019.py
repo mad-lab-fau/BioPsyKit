@@ -19,8 +19,8 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
         be used in combination with the raw ECG signal for further processing.
 
 
-    Requires at least 2 R-peaks (the algorithm classifies RR intervals). Fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+    Requires at least 2 R-peaks (contract minimum; RR intervals need two peaks). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     Attributes
     ----------

@@ -15,8 +15,8 @@ class RPeakOutlierDetectionBerntson1990(BaseRPeakOutlierDetection):
 
     This algorithm detects outliers in R-peak data using the method described by Berntson et al. (1990).
 
-    Requires at least 2 R-peaks (RR intervals are only defined for at least two peaks). Fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+    Requires at least 2 R-peaks (contract minimum for outlier detectors). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     """
 

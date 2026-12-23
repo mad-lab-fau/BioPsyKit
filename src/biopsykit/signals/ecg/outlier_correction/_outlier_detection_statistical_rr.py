@@ -15,9 +15,8 @@ class RPeakOutlierDetectionRRIntervalStatistics(BaseRPeakOutlierDetection):
     This class detects R-peak outliers based on statistical outlier of the RR intervals. If a RR interval is
     outside certain multiple of the standard deviation, it is considered an outlier.
 
-    Requires at least 2 R-peaks (the z-score needs a standard deviation over at least two RR intervals).
-    Fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+    Requires at least 2 R-peaks (contract minimum for outlier detectors). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     """
 

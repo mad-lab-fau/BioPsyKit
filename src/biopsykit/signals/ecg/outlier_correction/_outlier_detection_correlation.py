@@ -17,9 +17,8 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
     each heartbeat and the average. If the correlation coefficient is below a specified threshold, the heartbeat is
     considered an outlier.
 
-    Requires at least 4 R-peaks (heartbeat segmentation estimates the beat window from the heart rate, which
-    needs at least four peaks). Fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+    Requires at least 4 R-peaks (the NeuroKit heartbeat segmentation fails with fewer). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     """
 

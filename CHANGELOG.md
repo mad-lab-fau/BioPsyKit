@@ -40,8 +40,9 @@
   instead of failing with `IndexError`, `ZeroDivisionError`, or NeuroKit errors. Minimum R-peaks: Berntson, physiological,
   quality, RR-statistics, RR-difference detectors and Lipponen correction 2; correlation detector 4;
   `RPeakOutlierCorrection` 3; `HrvExtraction` 2 (time), 4 (frequency, nonlinear); a chain the maximum of its
-  detectors; the pipeline the maximum of its configured steps (4 for the default pipeline). The pipeline raises
-  right after R-peak extraction and publishes no partial results. Inputs with enough R-peaks are unchanged.
+  detectors; the pipeline the maximum of its configured steps (4 for the default pipeline). The pipeline checks
+  right after R-peak extraction; steps that run later (e.g., correction or HRV after outlier removal) raise the same
+  error (`RPeakOutlierCorrection` appends "(after outlier removal)" to the count) if too few peaks remain. No partial results are published. Inputs with enough R-peaks are unchanged.
   `RPeakExtractionNeurokit` still returns typed empty results.
 
 ### Bugfixes
