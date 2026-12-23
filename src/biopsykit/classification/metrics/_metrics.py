@@ -1,7 +1,7 @@
 """Metrics for classification tasks."""
 
 from functools import partial
-from inspect import getmembers
+from inspect import getmembers, signature
 
 import numpy as np
 import pandas as pd
@@ -11,11 +11,17 @@ from biopsykit.utils._types_internal import str_t
 
 
 def _apply_score(row: pd.Series, score_func, pos_label: str):
-    true_labels_folds = row[0]
-    predicted_labels_folds = row[1]
+    true_labels_folds = row.iloc[0]
+    predicted_labels_folds = row.iloc[1]
+    params = signature(score_func).parameters
+    kwargs = {}
+    if "pos_label" in params:
+        kwargs["pos_label"] = pos_label
+    if "zero_division" in params:
+        kwargs["zero_division"] = 0
     scores = [
-        score_func(true_labels, predicted_labels, pos_label=pos_label)
-        for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=False)
+        score_func(true_labels, predicted_labels, **kwargs)
+        for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=True)
     ]
     return pd.Series(scores)
 
