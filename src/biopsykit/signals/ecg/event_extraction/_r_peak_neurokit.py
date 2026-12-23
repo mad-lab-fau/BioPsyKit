@@ -59,6 +59,9 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
 
         try:
             ecg_processed, rpeak_idx = self._process_ecg(ecg, sampling_rate_hz=sampling_rate_hz)
+        except EcgProcessingError:
+            # EcgProcessingError is a ValueError: do not re-wrap errors that are already ECG processing errors
+            raise
         except ValueError as e:
             error_msg = f"Error processing ECG data: {e}"
             if self.handle_missing_events == "warn":

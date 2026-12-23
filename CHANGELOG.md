@@ -4,6 +4,9 @@
 
 ### Breaking changes
 
+- `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
+  `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
+  also catch it.
 - `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
   call `sssq(data, language="german")` or `sssq_g(data)`. German score columns now use the `SSSQ_G_` prefix.
   The German Worry subscale now includes item 23, which changes its calculated scores.
@@ -91,8 +94,7 @@
 ### Changes
 
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`, so invalid
-  ECG input can be caught with `except ValueError`. Existing `except EcgProcessingError` handlers keep working; generic
-  `except ValueError` handlers around ECG processing now also catch it.
+  ECG input can be caught with `except ValueError`.
 - `biopsykit.questionnaires`: Align the documented item ranges of PHQ-9, SCI, and nine other questionnaire scorers
   with their existing input validators. Correct the SSSQ-G description, subscale definitions, and return documentation.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
