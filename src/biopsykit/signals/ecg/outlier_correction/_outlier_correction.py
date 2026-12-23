@@ -20,8 +20,9 @@ class RPeakOutlierCorrection(Algorithm):
     interpolated or smoothed (moving averaged) values.
 
     Requires at least 3 R-peaks, which the interpolation of the heart rate needs. Fewer R-peaks raise
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`. The minimum also applies to the distinct valid
-    R-peaks that remain after outlier removal (the error message then ends with "(after outlier removal)").
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`. The minimum also applies to the distinct
+    R-peaks that remain after outlier removal and interpolation (the error message then ends with
+    "(after outlier removal)").
 
     Attributes
     ----------
@@ -136,7 +137,7 @@ class RPeakOutlierCorrection(Algorithm):
         rpeaks = rpeaks.interpolate(method="linear", limit_direction="both")
         # drop duplicate R peaks (can happen during outlier correction at edge cases)
         rpeaks = rpeaks.drop_duplicates(subset="r_peak_sample")
-        # outlier removal can leave too few distinct valid peaks for the heart-rate interpolation
+        # outlier removal can leave too few distinct peaks for the heart-rate interpolation
         _assert_min_rpeaks(
             rpeaks.dropna(subset=["r_peak_sample"]),
             self._required_rpeaks(),
