@@ -170,16 +170,25 @@ def test_sleep_analyzer_folder_consistency_with_appledouble_files(tmp_path):
         load_withings_sleep_analyzer_raw_folder(tmp_path)
 
 
-def test_nilspod_synced_session_matches_nilspodlib_selection_and_order(tmp_path):
+def test_nilspod_synced_session_matches_nilspodlib_selection_and_order(monkeypatch):
     from nilspodlib import SyncedSession
 
     folder = TEST_DATA / "nilspod" / "synced_sample_session"
+    original_glob = Path.glob
+
+    def reversed_glob(self, pattern, *args, **kwargs):
+        # deterministic, non-sorted glob order, used by both nilspodlib and biopsykit
+        return iter(sorted(original_glob(self, pattern, *args, **kwargs), reverse=True))
+
+    monkeypatch.setattr(Path, "glob", reversed_glob)
     session = SyncedSession.from_folder_path(folder, legacy_support="warn", tz="Europe/Berlin").align_to_syncregion()
     expected = session.data_as_df(None, index="local_datetime", concat_df=True)
     actual, _ = load_synced_session_nilspod(folder, legacy_support="warn", timezone="Europe/Berlin")
+    # the loader must preserve exactly the glob order (a sorting implementation would reverse it)
     assert list(actual.columns) == list(expected.columns)
     assert actual.iloc[0, 0] == expected.iloc[0, 0]
     pd.testing.assert_frame_equal(actual, expected, check_names=False)
+    assert actual.columns.get_level_values(0).is_monotonic_decreasing
 
 
 def test_nilspod_synced_session_filter_pattern_semantics(tmp_path):
