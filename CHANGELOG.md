@@ -13,6 +13,9 @@
 
 ### Breaking changes
 
+- `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
+  `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
+  also catch it.
 - `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
   call `sssq(data, language="german")` or `sssq_g(data)`. German score columns now use the `SSSQ_G_` prefix.
   The German Worry subscale now includes item 23, which changes its calculated scores.
@@ -32,6 +35,13 @@
 - `EcgProcessingPipeline`: Read the final annotated ECG from `ecg_processed_`. `ecg_clean_` now contains preprocessing
   output, and `rpeaks_hrv_` exposes the peaks used for HRV. Failed runs clear prior results.
   ([#67](https://github.com/mad-lab-fau/BioPsyKit/pull/67))
+- `biopsykit.signals.ecg`: Added the public structural `EcgDatapoint` protocol (`ecg`, `sampling_rate_hz`).
+  `EcgProcessingPipeline.run` previously used the first present attribute in the order `fs`, `sampling_rate`,
+  `sampling_rate_hz`, `sampling_rate_ecg`. It now checks `sampling_rate_hz`, `sampling_rate_hz_ecg` (BIOPAC/Fibion),
+  `sampling_rate_ecg`, `fs`, `sampling_rate` in that order, skipping missing and `None` values and ignoring other
+  stream rates. All supplied aliases must agree and contain real numbers representable as finite positive floats
+  (excluding booleans, dates and durations). Missing, invalid or conflicting ECG rates raise `EcgProcessingError`
+  before preprocessing. Remove or reconcile conflicting attributes and prefer `sampling_rate_hz` for ECG recordings.
 - `compute_sleep_endpoints()` supports variable epoch lengths and reports durations in minutes. Bed intervals and
   bouts now have exclusive ends. Add one epoch to legacy inclusive bed ends. `total_sleep_duration` spans first to
   last sleep, and sleep efficiency uses time in bed.
@@ -66,6 +76,10 @@
 
 ### Bugfixes
 
+- `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
+  raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
+  traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
+  translated messages (regression with classification metrics, missing scoring metric) are unchanged.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
