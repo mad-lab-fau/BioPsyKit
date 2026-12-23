@@ -1,6 +1,7 @@
 """Module containing several advanced plotting functions."""
 
 from collections.abc import Sequence
+from copy import deepcopy
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -42,12 +43,13 @@ def lineplot(
     data : :class:`~pandas.DataFrame`
         data to plot
     x : str
-        column of x axis in ``data``
+        column of x axis in ``data``. Missing x values are invalid.
     y : str
-        column of y axis in ``data``
+        numeric column of y axis in ``data``. For preaggregated data, ``mean`` and ``se`` must be numeric.
+        Missing measurement values are allowed.
     hue : str, optional
         column name of grouping variable that will produce lines with different colors.
-        Can be either categorical or numeric. If ``None`` then data will not be grouped.
+        Can be either categorical or numeric, without missing values. If ``None`` then data will not be grouped.
     style : str, optional
         column name of grouping variable that will produce lines with different dashes and/or marker.
         If ``None`` then lines will not have different styles.
@@ -61,9 +63,13 @@ def lineplot(
         * ``xticklabels``: List of labels for ticks of x axis. If not specified ``order`` is taken as tick labels.
           If ``order`` is not specified tick labels are inferred from x values.
         * ``ylim``: y-axis limits.
-        * ``order``: list specifying the order of categorical values along the x axis.
+        * ``order``: list specifying the order of categorical values along the x axis. By default, string categories
+          are sorted, categorical data follow their declared order, and numeric x values retain their input order.
+          Floating-point categories are matched at the source precision, and tick labels use the requested values.
+          Distinct requested levels that collapse at the source precision raise an error.
         * ``hue_order``: list specifying the order of processing and plotting for categorical levels
-          of the ``hue`` semantic.
+          of the ``hue`` semantic. Floating-point hue levels are matched at the source precision. Every requested
+          level must have observations with a valid x value.
         * ``marker``: string or list of strings to specify marker style.
           If ``marker`` is a string, then marker of each line will have the same style.
           If ``marker`` is a list, then marker of each line will have a different style.
@@ -96,7 +102,7 @@ def lineplot(
     """
     x_offset = kwargs.get("x_offset", 0.01)
     multi_x_offset = kwargs.get("multi_x_offset", 0)
-    order = kwargs.get("order")
+    order = kwargs.pop("order", None)
     marker = kwargs.get("marker")
     linestyle = kwargs.get("linestyle")
     hue_order = kwargs.get("hue_order")
@@ -106,7 +112,23 @@ def lineplot(
         style = hue
 
     data = data.reset_index()
+    _validate_lineplot_grouping_keys(data, x, hue)
+    x_levels = _get_lineplot_levels(data, x, order)
+    _validate_lineplot_measurements(data, y)
 
+    grouped = dict(tuple(data.groupby(hue, observed=True))) if hue is not None else {y: data}
+    if hue_order is not None:
+        lookup_order = (
+            _normalize_lineplot_order(hue_order, data[hue].dtype, "hue_order") if hue is not None else hue_order
+        )
+        hue_keys = dict(zip(hue_order, lookup_order, strict=True))
+        unobserved = [key for key, lookup in hue_keys.items() if lookup not in grouped]
+        if unobserved:
+            raise ValueError(f"hue_order contains unobserved levels: {unobserved}.")
+        grouped = {key: grouped[lookup] for key, lookup in hue_keys.items()}
+
+    # Align the aggregated groups, including x-order validation, before allocating a figure.
+    grouped = {key: _get_df_lineplot(df, x, y, x_levels) for key, df in grouped.items()}
     fig, ax = _plot_get_fig_ax(**kwargs)
 
     kwargs.setdefault("ax", ax)
@@ -114,23 +136,15 @@ def lineplot(
 
     marker, linestyle = _get_styles(data, style, hue, marker, linestyle)
 
-    grouped = dict(tuple(data.groupby(hue))) if hue is not None else {y: data}
-
-    if hue_order is not None:
-        # reorder group dictionary
-        grouped = {key: grouped[key] for key in hue_order}
-
     # generate x axis
-    x_vals = data[x].unique()
-    if all(isinstance(x, str) for x in x_vals):
-        x_vals = np.arange(0, len(x_vals))
+    x_vals = np.asarray(x_levels)
+    if all(isinstance(value, str) for value in x_levels):
+        x_vals = np.arange(len(x_levels))
     span = x_vals[-1] - x_vals[0]
     x_offset = span * x_offset
 
     # iterate through groups
-    for i, (key, df) in enumerate(grouped.items()):
-        m_se = _get_df_lineplot(df, x, y, hue, order)
-
+    for i, (key, m_se) in enumerate(grouped.items()):
         err_kws = kwargs.get("err_kws", {})
         m = marker[i] if marker is not None else None
         ls = linestyle[i] if linestyle is not None else "-"
@@ -138,8 +152,8 @@ def lineplot(
 
         ax.errorbar(
             x=x_vals + multi_x_offset * span + x_offset * i,
-            y=m_se["mean"],
-            yerr=m_se["se"].values,
+            y=m_se["mean"].to_numpy(dtype=float, na_value=np.nan),
+            yerr=m_se["se"].to_numpy(dtype=float, na_value=np.nan),
             marker=m,
             linestyle=ls,
             color=c,
@@ -147,7 +161,7 @@ def lineplot(
             **err_kws,
         )
 
-    _lineplot_style_axis(data, x, y, x_vals, order, **kwargs)
+    _lineplot_style_axis(x, y, x_vals, x_levels, **kwargs)
 
     if show_legend:
         _set_legend_errorbar(**kwargs)
@@ -157,15 +171,69 @@ def lineplot(
     return fig, ax
 
 
-def _lineplot_style_axis(data: pd.DataFrame, x: str, y: str, x_vals: np.ndarray, order: str, ax: plt.Axes, **kwargs):
+def _validate_lineplot_grouping_keys(data: pd.DataFrame, x: str, hue: str | None) -> None:
+    for role, column in (("x", x), ("hue", hue)):
+        if column is None:
+            continue
+        missing_count = data[column].isna().sum()
+        if missing_count:
+            rows = "row has" if missing_count == 1 else "rows have"
+            raise ValueError(
+                f"lineplot: {missing_count} {rows} a missing value in '{column}'; {role} values must not be missing."
+            )
+
+
+def _get_lineplot_levels(data: pd.DataFrame, x: str, order: Sequence | None) -> list:
+    if order is not None:
+        levels = pd.Index(order).dropna().tolist()
+    elif (
+        isinstance(data[x].dtype, pd.CategoricalDtype)
+        or pd.api.types.is_object_dtype(data[x].dtype)
+        or pd.api.types.is_string_dtype(data[x].dtype)
+    ):
+        levels = data.groupby(x, observed=True).size().index.tolist()
+    else:
+        levels = list(data[x].unique())
+    if data.empty or not levels:
+        raise ValueError(f"No x categories to plot for '{x}'.")
+    return levels
+
+
+def _validate_lineplot_measurements(data: pd.DataFrame, y: str) -> None:
+    columns = ["mean", "se"] if {"mean", "se"}.issubset(data.columns) else [y]
+    for column in columns:
+        dtype = data[column].dtype
+        if isinstance(dtype, pd.CategoricalDtype):
+            dtype = dtype.categories.dtype
+        if (
+            pd.api.types.is_datetime64_any_dtype(dtype)
+            or pd.api.types.is_timedelta64_dtype(dtype)
+            or isinstance(dtype, pd.PeriodDtype)
+        ):
+            raise TypeError(f"lineplot requires numeric measurement values; '{column}' has temporal dtype {dtype}.")
+
+
+def _normalize_lineplot_order(order: Sequence | pd.Index, source_dtype: Any, order_name: str) -> Sequence | pd.Index:
+    if isinstance(source_dtype, pd.CategoricalDtype):
+        source_dtype = source_dtype.categories.dtype
+    if pd.api.types.is_float_dtype(source_dtype):
+        lookup_order = pd.Index(order)
+        if pd.api.types.is_numeric_dtype(lookup_order.dtype):
+            normalized = lookup_order.astype(source_dtype)
+            if normalized.nunique(dropna=False) < lookup_order.nunique(dropna=False):
+                raise ValueError(
+                    f"{order_name} contains distinct levels that collapse at source precision {source_dtype}."
+                )
+            return normalized
+    return order
+
+
+def _lineplot_style_axis(x: str, y: str, x_vals: np.ndarray, order: Sequence, ax: plt.Axes, **kwargs):
     xlabel = kwargs.get("xlabel", x)
     ylabel = kwargs.get("ylabel", y)
     ylim = kwargs.get("ylim")
 
-    if order is None:
-        xticklabels = kwargs.get("xticklabels", data.groupby([x]).groups.keys())
-    else:
-        xticklabels = kwargs.get("xticklabels", order)
+    xticklabels = kwargs.get("xticklabels", order)
 
     ax.set_xticks(x_vals)
     ax.set_xticklabels(xticklabels)
@@ -232,7 +300,7 @@ def stacked_barchart(data: pd.DataFrame, **kwargs) -> tuple[plt.Figure, plt.Axes
     return fig, ax
 
 
-def feature_boxplot(  # noqa: C901
+def feature_boxplot(
     data: pd.DataFrame,
     x: str | None = None,
     y: str | None = None,
@@ -323,8 +391,7 @@ def feature_boxplot(  # noqa: C901
     fig, ax = _plot_get_fig_ax(**kwargs)
     kwargs.update({"ax": ax})
 
-    if stats_kwargs is None:
-        stats_kwargs = {}
+    stats_kwargs = deepcopy(stats_kwargs) if stats_kwargs is not None else {}
 
     ylabel = kwargs.pop("ylabel", None)
     xticklabels = kwargs.pop("xticklabels", None)
@@ -503,8 +570,7 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
     axs: list[plt.Axes] = kwargs.pop("axs", kwargs.pop("ax", None))
     fig, axs = _plot_get_fig_ax_list(features, axs, **kwargs)
 
-    if stats_kwargs is None:
-        stats_kwargs = {}
+    stats_kwargs = deepcopy(stats_kwargs) if stats_kwargs is not None else {}
 
     dict_box_pairs = stats_kwargs.pop("pairs", stats_kwargs.pop("box_pairs", None))
     dict_pvals = stats_kwargs.pop("pvalues", None)
@@ -640,14 +706,16 @@ def _sanitize_palette(data: pd.DataFrame, palette: str | Sequence[str] | None, h
     return palette
 
 
-def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, hue: str, order: Sequence[str]) -> pd.DataFrame:
+def _get_df_lineplot(data: pd.DataFrame, x: str, y: str, order: Sequence) -> pd.DataFrame:
     if "mean" in data.columns and "se" in data.columns:
-        m_se = data
+        m_se = data.set_index(x)[["mean", "se"]]
     else:
-        group_cols = [x] if hue is None else [x, hue]
-        m_se = data[[*group_cols, y]].groupby(group_cols).agg(["mean", se])[y]
+        # Each call already receives one hue group; reindexing one x index also inserts missing categories.
+        m_se = data.groupby(x, observed=True)[y].agg(["mean", se])
     if order is not None:
-        m_se = m_se.reindex(order, level=0)
+        # Match the stored floating precision while leaving the display coordinates and labels intact.
+        lookup_order = _normalize_lineplot_order(pd.Index(order), m_se.index.dtype, "order")
+        m_se = m_se.reindex(lookup_order)
     return m_se
 
 
@@ -820,7 +888,8 @@ def _plot_get_fig_ax_list(
 ) -> tuple[plt.Figure, list[plt.Axes]]:
     figsize = kwargs.get("figsize")
     if axs is None:
-        fig, axs = plt.subplots(figsize=figsize, ncols=len(features))
+        fig, axs = plt.subplots(figsize=figsize, ncols=len(features), squeeze=False)
+        axs = axs.ravel().tolist()
     else:
         fig = axs[0].get_figure()
     return fig, axs

@@ -76,6 +76,16 @@
 
 ### Bugfixes
 
+- `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
+  orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
+  default string and categorical ordering. Raise a descriptive `ValueError` for missing x or hue values before
+  creating a figure, identifying the column and affected row count. Previously, missing numeric x values could cause
+  Matplotlib's `'x' and 'y' must have the same size` error, and missing hue values were silently omitted. Missing
+  measurement values remain allowed. Raise a descriptive error when no x categories are available. Match explicit
+  numeric x and hue orders to the source floating-point precision while preserving labels, and reject distinct requested
+  levels that collapse at that precision before creating a figure. Ignore unused categorical hue levels during grouping
+  and reject explicit unobserved hue levels and temporal measurement dtypes (including temporal categorical data)
+  with descriptive errors. Copy caller-provided statistics configuration before using it in boxplots.
 - `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
   raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
   traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
@@ -137,6 +147,10 @@
 
 ### Changes
 
+- `biopsykit.plotting`: `multi_feature_boxplot` returns a list of axes when creating subplots, including a one-element
+  list for a single feature. Previously, a single feature raised an error and multiple features returned a NumPy array.
+  This also applies to the `saliva_multi_feature_boxplot` wrappers in `biopsykit.protocols.plotting` and `BaseProtocol`.
+  Use `np.asarray(axs)` if NumPy array methods or attributes are needed. Caller-supplied axes are returned by identity.
 - `biopsykit.io.psg`: Missing starts permit relative time output. Load MNE only when reading EDF files and accept
   string paths in `from_edf_file`.
 - `biopsykit.questionnaires`: Align the documented item ranges of PHQ-9, SCI, and nine other questionnaire scorers
