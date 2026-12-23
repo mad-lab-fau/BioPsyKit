@@ -6,8 +6,18 @@ import pandas as pd
 from tpcp import Algorithm
 from typing_extensions import Self
 
+from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+
 
 class HrvExtraction(Algorithm):
+    """Extract heart rate variability (HRV) features from R-peaks.
+
+    The minimum number of R-peaks depends on the selected HRV types: at least 2 for time-domain features and at
+    least 4 for frequency-domain and nonlinear features. With several types, the largest minimum applies. Fewer
+    R-peaks raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`. NeuroKit may still fail for
+    short signals even if enough R-peaks are present (e.g., frequency-domain features).
+    """
+
     _action_methods = "extract"
 
     HRV_TYPES: ClassVar[list[str]] = ["hrv_time", "hrv_frequency", "hrv_nonlinear"]
@@ -17,6 +27,8 @@ class HrvExtraction(Algorithm):
         "hrv_nonlinear": nk.hrv_nonlinear,
         "hrv_frequency": nk.hrv_frequency,
     }
+
+    MIN_RPEAKS: ClassVar[dict[str, int]] = {"hrv_time": 2, "hrv_frequency": 4, "hrv_nonlinear": 4}
 
     hrv_types: str | Sequence[str]
 
@@ -62,6 +74,9 @@ class HrvExtraction(Algorithm):
                 raise TypeError(f"Invalid hrv_type: {hrv_type}. Must be one of {self.HRV_TYPES}.")
         return hrv_types
 
+    def _required_rpeaks(self) -> int:
+        return max((self.MIN_RPEAKS[hrv_type] for hrv_type in self._sanitize_hrv_types()), default=0)
+
     def extract(self, *, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:
         """Extract heart rate variability (HRV) features from the R-peak data.
 
@@ -75,6 +90,7 @@ class HrvExtraction(Algorithm):
 
         """
         hrv_types = self._sanitize_hrv_types()
+        _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
 
         hrv_methods = {key: self.HRV_METHODS[key] for key in hrv_types if key in self.HRV_METHODS}
 

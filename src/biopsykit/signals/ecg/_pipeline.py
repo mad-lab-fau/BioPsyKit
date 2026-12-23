@@ -8,6 +8,7 @@ from tpcp import Parameter, Pipeline
 from typing_extensions import Self
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS
+from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
 from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction, RPeakExtractionNeurokit
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import (
@@ -69,6 +70,13 @@ class EcgProcessingPipeline(Pipeline):
     Configured algorithms remain unexecuted; corresponding attributes ending in ``_`` expose executed clones.
     The pipeline's ``handle_missing_events`` policy is forwarded to all supporting cloned steps.
     Results are replaced together on success and cleared before each run, including failed reruns.
+
+    Too few R-peaks are invalid input. Right after extraction, the pipeline raises
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` if the extracted R-peaks do not meet the
+    largest minimum of the configured outlier detection, outlier correction, and HRV steps (at least 3 for
+    outlier correction, more for e.g. the correlation detector or frequency-domain HRV). Outlier correction can
+    leave fewer R-peaks, so later steps can raise the same error mid-run. In every case no partial results are
+    published.
 
     See :doc:`/guides/outlier_detection_chain` for detector configuration and
     :doc:`/guides/ecg_pipeline_results` for stage outputs and result lifecycle.
@@ -233,6 +241,20 @@ class EcgProcessingPipeline(Pipeline):
         ecg_clean = preprocessing_algo.ecg_clean_.copy(deep=True)
         r_peak_algo.extract(ecg=ecg_clean.copy(deep=True), sampling_rate_hz=sampling_rate)
         rpeaks_raw = r_peak_algo.points_.copy(deep=True)
+        _assert_min_rpeaks(
+            rpeaks_raw,
+            max(
+                getattr(step, "_required_rpeaks", lambda: 0)()
+                for step in (
+                    outlier_detection_algo,
+                    outlier_correction_algo,
+                    hrv_r_peak_correction_algo,
+                    hrv_extraction_algo,
+                )
+                if step is not None
+            ),
+            type(self).__name__,
+        )
         # Some custom extractors only return points; NeuroKit also provides useful ECG annotations.
         ecg_with_events = getattr(r_peak_algo, "ecg_processed_", ecg_clean).copy(deep=True)
 

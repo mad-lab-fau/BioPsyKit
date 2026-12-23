@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import numpy as np
 import pandas as pd
 from scipy.stats import iqr
@@ -13,13 +15,19 @@ class RPeakOutlierDetectionBerntson1990(BaseRPeakOutlierDetection):
 
     This algorithm detects outliers in R-peak data using the method described by Berntson et al. (1990).
 
+    Requires at least 2 R-peaks (contract minimum for outlier detectors). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+
     """
+
+    _MIN_RPEAKS: ClassVar[int] = 2
 
     def __init__(self) -> None:
         """Initialize new ``RPeakOutlierDetectionBerntson1990`` algorithm instance."""
         super().__init__()
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
+        self._assert_enough_rpeaks(rpeaks)
         # QD = Quartile Deviation = IQR / 2
         qd = iqr(rpeaks["rr_interval_ms"], nan_policy="omit") / 2.0
         # MAD = Minimal Artifact Difference

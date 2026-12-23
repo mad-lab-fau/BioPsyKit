@@ -7,6 +7,8 @@ import pandas as pd
 from tpcp import Algorithm
 from typing_extensions import Self
 
+from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+
 __all__ = ["RPeakOutlierCorrection"]
 
 
@@ -16,6 +18,11 @@ class RPeakOutlierCorrection(Algorithm):
     This algorithm is used to correct outliers in the R-peak data. It uses the detected outliers from the
     :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierDetection` algorithms and replaces them with
     interpolated or smoothed (moving averaged) values.
+
+    Requires at least 3 R-peaks, which the interpolation of the heart rate needs. Fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`. The minimum also applies to the distinct
+    R-peaks that remain after outlier removal and interpolation (the error message then ends with
+    "(after outlier removal)").
 
     Attributes
     ----------
@@ -29,6 +36,8 @@ class RPeakOutlierCorrection(Algorithm):
     _action_methods = "correct_outlier"
 
     IMPUTATION_TYPES: ClassVar[Sequence[str]] = ["linear_interpolation", "moving_average"]
+    _MIN_RPEAKS: ClassVar[int] = 3
+
     imputation_type: str
     imputation_params: dict[str, Any] | None
 
@@ -57,6 +66,9 @@ class RPeakOutlierCorrection(Algorithm):
         self.imputation_params = imputation_params
         super().__init__()
 
+    def _required_rpeaks(self) -> int:
+        return self._MIN_RPEAKS
+
     def _check_imputation_type_valid(self):
         if self.imputation_type not in self.IMPUTATION_TYPES:
             raise ValueError(
@@ -82,6 +94,7 @@ class RPeakOutlierCorrection(Algorithm):
             The results of the outlier detection algorithms.
 
         """
+        _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
         self._check_imputation_type_valid()
         imputation_params = self.imputation_params if self.imputation_params is not None else {}
         rpeaks = rpeaks.copy()
@@ -124,6 +137,13 @@ class RPeakOutlierCorrection(Algorithm):
         rpeaks = rpeaks.interpolate(method="linear", limit_direction="both")
         # drop duplicate R peaks (can happen during outlier correction at edge cases)
         rpeaks = rpeaks.drop_duplicates(subset="r_peak_sample")
+        # outlier removal can leave too few distinct peaks for the heart-rate interpolation
+        _assert_min_rpeaks(
+            rpeaks.dropna(subset=["r_peak_sample"]),
+            self._required_rpeaks(),
+            type(self).__name__,
+            qualifier=" (after outlier removal)",
+        )
 
         rpeaks = rpeaks.assign(heart_rate_bpm=(60 / rpeaks["rr_interval_ms"]) * 1000)
         heart_rate_interpolated = nk.signal_interpolate(

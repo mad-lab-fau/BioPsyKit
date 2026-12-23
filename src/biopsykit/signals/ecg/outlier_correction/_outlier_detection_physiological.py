@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import pandas as pd
 from typing_extensions import Self
 
@@ -11,9 +13,14 @@ class RPeakOutlierDetectionPhysiological(BaseRPeakOutlierDetection):
 
     This algorithm detects outliers in R-peak data using physiological limits based on the RR intervals.
 
+    Requires at least 2 R-peaks (contract minimum for outlier detectors). Fewer R-peaks
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+
     """
 
     hr_thresholds: tuple[int, int]
+
+    _MIN_RPEAKS: ClassVar[int] = 2
 
     def __init__(self, hr_thresholds: tuple[int, int] = (45, 200)) -> None:
         """Initialize new ``RPeakOutlierDetectionPhysiological`` algorithm instance.
@@ -39,6 +46,7 @@ class RPeakOutlierDetectionPhysiological(BaseRPeakOutlierDetection):
             raise ValueError(f"The elements of hr_thresholds must be positive integers. Got {self.hr_thresholds}.")
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
+        self._assert_enough_rpeaks(rpeaks)
         self._assert_params()
 
         outlier = (rpeaks["rr_interval_ms"] / 1000 > (60 / self.hr_thresholds[0])) | (

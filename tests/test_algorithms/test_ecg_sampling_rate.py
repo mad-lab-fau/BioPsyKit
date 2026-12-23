@@ -11,7 +11,6 @@ import pytest
 
 from biopsykit.io.biopac import BiopacDataset
 from biopsykit.signals.ecg import EcgDatapoint, EcgProcessingPipeline
-from biopsykit.signals.ecg.event_extraction import RPeakExtractionNeurokit
 from biopsykit.utils.exceptions import EcgProcessingError
 
 ALIASES = ["sampling_rate_hz", "sampling_rate_hz_ecg", "sampling_rate_ecg", "fs", "sampling_rate"]
@@ -141,13 +140,3 @@ def test_real_biopac_datapoint_runs_with_ecg_stream_rate():
     canonical = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False)
     canonical.safe_run(SimpleNamespace(ecg=original.copy(deep=True), sampling_rate_hz=1000))
     pd.testing.assert_frame_equal(pipeline.rpeaks_, canonical.rpeaks_, check_exact=True)
-
-
-def test_too_few_r_peaks_error_is_not_rewrapped():
-    """Propagate the original EcgProcessingError instead of re-wrapping it as a generic ValueError."""
-    ecg = pd.DataFrame({"ecg": np.zeros(2000)}, index=pd.RangeIndex(2000))
-    extractor = RPeakExtractionNeurokit(handle_missing_events="raise")
-    with pytest.raises(EcgProcessingError) as exc_info:
-        extractor.extract(ecg=ecg, sampling_rate_hz=1000)
-    assert str(exc_info.value) == "Too few R peaks detected. Please check your ECG signal."
-    assert exc_info.value.__cause__ is None

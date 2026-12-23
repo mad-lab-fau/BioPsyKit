@@ -155,7 +155,8 @@ def test_input_index_order_and_levels_are_preserved(inputs, multi_index):
     assert chain.points_["is_outlier"].tolist() == [False, False, True]
 
 
-@pytest.mark.parametrize("detectors", [(), [("physiological", RPeakOutlierDetectionPhysiological())]])
+# Detectors with a minimum number of R-peaks raise on empty input (see test_rpeak_minimum_contract.py).
+@pytest.mark.parametrize("detectors", [(), [("flag", FlagDetector())]])
 def test_empty_peak_input_keeps_a_boolean_empty_schema(inputs, detectors):
     inputs["rpeaks"] = inputs["rpeaks"].iloc[:0]
     chain = RPeakOutlierDetectionChain(detectors).detect_outlier(**inputs)

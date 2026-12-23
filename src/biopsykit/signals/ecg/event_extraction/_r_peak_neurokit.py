@@ -7,7 +7,6 @@ from typing_extensions import Self
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, CanHandleMissingEventsMixin
 from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction
-from biopsykit.utils.array_handling import sanitize_input_series
 from biopsykit.utils.dtypes import EcgRawDataFrame, is_ecg_raw_dataframe
 
 __all__ = ["RPeakExtractionNeurokit"]
@@ -21,6 +20,14 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
     The R-peak is estimated using the NeuroKit2 algorithm, which is based on the Pan-Tompkins algorithm.
 
     For more information on the NeuroKit2 library, see [Mak21]_.
+
+    ECG peak detection or quality estimation ``ValueError`` failures, input with fewer than two samples,
+    and detections with fewer than four peaks follow
+    ``handle_missing_events``. ``"raise"`` raises :class:`~biopsykit.utils.exceptions.EcgProcessingError`;
+    ``"warn"`` and ``"ignore"`` return an empty, typed ``points_`` table and an ``ecg_processed_``
+    table on the input index, with zero peak indicators and missing quality/heart rate. ``"warn"``
+    additionally emits a warning. Results are cleared before every call, including failed reruns.
+    Consumers must handle empty R-peak results before applying outlier correction or HRV extraction.
 
     References
     ----------
@@ -52,16 +59,18 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         ecg: EcgRawDataFrame,
         sampling_rate_hz: float,
     ) -> Self:
+        self.__dict__.pop("points_", None)
+        self.__dict__.pop("ecg_processed_", None)
         self._check_valid_missing_handling()
         is_ecg_raw_dataframe(ecg)
-        ecg = sanitize_input_series(ecg, name="ecg")
-        ecg = ecg.squeeze()
+        if len(ecg.columns) > 1:
+            raise ValueError("Dataframe must have only one column to be converted to a Series!")
+        ecg = ecg["ecg"]
 
         try:
+            if len(ecg) < 2:
+                raise ValueError("ECG signal must contain at least two samples.")
             ecg_processed, rpeak_idx = self._process_ecg(ecg, sampling_rate_hz=sampling_rate_hz)
-        except EcgProcessingError:
-            # EcgProcessingError is a ValueError: do not re-wrap errors that are already ECG processing errors
-            raise
         except ValueError as e:
             error_msg = f"Error processing ECG data: {e}"
             if self.handle_missing_events == "warn":
@@ -71,6 +80,8 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
                 )
             elif self.handle_missing_events == "raise":
                 raise EcgProcessingError(error_msg) from e
+            self._set_empty_results(ecg)
+            return self
 
         rpeaks = self._extract_r_peaks(ecg_processed, rpeak_idx, sampling_rate_hz=sampling_rate_hz)
 
@@ -89,7 +100,26 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
 
         return self
 
-    def _process_ecg(self, ecg: pd.DataFrame, sampling_rate_hz: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    def _set_empty_results(self, ecg: pd.Series) -> None:
+        self.points_ = pd.DataFrame(
+            {
+                "r_peak_time": pd.Series(dtype=ecg.index.dtype),
+                "r_peak_sample": pd.Series(dtype="int64"),
+                "rr_interval_ms": pd.Series(dtype="float64"),
+                "r_peak_quality": pd.Series(dtype="float64"),
+                "heart_rate_bpm": pd.Series(dtype="float64"),
+            },
+            index=pd.RangeIndex(0, name="heartbeat_id"),
+        )
+        self.ecg_processed_ = (
+            ecg.to_frame("ecg")
+            .assign(r_peak_indicator=0, ecg_quality=np.nan, r_peak_outlier=0, heart_rate_bpm=np.nan)
+            .astype(
+                {"ecg": "Float64", "r_peak_indicator": "Int64", "ecg_quality": "Float64", "r_peak_outlier": "Int64"}
+            )
+        )
+
+    def _process_ecg(self, ecg: pd.Series, sampling_rate_hz: float) -> tuple[pd.DataFrame, pd.DataFrame]:
         # find peaks using the specified method
         # instant_peaks: array indicating where detected R peaks are in the raw ECG signal
         # rpeak_idx array containing the indices of detected R peaks
@@ -100,14 +130,7 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         instant_peaks = np.squeeze(instant_peaks.to_numpy())
 
         if len(rpeak_idx) <= 3:
-            error_msg = "Too few R peaks detected. Please check your ECG signal."
-            if self.handle_missing_events == "warn":
-                warnings.warn(
-                    f"{error_msg}. If you want to ignore this warning, set handle_missing_events to 'ignore'.",
-                    UserWarning,
-                )
-            elif self.handle_missing_events == "raise":
-                raise EcgProcessingError(error_msg)
+            raise ValueError("Too few R peaks detected. Please check your ECG signal.")
 
         # compute quality indicator
         quality = nk.ecg_quality(ecg, rpeaks=rpeak_idx.squeeze().to_numpy(), sampling_rate=int(sampling_rate_hz))

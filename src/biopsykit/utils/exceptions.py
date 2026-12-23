@@ -39,5 +39,14 @@ class EcgProcessingError(ValueError):
     """
 
 
+class InsufficientRPeaksError(EcgProcessingError, ValueError):
+    """An error indicating that too few R-peaks are available for an ECG processing step.
+
+    Too few R-peaks are invalid input for steps that consume R-peaks (outlier detection and correction, HRV
+    extraction, and the ECG processing pipeline). The error derives from :class:`EcgProcessingError` and
+    :class:`ValueError`, so callers can handle it with either.
+    """
+
+
 class EventExtractionError(Exception):
     """An error indicating that event extraction failed."""
