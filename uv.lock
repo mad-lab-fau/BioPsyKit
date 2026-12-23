@@ -177,7 +177,7 @@ provides-extras = ["mne"]
 dev = [
     { name = "numpydoc", specifier = ">=1,<2" },
     { name = "poethepoet", specifier = ">=0.37,<1" },
-    { name = "pytest", specifier = ">=8.1,<9" },
+    { name = "pytest", specifier = ">=8,<9" },
     { name = "pytest-cov", specifier = ">=5,<8" },
     { name = "ruff", specifier = ">=0.9,<1" },
 ]
@@ -197,7 +197,7 @@ notebooks = [
 ]
 test = [
     { name = "numpydoc", specifier = ">=1,<2" },
-    { name = "pytest", specifier = ">=8.1,<9" },
+    { name = "pytest", specifier = ">=8,<9" },
     { name = "pytest-cov", specifier = ">=5,<8" },
 ]
 
