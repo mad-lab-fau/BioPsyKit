@@ -105,12 +105,23 @@ def test_lineplot_explicit_floating_order_matches_source_precision(
 
 
 @pytest.mark.parametrize("dtype", ["float32", "Float32"])
-def test_lineplot_rejects_order_levels_collapsing_at_source_precision(dtype):
-    data = pd.DataFrame({"time": pd.Series([0.1, 0.1, 0.2, 0.2], dtype=dtype), "value": [18, 22, 9, 11]})
-    fig, ax = plt.subplots()
-    with pytest.raises(ValueError, match="order.*collapse.*precision"):
-        lineplot(data, x="time", y="value", order=[0.1, 0.100000001, 0.2], ax=ax)
-    plt.close(fig)
+@pytest.mark.parametrize("preaggregated", [False, True])
+@pytest.mark.parametrize("order_name", ["order", "hue_order"])
+def test_lineplot_rejects_order_levels_collapsing_at_source_precision(dtype, preaggregated, order_name):
+    if preaggregated:
+        data = pd.DataFrame({"time": pd.Series([0.1, 0.2], dtype=dtype), "mean": [20.0, 10.0], "se": [2.0, 1.0]})
+        y = "mean"
+    else:
+        data = pd.DataFrame({"time": pd.Series([0.1, 0.1, 0.2, 0.2], dtype=dtype), "value": [18, 22, 9, 11]})
+        y = "value"
+    kwargs = {order_name: [0.1, 0.100000001, 0.2]}
+    if order_name == "hue_order":
+        data["group"] = data["time"]
+        kwargs["hue"] = "group"
+    figures_before = plt.get_fignums()
+    with pytest.raises(ValueError, match=rf"{order_name}.*collapse.*precision"):
+        lineplot(data, x="time", y=y, **kwargs)
+    assert plt.get_fignums() == figures_before
 
 
 @pytest.mark.parametrize("preaggregated", [False, True])
@@ -304,7 +315,8 @@ def test_lineplot_accepts_preaggregated_numeric_values(means, errors):
     ids=["datetime", "datetime-tz", "timedelta", "period"],
 )
 @pytest.mark.parametrize("column", ["value", "mean", "se"])
-def test_lineplot_rejects_temporal_measurement_columns(temporal_values, column):
+@pytest.mark.parametrize("categorical", [False, True])
+def test_lineplot_rejects_temporal_measurement_columns(temporal_values, column, categorical):
     data = pd.DataFrame({"phase": ["A", "B"]})
     if column == "value":
         y = "value"
@@ -312,9 +324,11 @@ def test_lineplot_rejects_temporal_measurement_columns(temporal_values, column):
         data["mean"] = [10.0, 20.0]
         data["se"] = [1.0, 2.0]
         y = "mean"
-    data[column] = pd.Series(temporal_values)
-    with pytest.raises(TypeError, match=f"numeric measurement.*{column}"):
+    data[column] = pd.Categorical(temporal_values) if categorical else pd.Series(temporal_values)
+    figures_before = plt.get_fignums()
+    with pytest.raises(TypeError, match=f"numeric measurement.*'{column}'.*temporal dtype"):
         lineplot(data, x="phase", y=y)
+    assert plt.get_fignums() == figures_before
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"order": ["A", "B"]}])

@@ -82,10 +82,10 @@
   creating a figure, identifying the column and affected row count. Previously, missing numeric x values could cause
   Matplotlib's `'x' and 'y' must have the same size` error, and missing hue values were silently omitted. Missing
   measurement values remain allowed. Raise a descriptive error when no x categories are available. Match explicit
-  numeric x and hue orders to the source floating-point precision while preserving labels,
-  and reject distinct requested levels that collapse at that precision. Ignore unused categorical hue levels during
-  grouping and reject explicit unobserved hue levels and temporal measurement dtypes with descriptive errors. Copy
-  caller-provided statistics configuration before using it in boxplots.
+  numeric x and hue orders to the source floating-point precision while preserving labels, and reject distinct requested
+  levels that collapse at that precision before creating a figure. Ignore unused categorical hue levels during grouping
+  and reject explicit unobserved hue levels and temporal measurement dtypes (including temporal categorical data)
+  with descriptive errors. Copy caller-provided statistics configuration before using it in boxplots.
 - `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
   raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
   traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two

@@ -127,6 +127,8 @@ def lineplot(
             raise ValueError(f"hue_order contains unobserved levels: {unobserved}.")
         grouped = {key: grouped[lookup] for key, lookup in hue_keys.items()}
 
+    # Align the aggregated groups, including x-order validation, before allocating a figure.
+    grouped = {key: _get_df_lineplot(df, x, y, x_levels) for key, df in grouped.items()}
     fig, ax = _plot_get_fig_ax(**kwargs)
 
     kwargs.setdefault("ax", ax)
@@ -142,9 +144,7 @@ def lineplot(
     x_offset = span * x_offset
 
     # iterate through groups
-    for i, (key, df) in enumerate(grouped.items()):
-        m_se = _get_df_lineplot(df, x, y, x_levels)
-
+    for i, (key, m_se) in enumerate(grouped.items()):
         err_kws = kwargs.get("err_kws", {})
         m = marker[i] if marker is not None else None
         ls = linestyle[i] if linestyle is not None else "-"
@@ -203,6 +203,8 @@ def _validate_lineplot_measurements(data: pd.DataFrame, y: str) -> None:
     columns = ["mean", "se"] if {"mean", "se"}.issubset(data.columns) else [y]
     for column in columns:
         dtype = data[column].dtype
+        if isinstance(dtype, pd.CategoricalDtype):
+            dtype = dtype.categories.dtype
         if (
             pd.api.types.is_datetime64_any_dtype(dtype)
             or pd.api.types.is_timedelta64_dtype(dtype)
