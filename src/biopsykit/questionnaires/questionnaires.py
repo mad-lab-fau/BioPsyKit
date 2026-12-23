@@ -597,7 +597,7 @@ def ads_l(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -
     assessed, motivational, cognitive, somatic, and motor/interactional complaints.
 
     .. note::
-        This implementation assumes a score range of [0, 4].
+        This implementation assumes a score range of [0, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -1585,7 +1585,7 @@ def purpose_life(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = 
     Higher scores indicate greater purpose in life.
 
     .. note::
-        This implementation assumes a score range of [0, 4].
+        This implementation assumes a score range of [1, 5].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -3091,7 +3091,7 @@ def sss(
     * Community Ladder (``Community``): [2]
 
     .. note::
-        This implementation assumes a score range of [0, 10].
+        This implementation assumes a score range of [1, 10].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4471,7 +4471,7 @@ def idq_pre_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = 
     """Compute the **Pre-Scan Imaging Distress Questionnaire** (IDQ_PRE).
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [1, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4527,7 +4527,7 @@ def idq_post_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None =
     """Compute the **Post-Scan Imaging Distress Questionnaire** (IDQ_POST).
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [1, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4824,7 +4824,7 @@ def abi_ms(
     * Vigilance - Specific Factor 4 (``VIG_4``): [26, 29, 30, 32]
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [1, 2].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -4925,7 +4925,7 @@ def asi(
     * Cognitive Concerns (Bedenken Kognitiv - ``BKO``): [2, 5, 10]
 
     .. note::
-        This implementation assumes a score range of [1, 5].
+        This implementation assumes a score range of [0, 4].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -5090,7 +5090,7 @@ def phq(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> 
     The PHQ-9 is a measure for depression.
 
     .. note::
-        This implementation assumes a score range of [1, 4].
+        This implementation assumes a score range of [0, 3].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -5218,7 +5218,8 @@ def sci(
 
 
     .. note::
-        This implementation assumes a score range of [1, 4].
+        This implementation assumes a score range of [1, 7] for the ``Stress1``, ``Stress2``, and ``Stress3`` subscales,
+        and [1, 4] for the other six subscales.
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -5573,7 +5574,7 @@ def sop(
     * Pessimism (``P``): [2, 6]
 
     .. note::
-        This implementation assumes a score range of [1, 4].
+        This implementation assumes a score range of [1, 6].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -6093,15 +6094,29 @@ def sssq(
 ) -> pd.DataFrame:
     """Compute the **Short Stress State Questionnaire (SSSQ)**.
 
-    The SSSQ
+    The 24-item questionnaire measures subjective responses to acute stress across affective, cognitive, and
+    motivational domains. The English SSSQ (Helton & Näswall, 2015) has three factors, with one-based item indices:
 
-    It consists of the subscales with the item indices (count-by-one, i.e., the first question has the index 1!):
+    * Distress (``Distress``): [1, 3, 4, 6, 7, 8, 9, 10]
+    * Task Engagement (``Engagement``): [2, 5, 11, 12, 13, 17, 21, 22]
+    * Worry (``Worry``): [14, 15, 16, 18, 19, 20, 23, 24]
 
-    * Socioeconomic Status Ladder (``SocioeconomicStatus``): [1]
-    * Community Ladder (``Community``): [2]
+    The German SSSQ-G (Ringgold et al., 2024) uses a six-factor solution:
+
+    * Distress (``Distress``): [1, 6, 7, 8, 9]
+    * Worry (``Worry``): [18, 19, 20, 23, 24]
+    * Confidence (``Confidence``): [2, 5, 17, 21, 22]
+    * Negative Affect (``NegativeAffect``): [3, 4, 10]
+    * Motivation (``Motivation``): [11, 12, 13]
+    * Self-Evaluation (``SelfEvaluation``): [14, 15, 16]
+
+    Subscale scores are computed as item means. For the German version, if all 24 items are supplied in their
+    original order, the total score is the mean across all items after reversing items 2, 5, 11, 12, 13, 17, 21,
+    and 22. Higher German total scores indicate greater subjective stress. The English version returns only
+    the three subscale scores by default.
 
     .. note::
-        This implementation assumes a score range of [0, 10].
+        This implementation assumes a score range of [1, 5].
         Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
         beforehand.
 
@@ -6122,34 +6137,50 @@ def sssq(
     subscales : dict, optional
         A dictionary with subscale names (keys) and column names or column indices (count-by-1) (values)
         if only specific subscales should be computed.
+    language : str, optional
+        questionnaire language and associated scoring model. Default: ``english``. Select ``german`` for the
+        SSSQ-G six-factor solution, also available via :func:`sssq_g`.
 
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        SSS score
+        Subscale means with the ``SSSQ_`` prefix for the English version or ``SSSQ_G_`` for the German version.
+        The German version additionally returns ``SSSQ_G_Total`` if all 24 items are supplied.
 
 
     Raises
     ------
     ValueError
-        if ``subscales`` is supplied and dict values are something else than a list of strings or a list of ints
+        if an unsupported language is supplied or ``subscales`` dict values are something other than lists of
+        strings or integers
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if number of columns does not match
     :exc:`~biopsykit.utils.exceptions.ValueRangeError`
         if values are not within the required score range
 
+    References
+    ----------
+    Helton, W. S., & Näswall, K. (2015). Short Stress State Questionnaire: Factor Structure and State Change
+    Assessment. *European Journal of Psychological Assessment*, 31(1), 20-30.
+    https://doi.org/10.1027/1015-5759/a000200
+
+    Ringgold, V., Shields, G. S., Hauck, F., Kurz, M., Schindler-Gmelch, L., Abel, L., Richer, R.,
+    Eskofier, B. M., & Rohleder, N. (2024). The Short Stress State Questionnaire in German (SSSQ-G):
+    A Multi-Study Validation. *European Journal of Health Psychology*, 31(4), 189-200.
+    https://doi.org/10.1027/2512-8442/a000160
+
     """
-    score_name = "SSSQ"
     score_range = [1, 5]
-    # TODO add english version
-    supported_versions = ["german"]
+    supported_versions = ["english", "german"]
 
     if language is None:
-        language = "german"
+        language = "english"
 
     if language not in supported_versions:
         raise ValueError(f"questionnaire_version must be one of {supported_versions}, not {language}.")
+
+    score_name = "SSSQ_G" if language == "german" else "SSSQ"
 
     if columns is not None:
         # if columns parameter is supplied: slice columns from dataframe
@@ -6158,24 +6189,56 @@ def sssq(
 
     if subscales is None:
         _assert_num_columns(data, 24)
-        subscales = {
-            "Distress": [1, 6, 7, 8, 9],
-            "Worry": [18, 19, 20, 24],
-            "Confidence": [2, 5, 17, 21, 22],
-            "NegativeAffect": [3, 4, 10],
-            "Motivation": [11, 12, 13],
-            "SelfEvaluation": [14, 15, 16],
-        }
+        if language == "english":
+            subscales = {
+                "Distress": [1, 3, 4, 6, 7, 8, 9, 10],
+                "Engagement": [2, 5, 11, 12, 13, 17, 21, 22],
+                "Worry": [14, 15, 16, 18, 19, 20, 23, 24],
+            }
+        else:
+            subscales = {
+                "Distress": [1, 6, 7, 8, 9],
+                "Worry": [18, 19, 20, 23, 24],
+                "Confidence": [2, 5, 17, 21, 22],
+                "NegativeAffect": [3, 4, 10],
+                "Motivation": [11, 12, 13],
+                "SelfEvaluation": [14, 15, 16],
+            }
 
     _assert_value_range(data, score_range)
 
-    # compute total score
     sssq_data = _compute_questionnaire_subscales(data, score_name, subscales, agg_type="mean")
 
-    # items 2, 5, 11, 12, 13, 17, 21, 22 are reverse coded in the total scale score, but these items are kept as
-    # originally coded in all other analyses and subscales.
-    data_inv = invert(data, score_range, cols=to_idx([2, 5, 11, 12, 13, 17, 21, 22]))
-
-    sssq_data[f"{score_name}_Total"] = data_inv.mean(axis=1)
+    if language == "german" and len(data.columns) == 24:
+        # Reverse-code confidence and motivation items only for the German total score.
+        data_inv = invert(data, score_range, cols=to_idx([2, 5, 11, 12, 13, 17, 21, 22]))
+        sssq_data[f"{score_name}_Total"] = data_inv.mean(axis=1)
 
     return pd.DataFrame(sssq_data, index=data.index)
+
+
+def sssq_g(
+    data: pd.DataFrame,
+    columns: Sequence[str] | pd.Index | None = None,
+    subscales: dict[str, Sequence[str | int]] | None = None,
+) -> pd.DataFrame:
+    """Compute the **Short Stress State Questionnaire in German (SSSQ-G)**.
+
+    Use the six-factor scoring model of Ringgold et al. (2024). See :func:`sssq` for item indices and scoring details.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        dataframe containing questionnaire data
+    columns : list of str or :class:`pandas.Index`, optional
+        list with item column names in their original order
+    subscales : dict, optional
+        dictionary of subscale names and corresponding item indices or column names
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        SSSQ-G subscale means and, when all 24 items are supplied, the total score
+
+    """
+    return sssq(data, columns=columns, subscales=subscales, language="german")

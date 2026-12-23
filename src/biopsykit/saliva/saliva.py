@@ -281,6 +281,12 @@ def auc(
     preceded by the name of the saliva type to allow better conversion into long-format later on (if desired).
     So e.g., for cortisol, it will be: ``cortisol_auc_g``.
 
+    .. note::
+        Missing saliva values or missing sample times (NaN) result in NaN for the affected features. If shared (1D)
+        sample times contain a missing time, ``auc_i_post`` is NaN for all subjects, even if no time is ``>= 0``
+        (e.g., ``[-30, nan, -10]``). For per-subject (2D) sample times, ``auc_i_post`` is not computed (a warning
+        is issued).
+
     Parameters
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
@@ -311,6 +317,9 @@ def auc(
     ------
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
+    ValueError
+        if ``sample_times`` contain infinite values, or if ``compute_auc_post`` is ``True`` and no sample time is
+        ``>= 0``
 
     References
     ----------
@@ -333,6 +342,7 @@ def auc(
                 data[saliva_col],
                 saliva_type=saliva,
                 remove_s0=remove_s0,
+                compute_auc_post=compute_auc_post,
                 sample_times=sample_times,
             )
         return dict_result
@@ -368,6 +378,10 @@ def _auc_compute_auc_post(
 ) -> dict[str, np.ndarray]:
     idxs_post = None
     if sample_times.ndim == 1:
+        if np.isnan(sample_times).any():
+            # a missing sample time makes the post-stressor window undefined
+            auc_data["auc_i_post"] = np.full(len(data), np.nan)
+            return auc_data
         idxs_post = np.where(sample_times >= 0)[0]
     elif sample_times.ndim == 2:
         warnings.warn(
@@ -375,6 +389,8 @@ def _auc_compute_auc_post(
             "are the same for all subjects."
         )
     if idxs_post is not None:
+        if len(idxs_post) == 0:
+            raise ValueError("Cannot compute post-stressor AUC without nonnegative sample times.")
         data_post = data.iloc[:, idxs_post]
         auc_data["auc_i_post"] = _trapezoid(data_post.sub(data_post.iloc[:, 0], axis=0), sample_times[idxs_post])
     return auc_data
@@ -427,6 +443,8 @@ def slope(
     ------
     IndexError
         if invalid `sample_labels` or `sample_idx` is provided
+    ValueError
+        if ``sample_times`` contain infinite values
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
 

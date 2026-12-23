@@ -30,11 +30,12 @@ class HeartRateAggregation(Algorithm):
         self.agg_type = agg_type
 
     def apply(self, data: pd.DataFrame) -> Self:
+        group_levels = [self.group_level] if isinstance(self.group_level, str) else list(self.group_level)
         agg_type = [self.agg_type] if isinstance(self.agg_type, str) else self.agg_type
         agg_dict = {at: self.AGG_TYPES[at] for at in agg_type}
 
-        out = data.groupby(self.group_level, sort=False).agg(tuple(agg_dict.items()))
-        for level in self.group_level:
+        out = data.groupby(group_levels, sort=False).agg(tuple(agg_dict.items()))
+        for level in group_levels:
             out = out.reindex(data.index.get_level_values(level).unique(), level=level)
         self.output_ = out
         return self
