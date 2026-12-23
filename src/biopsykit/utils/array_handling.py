@@ -87,15 +87,23 @@ def sanitize_input_series(data: np.ndarray | pd.Series | pd.DataFrame, name: str
     Returns
     -------
     :class:`~pandas.Series`
-        input data as a pandas Series
+        input data as a pandas Series. For a DataFrame, the single column is returned as a Series with the same index,
+        name, and dtype, also if the DataFrame has only one row.
+
+    Raises
+    ------
+    ValueError
+        if ``data`` is a DataFrame that does not have exactly one column
 
     """
     if isinstance(data, pd.Series):
         return data
     if isinstance(data, pd.DataFrame):
-        if len(data.columns) > 1:
-            raise ValueError("Dataframe must have only one column to be converted to a Series!")
-        return data.squeeze()
+        if data.shape[1] != 1:
+            raise ValueError(
+                f"Dataframe must have exactly one column to be converted to a Series! Got {data.shape[1]} columns."
+            )
+        return data.iloc[:, 0]
     return pd.Series(data, name=name)
 
 

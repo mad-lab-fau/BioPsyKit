@@ -144,6 +144,12 @@
   ambiguous (cached results without `draw_position` are rejected the same way). `merge_permuter_instances` keeps all
   raw draws and re-identifies the merged candidates (results of invalid merges lose `draw_position` and are rejected on
   reload; legacy fitted pickles are recomputed from their stored searches). Grid-search results are unchanged; means, ranking and best pipeline of randomized searches may change.
+- `biopsykit.utils.array_handling`: `sanitize_input_series` returns the single column of a one-row DataFrame as a Series
+  instead of a scalar, and raises a `ValueError` for DataFrames without exactly one column.
+- `biopsykit.signals.ecg.preprocessing`, `biopsykit.signals.icg.preprocessing`: `EcgPreprocessingNeurokit.clean` and
+  `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input. Signals too short for the
+  filter (fewer than two ECG samples, or too few ICG samples for the selected filter) now give NaN output with the input
+  index instead of a filter error. Results for signals long enough to filter are unchanged.
 
 ### Changes
 

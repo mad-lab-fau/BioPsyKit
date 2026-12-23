@@ -1,6 +1,7 @@
 from typing import ClassVar
 
 import neurokit2 as nk
+import numpy as np
 import pandas as pd
 from tpcp import Parameter
 
@@ -9,6 +10,9 @@ __all__ = ["EcgPreprocessingNeurokit"]
 from biopsykit.signals.ecg.preprocessing import BaseEcgPreprocessing
 from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import EcgRawDataFrame, is_ecg_raw_dataframe
+
+# A single sample cannot be filtered by NeuroKit. Signals shorter than this get NaN output instead of an error.
+_MIN_ECG_SAMPLES = 2
 
 
 class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
@@ -83,7 +87,7 @@ class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
         """
         is_ecg_raw_dataframe(ecg)
         ecg = sanitize_input_dataframe_1d(ecg, column="ecg")
-        ecg = ecg.squeeze()
+        ecg = ecg.iloc[:, 0]
         if ecg.empty:
             self.ecg_clean_ = pd.DataFrame(index=ecg.index, columns=["ecg"])
             return self
@@ -93,6 +97,10 @@ class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
                 f"Preprocessing method not implemented yet! "
                 f"Got: {self.method}, must be one of {self.PRPROCESSING_METHODS}."
             )
+        if len(ecg) < _MIN_ECG_SAMPLES:
+            self.ecg_clean_ = pd.DataFrame(np.nan, index=ecg.index, columns=["ecg"])
+            return self
+
         clean_signal = nk.ecg_clean(ecg, sampling_rate=sampling_rate_hz, method=self.method)
         self.ecg_clean_ = pd.DataFrame(clean_signal, index=ecg.index, columns=["ecg"])
 
