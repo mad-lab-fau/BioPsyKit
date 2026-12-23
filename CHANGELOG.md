@@ -102,8 +102,8 @@
   `toml`, `memory_profiler`, `coverage-badge`, `sphinx_issues`, and `ipywidgets` development dependencies. Keep
   numpydoc available for tpcp's pytest plugin. Read the Docs installs the `docs` group from the lock file.
 - `biopsykit` (optional `mne` extra): Raise the minimum MNE version to 1.10.0 (`mne>=1.10.0,<2`). Older releases
-  do not work with the required NumPy 2 (MNE 1.2.1 calls the removed `np.in1d`) or fail to import with SciPy >= 1.17
-  (MNE < 1.10 imports the removed `scipy.special.sph_harm`).
+  do not work with the required NumPy 2 (MNE 1.2.1 calls the removed `np.in1d`), and MNE 1.8 and 1.9 cannot import
+  `mne.io` (and thus read EDF files) with SciPy >= 1.17, which removed `scipy.special.sph_harm`.
 
 ### Internal Changes
 
