@@ -1,8 +1,10 @@
-from typing import ClassVar, get_args
+import math
+from numbers import Real
+from typing import ClassVar, Protocol, get_args
 
+import numpy as np
 import pandas as pd
 from tpcp import Parameter, Pipeline
-from tpcp._dataset import DatasetT
 from typing_extensions import Self
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS
@@ -26,7 +28,31 @@ from biopsykit.signals.ecg.preprocessing import BaseEcgPreprocessing, EcgPreproc
 from biopsykit.utils.dtypes import EcgRawDataFrame
 from biopsykit.utils.exceptions import EcgProcessingError
 
-__all__ = ["EcgProcessingPipeline"]
+__all__ = ["EcgDatapoint", "EcgProcessingPipeline"]
+
+
+class EcgDatapoint(Protocol):
+    """One ECG recording with its sampling rate in Hz.
+
+    A single-recording tpcp Dataset or a lightweight recording object can expose these attributes.
+
+    Attributes
+    ----------
+    ecg : pandas.DataFrame
+        ECG recording to process.
+    sampling_rate_hz : float
+        Finite positive sampling rate of the ECG stream in Hz.
+    """
+
+    @property
+    def ecg(self) -> pd.DataFrame:
+        """ECG recording to process."""
+        ...
+
+    @property
+    def sampling_rate_hz(self) -> float:
+        """Finite positive sampling rate of the ECG stream in Hz."""
+        ...
 
 
 class EcgProcessingPipeline(Pipeline):
@@ -154,7 +180,7 @@ class EcgProcessingPipeline(Pipeline):
             handle_missing_events=handle_missing_events,
         )
 
-    def run(self, datapoint: DatasetT) -> Self:
+    def run(self, datapoint: EcgDatapoint) -> Self:
         """Run the pipeline on the given datapoint.
 
         The pipeline will first preprocess the ECG data, then extract the R-peaks, and finally apply outlier correction
@@ -162,13 +188,24 @@ class EcgProcessingPipeline(Pipeline):
 
         Parameters
         ----------
-        datapoint : DatasetT
-            The dataset to process.
+        datapoint : EcgDatapoint
+            One ECG recording with ``ecg`` and ``sampling_rate_hz`` attributes. Sampling-rate attributes
+            are checked in order: ``sampling_rate_hz``, ``sampling_rate_hz_ecg`` (BIOPAC/Fibion),
+            ``sampling_rate_ecg``, ``fs``, and ``sampling_rate``. Missing attributes and ``None`` values
+            are skipped. All supplied aliases must be real numbers representable as finite positive floats
+            and agree with each other. Booleans, dates and durations are invalid rates. Rates of other streams
+            such as ``sampling_rate_hz_acc`` are ignored.
 
         Returns
         -------
         Self
             The instance of the class with the results set.
+
+        Raises
+        ------
+        EcgProcessingError
+            If no ECG sampling rate is supplied, any supplied rate is invalid (including booleans),
+            aliases disagree, or the ECG attribute is missing or empty.
         """
         # A failed rerun must not expose outputs from the previous recording.
         for name in self._RESULT_ATTRS:
@@ -181,12 +218,7 @@ class EcgProcessingPipeline(Pipeline):
             raise TypeError(
                 "outlier_detection_algo must be a detector, an explicit RPeakOutlierDetectionChain, or None."
             )
-        sampling_rate_attrs = ["fs", "sampling_rate", "sampling_rate_hz", "sampling_rate_ecg"]
-        sampling_rate = next((getattr(datapoint, att) for att in sampling_rate_attrs if hasattr(datapoint, att)), None)
-        if sampling_rate is None:
-            raise EcgProcessingError(
-                f"No valid sampling rate attribute for the given datapoint found. Tried: {sampling_rate_attrs}."
-            )
+        sampling_rate = self._get_sampling_rate(datapoint)
 
         # Preprocess the ECG data
         if not hasattr(datapoint, "ecg"):
@@ -265,6 +297,34 @@ class EcgProcessingPipeline(Pipeline):
             hrv_extraction_algo_=hrv_extraction_algo,
         )
         return self
+
+    @staticmethod
+    def _get_sampling_rate(datapoint: EcgDatapoint) -> float:
+        """Resolve ECG rate aliases without masking missing values or conflicting metadata."""
+        aliases = ("sampling_rate_hz", "sampling_rate_hz_ecg", "sampling_rate_ecg", "fs", "sampling_rate")
+        rates = {}
+        sampling_rate = None
+        for alias in aliases:
+            value = getattr(datapoint, alias, None)
+            if value is None:
+                continue
+            message = f"Invalid ECG sampling rate in '{alias}': expected a finite positive real number in Hz."
+            if not isinstance(value, Real) or isinstance(value, (bool, np.bool_, np.datetime64, np.timedelta64)):
+                raise EcgProcessingError(message)
+            try:
+                rate = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise EcgProcessingError(message) from exc
+            if not math.isfinite(rate) or rate <= 0:
+                raise EcgProcessingError(message)
+            if sampling_rate is None:
+                sampling_rate = rate
+            rates[alias] = value
+        if sampling_rate is None:
+            raise EcgProcessingError(f"No valid ECG sampling rate found. Tried: {aliases}.")
+        if len(set(rates.values())) > 1:
+            raise EcgProcessingError(f"Conflicting ECG sampling rate attributes: {rates}.")
+        return sampling_rate
 
     @staticmethod
     def _run_hrv(rpeaks, sampling_rate, correction, extraction):

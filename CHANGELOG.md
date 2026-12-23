@@ -4,11 +4,18 @@
 
 ### New Features
 
+- `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
+  keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
+  (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
+  transition. The default `"raise"` keeps the previous `ValueError`.
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
 
 ### Breaking changes
 
+- `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
+  `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
+  also catch it.
 - `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
   call `sssq(data, language="german")` or `sssq_g(data)`. German score columns now use the `SSSQ_G_` prefix.
   The German Worry subscale now includes item 23, which changes its calculated scores.
@@ -28,12 +35,33 @@
 - `EcgProcessingPipeline`: Read the final annotated ECG from `ecg_processed_`. `ecg_clean_` now contains preprocessing
   output, and `rpeaks_hrv_` exposes the peaks used for HRV. Failed runs clear prior results.
   ([#67](https://github.com/mad-lab-fau/BioPsyKit/pull/67))
+- `biopsykit.signals.ecg`: Added the public structural `EcgDatapoint` protocol (`ecg`, `sampling_rate_hz`).
+  `EcgProcessingPipeline.run` previously used the first present attribute in the order `fs`, `sampling_rate`,
+  `sampling_rate_hz`, `sampling_rate_ecg`. It now checks `sampling_rate_hz`, `sampling_rate_hz_ecg` (BIOPAC/Fibion),
+  `sampling_rate_ecg`, `fs`, `sampling_rate` in that order, skipping missing and `None` values and ignoring other
+  stream rates. All supplied aliases must agree and contain real numbers representable as finite positive floats
+  (excluding booleans, dates and durations). Missing, invalid or conflicting ECG rates raise `EcgProcessingError`
+  before preprocessing. Remove or reconcile conflicting attributes and prefer `sampling_rate_hz` for ECG recordings.
 - `compute_sleep_endpoints()` supports variable epoch lengths and reports durations in minutes. Bed intervals and
   bouts now have exclusive ends. Add one epoch to legacy inclusive bed ends. `total_sleep_duration` spans first to
   last sleep, and sleep efficiency uses time in bed.
   ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
 - For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
   grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
+- `biopsykit.io.psg`: EDF header clocks and naive starts are interpreted as local times in the recording timezone
+  and converted to UTC. Ordinary EDF/EDF+ recordings retain their previous UTC and local datetime instants.
+  Genuinely timezone-aware inputs (including RawArray with a UTC measurement date) now yield corrected timestamps.
+  For EDF recordings, the Raw object's `info["meas_date"]` returned by `load_data_raw()` and `start_time_datetime`
+  now represent the corrected UTC instant. Ambiguous or nonexistent local EDF header clocks raise a `ValueError`.
+  Raw datetime indices change from timezone-naive to UTC-aware, and Unix timestamps from `int64` to `float64` with
+  subsecond resolution. Numeric sample indices are scaled by sampling rate. For datetime indices, elapsed time
+  requires a valid recording start or first timestamp; without either, the elapsed-time origin is undefined and the
+  input is invalid (`ValueError`), while missing time points elsewhere propagate as NaN for those samples only.
+  Epoch membership uses exact half-open 30-second intervals
+  from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
+  Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
+  to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need
+  recomputation.
 - `biopsykit.signals.ecg`: Too few R-peaks are invalid input. Outlier detectors, `RPeakOutlierDetectionChain`,
   `RPeakOutlierCorrection`, `RPeakOutlierCorrectionHrvLipponen2019`, `HrvExtraction`, and `EcgProcessingPipeline`
   now raise `InsufficientRPeaksError` (`"<Component> requires at least <N> R-peaks, got <M>."`) before computing,
@@ -48,6 +76,10 @@
 
 ### Bugfixes
 
+- `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
+  raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
+  traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
+  translated messages (regression with classification metrics, missing scoring metric) are unchanged.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
@@ -105,6 +137,8 @@
 
 ### Changes
 
+- `biopsykit.io.psg`: Missing starts permit relative time output. Load MNE only when reading EDF files and accept
+  string paths in `from_edf_file`.
 - `biopsykit.questionnaires`: Align the documented item ranges of PHQ-9, SCI, and nine other questionnaire scorers
   with their existing input validators. Correct the SSSQ-G description, subscale definitions, and return documentation.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
@@ -134,6 +168,8 @@
   lowest-direct`), so too-low lower bounds in `pyproject.toml` are caught. It does not modify `uv.lock`.
 - Tests: Rename the nose-style `setup` helper methods of test classes to `_setup`, because pytest 8.0 treats nose-style
   `setup(self)` methods as errors. The tests already call them explicitly.
+- `biopsykit.io.psg`: The internal epoch IDs use the nullable `Int64` dtype. Missing time points give `<NA>`
+  instead of raising an error. A leading missing time without a recording start is invalid input (`ValueError`).
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
   releases. Run tests on Python 3.10, 3.11, 3.12, and 3.13 (Codecov upload on 3.10 only), install with
   `uv sync --locked`, and cancel superseded runs.

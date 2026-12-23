@@ -11,6 +11,10 @@ questionnaires, protocols, statistics). Source code lives in `src/biopsykit`, te
   `notebooks` groups. Do not create new virtual environments, conda environments, or tox/nox environments, and do not
   use `pip install`. Exception: create a separate env only if the user explicitly approves it, and only inside a
   worktree (e.g., to test another Python version or a dependency change). Delete it afterwards and never commit it.
+  If the user approved testing other Python or dependency versions, prefer an ephemeral uv environment:
+  `uv run --isolated --python 3.13 --extra mne --group test --with "mne==1.10.0" python -m pytest tests/<path>`
+  (add `--resolution lowest-direct` for the lowest allowed versions). It creates no `.venv` in the worktree and does
+  not touch the shared `.venv`.
 - Run every tool through uv without syncing: `uv run --no-sync <command>`. Worktrees are the exception (see below).
 - Never run a plain `uv sync` or `uv sync --group dev` alone: they remove extras and the docs/notebook tooling from the
   environment. If dependencies really have to change, ask first, then edit `pyproject.toml` (or use `uv add`), run
@@ -102,6 +106,8 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
   limit): goal, what is done, what is open, decisions made and why, commands/tests run with results, next step.
 - If you learn something that holds for the whole repository (e.g., a test needs `ffmpeg`), propose an addition to
   `AGENTS.md` in your final report instead of editing it.
+- Several agents may run in parallel on one machine. Use `mktemp -d` for scratch files and probe scripts instead of
+  fixed paths like `/tmp/cmp.py`.
 
 ## Change size and workflow
 
