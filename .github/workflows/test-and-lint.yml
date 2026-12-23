@@ -40,3 +40,20 @@ jobs:
         fail_ci_if_error: true
         token: ${{ secrets.CODECOV_TOKEN }}
 
+  test_minimum_versions:
+    # Checks that the lower bounds in pyproject.toml are high enough: direct dependencies are resolved to their
+    # lowest allowed versions. The resolution is ephemeral (`--isolated`) and never touches uv.lock.
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install uv and Python
+      uses: astral-sh/setup-uv@v10.4.2
+      with:
+        version: "0.14.0"
+        enable-cache: true
+        cache-dependency-glob: "pyproject.toml"
+        python-version: "3.10"
+    - name: Testing with the lowest direct dependency versions
+      run: uv run --isolated --resolution lowest-direct --all-extras --group test pytest

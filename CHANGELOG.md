@@ -129,6 +129,11 @@
 
 ### Internal Changes
 
+- CI: Add a `test_minimum_versions` job that runs the test suite on Python 3.10 with all direct dependencies (including
+  extras and the `test` group) resolved to their lowest allowed versions (`uv run --isolated --resolution
+  lowest-direct`), so too-low lower bounds in `pyproject.toml` are caught. It does not modify `uv.lock`.
+- `biopsykit` (`test` dependency group): Raise the minimum `pytest` version to 8.1. pytest 8.0 turns the deprecated
+  nose-style `setup(self)` methods used in the test suite into errors.
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
   releases. Run tests on Python 3.10, 3.11, 3.12, and 3.13 (Codecov upload on 3.10 only), install with
   `uv sync --locked`, and cancel superseded runs.

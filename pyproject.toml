@@ -59,7 +59,7 @@ dev = [
     "ruff>=0.9,<1",
 ]
 test = [
-    "pytest>=8,<9",
+    "pytest>=8.1,<9",
     "pytest-cov>=5,<8",
     # tpcp's pytest plugin imports numpydoc, even outside documentation builds.
     "numpydoc>=1,<2",
