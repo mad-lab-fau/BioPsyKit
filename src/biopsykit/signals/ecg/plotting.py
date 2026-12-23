@@ -471,12 +471,7 @@ def hrv_plot(
         plot Power Spectral Density (PSD) of RR intervals
 
     """
-    removed = [name for name in ("ecg_processor", "key", "ecg_signal", "sampling_rate") if name in kwargs]
-    if removed:
-        raise TypeError(
-            f"hrv_plot() no longer accepts {removed}. Pass the R-peaks (r_peak_sample, rr_interval_ms) and "
-            "'sampling_rate_hz' directly."
-        )
+    _reject_legacy_hrv_plot_usage("hrv_plot", rpeaks, kwargs)
     title = kwargs.get("title")
     plt.rcParams["mathtext.default"] = "regular"
 
@@ -603,15 +598,15 @@ def rr_distribution_plot(
         plot heart rate distribution (without boxplot and rugplot)
 
     """
+    _reject_legacy_hrv_plot_usage("rr_distribution_plot", rpeaks, kwargs)
     ax: plt.Axes = kwargs.get("ax")
     plt.rcParams["mathtext.default"] = "regular"
 
+    rri = _get_rr_intervals(rpeaks, sampling_rate_hz, min_rpeaks=2)
     if ax is None:
         fig, ax = plt.subplots(figsize=kwargs.get("figsize"))
     else:
         fig = ax.get_figure()
-
-    rri = _get_rr_intervals(rpeaks, sampling_rate_hz, min_rpeaks=2)
 
     sns.set_palette(sns.light_palette(colors_all.fau, 3, reverse=True)[:-1])
     sns.histplot(rri, ax=ax, bins=10, kde=False, alpha=0.5, zorder=1)
@@ -762,8 +757,10 @@ def hrv_poincare_plot(
         plot heart rate variability
 
     """
+    _reject_legacy_hrv_plot_usage("hrv_poincare_plot", rpeaks, kwargs)
     axs: list[plt.Axes] = kwargs.get("axs")
     plt.rcParams["mathtext.default"] = "regular"
+    rri = _get_rr_intervals(rpeaks, sampling_rate_hz, min_rpeaks=4)
 
     if axs is None:
         fig = plt.figure(figsize=kwargs.get("figsize", (8, 8)))
@@ -776,8 +773,6 @@ def hrv_poincare_plot(
         spec.update(wspace=0.025, hspace=0.05)  # Reduce spaces
     else:
         fig = axs[0].get_figure()
-
-    rri = _get_rr_intervals(rpeaks, sampling_rate_hz, min_rpeaks=4)
 
     mean_rri = float(np.mean(rri))
     sd = np.ediff1d(rri)
@@ -928,17 +923,18 @@ def hrv_frequency_plot(rpeaks: RPeakResultDataFrame, sampling_rate_hz: float, **
         plot heart rate variability
 
     """
+    _reject_legacy_hrv_plot_usage("hrv_frequency_plot", rpeaks, kwargs)
     ax: plt.Axes = kwargs.get("ax")
     plt.rcParams["mathtext.default"] = "regular"
+
+    rpeaks = correct_rpeaks_for_hrv(rpeaks, sampling_rate_hz, None)
+    _assert_min_rpeaks(rpeaks, 4, "hrv_frequency_plot")
+    rpeaks = rpeaks["r_peak_sample"].to_numpy()
 
     if ax is None:
         fig, ax = plt.subplots(figsize=kwargs.get("figsize"))
     else:
         fig = ax.get_figure()
-
-    rpeaks = correct_rpeaks_for_hrv(rpeaks, sampling_rate_hz, None)
-    _assert_min_rpeaks(rpeaks, 4, "hrv_frequency_plot")
-    rpeaks = rpeaks["r_peak_sample"].to_numpy()
 
     rri, rri_time, _ = _hrv_get_rri(rpeaks, sampling_rate=sampling_rate_hz)
     rri, rri_time, fs = nk.intervals_process(
@@ -959,6 +955,22 @@ def hrv_frequency_plot(rpeaks: RPeakResultDataFrame, sampling_rate_hz: float, **
 
     fig.tight_layout()
     return fig, ax
+
+
+_REMOVED_HRV_PLOT_KWARGS = ("ecg_processor", "key", "ecg_signal", "sampling_rate")
+
+
+def _reject_legacy_hrv_plot_usage(func_name: str, rpeaks: object, kwargs: dict) -> None:
+    """Raise a ``TypeError`` with a migration message for the removed ``EcgProcessor``-based call style."""
+    from biopsykit.signals.ecg.ecg import EcgProcessor  # noqa: PLC0415
+
+    removed = [name for name in _REMOVED_HRV_PLOT_KWARGS if name in kwargs]
+    if isinstance(rpeaks, EcgProcessor) or removed:
+        raise TypeError(
+            f"{func_name}() no longer accepts an EcgProcessor or the arguments {list(_REMOVED_HRV_PLOT_KWARGS)}. "
+            "Pass the R-peaks (r_peak_sample, rr_interval_ms) as first and 'sampling_rate_hz' as second argument "
+            f"instead, e.g., {func_name}(rpeaks, sampling_rate_hz)."
+        )
 
 
 def _get_rr_intervals(rpeaks: pd.DataFrame, sampling_rate_hz: float, min_rpeaks: int) -> np.ndarray:
