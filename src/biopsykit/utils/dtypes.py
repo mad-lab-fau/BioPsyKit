@@ -1621,8 +1621,8 @@ def is_r_peak_result_dataframe(
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`.
 
-    Only the structure is validated (columns and numeric dtypes). Values (e.g., missing, infinite, or non-increasing
-    samples) are checked by the consumers.
+    Only the structure is validated (columns and real-valued numeric dtypes). Values (e.g., missing, infinite, or
+    non-increasing samples) are checked by the consumers.
 
     Parameters
     ----------
@@ -1660,8 +1660,13 @@ def is_r_peak_result_dataframe(
         columns = ["r_peak_sample", "rr_interval_ms"] if require_rr_interval else ["r_peak_sample"]
         _assert_has_columns(data, column_sets=[columns])
         for col in columns:
-            if not pd.api.types.is_numeric_dtype(data[col]) or pd.api.types.is_bool_dtype(data[col]):
-                raise ValidationError(f"Column '{col}' is not numeric!")
+            dtype = data[col].dtype
+            if (
+                not pd.api.types.is_numeric_dtype(dtype)
+                or pd.api.types.is_bool_dtype(dtype)
+                or pd.api.types.is_complex_dtype(dtype)
+            ):
+                raise ValidationError(f"Column '{col}' is not real-valued numeric!")
     except ValidationError as e:
         if raise_exception is True:
             raise ValidationError(

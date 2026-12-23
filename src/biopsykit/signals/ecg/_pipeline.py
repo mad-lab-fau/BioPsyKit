@@ -1,14 +1,11 @@
-import math
-from numbers import Real
 from typing import ClassVar, Protocol, get_args
 
-import numpy as np
 import pandas as pd
 from tpcp import Parameter, Pipeline
 from typing_extensions import Self
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks, _validate_sampling_rate_hz
 from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction, RPeakExtractionNeurokit
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import (
@@ -308,15 +305,7 @@ class EcgProcessingPipeline(Pipeline):
             value = getattr(datapoint, alias, None)
             if value is None:
                 continue
-            message = f"Invalid ECG sampling rate in '{alias}': expected a finite positive real number in Hz."
-            if not isinstance(value, Real) or isinstance(value, (bool, np.bool_, np.datetime64, np.timedelta64)):
-                raise EcgProcessingError(message)
-            try:
-                rate = float(value)
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise EcgProcessingError(message) from exc
-            if not math.isfinite(rate) or rate <= 0:
-                raise EcgProcessingError(message)
+            rate = _validate_sampling_rate_hz(value, alias)
             if sampling_rate is None:
                 sampling_rate = rate
             rates[alias] = value
