@@ -157,9 +157,17 @@
   groups; the `docs` and `notebooks` groups are opt-in. Update pytest, coverage, and Poe ranges, and remove unused
   `toml`, `memory_profiler`, `coverage-badge`, `sphinx_issues`, and `ipywidgets` development dependencies. Keep
   numpydoc available for tpcp's pytest plugin. Read the Docs installs the `docs` group from the lock file.
+- `biopsykit` (optional `mne` extra): Raise the minimum MNE version to 1.10.0 (`mne>=1.10.0,<2`). Older releases
+  do not work with the required NumPy 2 (MNE 1.2.1 calls the removed `np.in1d`), and MNE 1.8 and 1.9 cannot import
+  `mne.io` (and thus read EDF files) with SciPy >= 1.17, which removed `scipy.special.sph_harm`.
 
 ### Internal Changes
 
+- CI: Add a `test_minimum_versions` job that runs the test suite on Python 3.10 with all direct dependencies (including
+  extras and the `test` group) resolved to their lowest allowed versions (`uv run --isolated --resolution
+  lowest-direct`), so too-low lower bounds in `pyproject.toml` are caught. It does not modify `uv.lock`.
+- Tests: Rename the nose-style `setup` helper methods of test classes to `_setup`, because pytest 8.0 treats nose-style
+  `setup(self)` methods as errors. The tests already call them explicitly.
 - `biopsykit.io.psg`: The internal epoch IDs use the nullable `Int64` dtype. Missing time points give `<NA>`
   instead of raising an error. A leading missing time without a recording start is invalid input (`ValueError`).
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`

@@ -46,7 +46,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mne = ["mne>=1.2.1,<2"]
+mne = ["mne>=1.10.0,<2"]
 
 [project.urls]
 Homepage = "https://github.com/mad-lab-fau/biopsykit"
