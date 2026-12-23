@@ -47,8 +47,12 @@ calls `uv version`) and `uv add --no-sync` (or edit `pyproject.toml` and run `uv
 - Targeted tests first: `uv run --no-sync pytest tests/<file_or_folder>`
 - Full test suite with coverage: `uv run --no-sync poe test`
 - Format and apply safe lint fixes: `uv run --no-sync poe format`
+  This command can reformat unrelated files across the repository. Check `git status --short` and `git diff`
+  afterwards. Keep unrelated changes out of commits and preserve existing work.
 - Lint: `uv run --no-sync poe lint`
 - Same checks as CI: `uv run --no-sync poe ci_check`
+  `lint` and `ci_check` run `ruff check` on `src` only, so lint rules (e.g., docstring rules) are not enforced on
+  `tests`. `ci_check` also runs `ruff format --check` on the whole repository, including `tests`.
 - Docs: `uv run --no-sync poe docs` (needs `pandoc`). `docs/conf.py` rewrites `%matplotlib widget` to `inline` for
   the docs build, so the docs do not need `ipympl`.
 
@@ -66,14 +70,22 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
   attributes with a trailing underscore, and must not modify constructor parameters.
 - Do not change numerical behavior of published algorithms without being asked. If a change alters results, say so
   explicitly and add or update a test that pins the expected values.
+- Missing data propagates as NaN and never raises: NaN values or NaN time points give NaN for the affected
+  outputs (e.g., per subject or feature) and leave all other results unchanged. Never drop missing samples
+  silently. Raise `ValueError` only for invalid input, e.g., infinite values, non-increasing times, or
+  impossible parameter combinations.
 - Prefer pandas/NumPy vectorized code; use label-based indexing (`.loc`) instead of positional assumptions on
   DataFrame indices.
 
 ## Tests and data
 
-- Add or update tests in `tests` for every behavior change; algorithm tests go in `tests/test_algorithms`.
+- Add or update tests in `tests` for every behavior change. Put algorithm tests in `tests/test_algorithms` and
+  classification reporting tests (e.g., `SklearnPipelinePermuter` candidate summaries) in `tests/test_classification`.
 - Use the existing test data in `tests/test_data` and the `biopsykit.example_data` helpers. Do not download data or
   pretrained models in tests unless the test already does so.
+- `biopsykit.example_data` reads from the repository's `example_data/` folder when running from a source checkout
+  (including worktrees), so no network is needed there. For other installs it downloads each file from GitHub on first
+  use and caches it in `~/.biopsykit_data` (no environment variable), so a first run needs network access.
 
 ## Changes and documentation
 
@@ -91,9 +103,24 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
 - If you learn something that holds for the whole repository (e.g., a test needs `ffmpeg`), propose an addition to
   `AGENTS.md` in your final report instead of editing it.
 
+## Change size and workflow
+
+The orchestrator assigns each subtask to one of three lanes and names the lane in the plan:
+
+- **Direct to main**, only after the user approved that specific change. Use it for docs, comments, typos,
+  `CHANGELOG.md`, `AGENTS.md`/`README.md`/`CONTRIBUTING.md`, CI or tooling configuration, test-only changes, or
+  a code fix of at most about 20 changed lines in one module. Do not use it if the change alters public APIs,
+  numerical or scientific results, or dependencies. Work in a worktree on a branch based on the current
+  `origin/main`, run the relevant tests and `poe ci_check`, show the diff, and after the OK push with
+  `git push origin HEAD:main` (fast-forward only).
+- **Small PR**: up to about 150 changed lines in one module, no API change. One worker and one review round.
+  Further rounds only for blocking findings.
+- **Full PR**: everything else, and always when numerical results, public APIs, or dependencies change.
+
 ## Git and pull requests
 
-- Work only on your own feature branch (in a worktree). Never commit to, push to, or rebase `main`.
+- Work only on your own feature branch (in a worktree). Do not commit or push to `main`, except for direct-to-main
+  changes the user approved explicitly (see "Change size and workflow"). Never rebase or force-push `main`.
 - Commit in logical chunks with imperative commit messages.
 - Push your branch and open a pull request only when told to. Then use `git push -u origin <branch>` and
   `gh pr create --draft`; the PR description lists what changed and why, tests run with results, and open questions.

@@ -39,7 +39,10 @@ class HeartRateResampling(Algorithm):
 
             # Cut data to shortest duration per last level group
             cut_data = data_resample.groupby(group_levels, group_keys=False, sort=False).apply(
-                lambda df: df[df["time_sec"] <= df["time_sec"].iloc[0] + min_durations.loc[df.name[-1]]]
+                lambda df: df[
+                    df["time_sec"]
+                    <= df["time_sec"].iloc[0] + min_durations.loc[df.name if len(group_levels) == 1 else df.name[-1]]
+                ]
             )
             cut_data = cut_data.set_index("time_sec", append=True)
             self.output_ = cut_data

@@ -4,6 +4,9 @@
 
 ### Breaking changes
 
+- `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
+  call `sssq(data, language="german")` or `sssq_g(data)`. German score columns now use the `SSSQ_G_` prefix.
+  The German Worry subscale now includes item 23, which changes its calculated scores.
 - `biopsykit.signals.imu.static_moment_detection.find_static_moments`: Interval ends are now exclusive, matching slices
   `[start:end]`. Convert saved outputs from earlier versions by adding one to their `end` column.
 - `HeartbeatSegmentationNeurokit`: Fixed-length heartbeat ends are now exclusive, and padded, incomplete segments
@@ -36,8 +39,21 @@
 
 ### Bugfixes
 
+- `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
+  list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
+  "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
+  duration when grouping by subject alone, restoring previously discarded samples for affected inputs.
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: Evaluate all parameter grids in one inner CV
+  search per pipeline combination, so they compete inside the inner CV and one `n_iter` budget applies per
+  combination and outer fold (not per grid). Candidates are built in pipeline step and user list order, so the candidate
+  order, and with an integer `random_state` the sampled parameters, no longer depend on Python's hash seed. Earlier
+  versions depended on it, so seeded results may differ from previous runs. Estimators with their own unseeded
+  randomness can still vary. Preserve caller configuration and limit cache cleanup to a temporary directory owned by the search.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
+- `biopsykit.io.fibion`: Fibion CSV loading works without the optional MNE backend. EDF loading imports it on demand
+  and names the correct `biopsykit[mne]` extra if it is missing. EDF file and folder paths accept strings as documented.
+- Align out-of-fold predictions by stored test positions and probability columns by the fitted model's class labels.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.
@@ -46,13 +62,36 @@
 - `biopsykit.saliva.standard_features`: With `keep_index=True`, the aggregated rows are now matched to the original index by
   their grouping keys. Before, they were assigned by position, which could swap values between subjects when grouping
   reordered the rows. A non-one-to-one mapping raises `DataFrameTransformationError`.
+- `biopsykit.saliva.auc`: A list of `saliva_type` values now forwards `compute_auc_post` to every analyte, so
+  `*_auc_i_post` is no longer missing. `compute_auc_post=True` without any sample time >= 0 raises a `ValueError`
+  instead of a cryptic `IndexError`. Infinite sample times raise a `ValueError` instead of silently giving infinite
+  values. Missing sample times (NaN) give NaN for the affected features; before, a NaN sample was silently dropped
+  from the post-stressor window, which gave 0.0 or a wrong `auc_i_post` (e.g. for times `[-10, 0, nan, 20]`). Shared
+  sample times with a NaN in the `time` column are now recognized as shared, so `auc_i_post` is no longer silently dropped.
+- `biopsykit.saliva.slope`: Infinite sample times raise a `ValueError`. Sample times must be strictly increasing
+  among the non-missing times.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: `parameter_combination_id` now identifies the
+  actual hyperparameters of a pipeline (int and float values and distinct closures are different candidates), not the
+  row position within each outer fold. Randomized searches that draw different candidates per fold no longer mix
+  parameters in `mean_pipeline_score_results()`. All raw draws stay in `pipeline_score_results()`, `.results` and the
+  csv export (new column `draw_position`); repeated draws are averaged within each outer fold before the mean/std over
+  folds, and the new column `("n_outer_folds", "count")` reports the distinct fold count.
+  `best_hyperparameter_pipeline()` only considers candidates with a finite score in every outer fold of their pipeline
+  (otherwise `ValueError`) and returns one averaged row per fold. `from_csv` re-identifies legacy exports from `params`
+  (parsed without `eval`, with the `param_*` text only as a fallback for unparsable rows, which is rejected if
+  different unparsed `params` share the same text) and makes the summaries raise a `ValueError` if the candidates are
+  ambiguous (cached results without `draw_position` are rejected the same way). `merge_permuter_instances` keeps all
+  raw draws and re-identifies the merged candidates (results of invalid merges lose `draw_position` and are rejected on
+  reload; legacy fitted pickles are recomputed from their stored searches). Grid-search results are unchanged; means, ranking and best pipeline of randomized searches may change.
 
 ### Changes
 
+- `biopsykit.questionnaires`: Align the documented item ranges of PHQ-9, SCI, and nine other questionnaire scorers
+  with their existing input validators. Correct the SSSQ-G description, subscale definitions, and return documentation.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
   (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
