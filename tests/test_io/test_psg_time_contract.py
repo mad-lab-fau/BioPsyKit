@@ -275,3 +275,88 @@ def test_missing_time_point_only_affects_its_own_sample(datetime_index, mode):
             start + pd.Timedelta(seconds=1),
             start + pd.Timedelta(seconds=1.5),
         ]
+
+
+@pytest.mark.parametrize("with_missing", [False, True])
+def test_epochs_are_nullable_int64_and_missing_samples_are_na(with_missing):
+    from biopsykit.io.psg import PSGDataset
+
+    start = pd.Timestamp("2026-01-01 00:00:13", tz="UTC")
+    seconds = [0, 14.9, np.nan if with_missing else 15, 29.9, 30, 60]
+    index = start + pd.to_timedelta(seconds, unit="s")
+    epochs, _ = PSGDataset._generate_epochs(index)
+    assert epochs.dtype == pd.Int64Dtype()
+    expected = [0, 0, pd.NA if with_missing else 0, 0, 1, 2]
+    assert epochs.tolist() == expected
+
+
+def test_empty_epochs_are_int64():
+    from biopsykit.io.psg import PSGDataset
+
+    epochs, start = PSGDataset._generate_epochs(pd.DatetimeIndex([], tz="UTC"))
+    assert epochs.dtype == pd.Int64Dtype()
+    assert len(epochs) == 0
+    assert start is None
+
+
+def test_epoch_counts_at_4_hz_are_unchanged():
+    from biopsykit.io.psg import PSGDataset
+
+    index = pd.Timestamp("2026-01-01 12:00:13.125", tz="UTC") + pd.to_timedelta(np.arange(380) / 4, unit="s")
+    epochs, _ = PSGDataset._generate_epochs(index)
+    assert pd.Series(epochs).value_counts(sort=False).sort_index().tolist() == [120, 120, 120, 20]
+
+
+@pytest.mark.parametrize(
+    "header_clock, option, expected_utc",
+    [
+        ("2026-10-25 02:30:00", "dst", "2026-10-25 00:30:00"),
+        ("2026-10-25 02:30:00", "standard", "2026-10-25 01:30:00"),
+        ("2026-03-29 02:30:00", "shift_forward", "2026-03-29 01:00:00"),
+        ("2026-03-29 02:30:00", "shift_backward", "2026-03-29 00:59:59.999999"),
+    ],
+)
+def test_edf_header_clock_dst_resolution_options(tmp_path, header_clock, option, expected_utc):
+    pytest.importorskip("mne")
+    from biopsykit.io.psg import PSGDataset
+
+    kwarg = "edf_clock_ambiguous" if option in ("dst", "standard") else "edf_clock_nonexistent"
+    path = tmp_path / "recording.edf"
+    _write_edf_plus(path, datetime.fromisoformat(header_clock))
+    expected = pd.Timestamp(expected_utc, tz="UTC")
+    dataset = PSGDataset.from_edf_file(path, tz="Europe/Berlin", **{kwarg: option})
+    assert dataset.start_time_datetime == expected
+    # also reachable via the other public loaders
+    raw, _ = PSGDataset.load_data_raw(path, tz="Europe/Berlin", **{kwarg: option})
+    assert pd.Timestamp(raw.info["meas_date"]) == expected
+    _, _, start = PSGDataset.load_data(path, tz="Europe/Berlin", **{kwarg: option})
+    assert start == expected
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "recording.edf").write_bytes(path.read_bytes())
+    _, _, start = PSGDataset.load_data_folder(folder, tz="Europe/Berlin", **{kwarg: option})
+    assert start == expected
+
+
+def test_edf_header_clock_dst_options_do_not_change_unambiguous_clocks(tmp_path):
+    pytest.importorskip("mne")
+    from biopsykit.io.psg import PSGDataset
+
+    path = tmp_path / "recording.edf"
+    _write_edf_plus(path, datetime(2026, 7, 1, 12, 0, 13))
+    dataset = PSGDataset.from_edf_file(path, edf_clock_ambiguous="standard", edf_clock_nonexistent="shift_backward")
+    assert dataset.start_time_datetime == pd.Timestamp("2026-07-01 10:00:13", tz="UTC")
+
+
+@pytest.mark.parametrize(
+    "kwargs, name",
+    [
+        ({"edf_clock_ambiguous": "NaT"}, "edf_clock_ambiguous"),
+        ({"edf_clock_nonexistent": "NaT"}, "edf_clock_nonexistent"),
+    ],
+)
+def test_invalid_dst_options_raise_value_error(tmp_path, kwargs, name):
+    from biopsykit.io.psg import PSGDataset
+
+    with pytest.raises(ValueError, match=f"{name} must be one of"):
+        PSGDataset.load_data_raw(tmp_path / "recording.edf", **kwargs)

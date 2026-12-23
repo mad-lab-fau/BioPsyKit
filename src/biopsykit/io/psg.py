@@ -3,6 +3,7 @@
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -12,6 +13,9 @@ from biopsykit.utils._datatype_validation_helper import _assert_file_extension, 
 from biopsykit.utils._types_internal import path_t
 
 __all__ = ["PSGDataset"]
+
+_AMBIGUOUS_OPTIONS = {"raise": "raise", "dst": True, "standard": False}
+_NONEXISTENT_OPTIONS = {"raise": "raise", "shift_forward": "shift_forward", "shift_backward": "shift_backward"}
 
 
 class PSGDataset:
@@ -27,7 +31,8 @@ class PSGDataset:
     samples only; all other samples keep their values and coordinates.
     Epoch IDs are zero-based half-open 30-second intervals relative to the first recording sample.
     EDF header clocks are interpreted as local times in ``tz`` and converted to UTC. Ambiguous or nonexistent
-    local header clocks during daylight saving transitions raise ValueError. The MNE EDF reader
+    local header clocks during daylight saving transitions raise ValueError unless resolved via
+    ``edf_clock_*``. The MNE EDF reader
     discards start-time subseconds and resamples mixed-rate channels to a common sampling rate. Mixed-rate
     rejection applies to explicitly supplied differing channel rates. MNE is imported only when reading EDF files.
     """
@@ -62,6 +67,9 @@ class PSGDataset:
         path: path_t,
         datastreams: Sequence | None = None,
         tz: str | None = "Europe/Berlin",
+        *,
+        edf_clock_ambiguous: Literal["raise", "dst", "standard"] = "raise",
+        edf_clock_nonexistent: Literal["raise", "shift_forward", "shift_backward"] = "raise",
     ):
         """Create a new Dataset from a valid .edf file.
 
@@ -73,6 +81,17 @@ class PSGDataset:
             List of datastreams to load, by default None. If None, all datastreams are loaded.
         tz : Optional[str], optional
             Timezone of the recording, by default "Europe/Berlin".
+        edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
+            Resolution of an EDF header clock that occurs twice in ``tz`` when daylight saving time ends, by default
+            "raise". "dst" selects the first occurrence (daylight saving time) and "standard" the second one
+            (standard time). For example, 2026-10-25 02:30 in Europe/Berlin is either 00:30 UTC ("dst") or 01:30 UTC
+            ("standard").
+        edf_clock_nonexistent : {"raise", "shift_forward", "shift_backward"}, optional
+            Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
+            "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
+            nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
+            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
+            microsecond precision by MNE).
 
         Returns
         -------
@@ -81,14 +100,27 @@ class PSGDataset:
         Raises
         ------
         ValueError
-            If the EDF header clock is ambiguous or nonexistent in the recording timezone.
+            If the EDF header clock is ambiguous or nonexistent in the recording timezone and the
+            matching ``edf_clock_*`` option is "raise", or if an option has an unsupported value.
 
         """
         path = Path(path)
         if path.is_dir():
-            data_dict, fs, start_time = cls.load_data_folder(path, datastreams, tz=tz)
+            data_dict, fs, start_time = cls.load_data_folder(
+                path,
+                datastreams,
+                tz=tz,
+                edf_clock_ambiguous=edf_clock_ambiguous,
+                edf_clock_nonexistent=edf_clock_nonexistent,
+            )
         else:
-            data_dict, fs, start_time = cls.load_data(path, datastreams, tz=tz)
+            data_dict, fs, start_time = cls.load_data(
+                path,
+                datastreams,
+                tz=tz,
+                edf_clock_ambiguous=edf_clock_ambiguous,
+                edf_clock_nonexistent=edf_clock_nonexistent,
+            )
 
         return cls(data_dict=data_dict, sampling_rate_dict={"sampling_rate": fs}, start_time=start_time, tz=tz)
 
@@ -172,6 +204,9 @@ class PSGDataset:
         folder_path: path_t,
         datastreams: Sequence | None = None,
         tz: str | None = "Europe/Berlin",
+        *,
+        edf_clock_ambiguous: Literal["raise", "dst", "standard"] = "raise",
+        edf_clock_nonexistent: Literal["raise", "shift_forward", "shift_backward"] = "raise",
     ):
         """Load data from a folder containing a single .edf file.
 
@@ -183,6 +218,17 @@ class PSGDataset:
             list of datastreams to load. If None, all datastreams are loaded
         tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
+        edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
+            Resolution of an EDF header clock that occurs twice in ``tz`` when daylight saving time ends, by default
+            "raise". "dst" selects the first occurrence (daylight saving time) and "standard" the second one
+            (standard time). For example, 2026-10-25 02:30 in Europe/Berlin is either 00:30 UTC ("dst") or 01:30 UTC
+            ("standard").
+        edf_clock_nonexistent : {"raise", "shift_forward", "shift_backward"}, optional
+            Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
+            "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
+            nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
+            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
+            microsecond precision by MNE).
 
         Returns
         -------
@@ -208,7 +254,13 @@ class PSGDataset:
                 f"More than one PSG files found in folder {folder_path}!"
                 f"This function only supports one recording per folder!"
             )
-        result_dict, fs, start_time = cls.load_data(dataset_list[0], datastreams, tz=tz)
+        result_dict, fs, start_time = cls.load_data(
+            dataset_list[0],
+            datastreams,
+            tz=tz,
+            edf_clock_ambiguous=edf_clock_ambiguous,
+            edf_clock_nonexistent=edf_clock_nonexistent,
+        )
 
         return result_dict, fs, start_time
 
@@ -218,6 +270,9 @@ class PSGDataset:
         path: path_t,
         datastreams: Sequence | None = None,
         tz: str | None = "Europe/Berlin",
+        *,
+        edf_clock_ambiguous: Literal["raise", "dst", "standard"] = "raise",
+        edf_clock_nonexistent: Literal["raise", "shift_forward", "shift_backward"] = "raise",
     ):
         """Load PSG data from a valid .edf file.
 
@@ -229,6 +284,17 @@ class PSGDataset:
             list of datastreams to load. If None, all datastreams are loaded
         tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
+        edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
+            Resolution of an EDF header clock that occurs twice in ``tz`` when daylight saving time ends, by default
+            "raise". "dst" selects the first occurrence (daylight saving time) and "standard" the second one
+            (standard time). For example, 2026-10-25 02:30 in Europe/Berlin is either 00:30 UTC ("dst") or 01:30 UTC
+            ("standard").
+        edf_clock_nonexistent : {"raise", "shift_forward", "shift_backward"}, optional
+            Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
+            "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
+            nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
+            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
+            microsecond precision by MNE).
 
         Returns
         -------
@@ -242,7 +308,9 @@ class PSGDataset:
 
         """
         # load raw data
-        data_psg, fs = cls.load_data_raw(path, tz=tz)
+        data_psg, fs = cls.load_data_raw(
+            path, tz=tz, edf_clock_ambiguous=edf_clock_ambiguous, edf_clock_nonexistent=edf_clock_nonexistent
+        )
         time_idx, _, start_time = cls._create_dt_index(data_psg.info["meas_date"], times_array=data_psg.times)
 
         # select datastreams to extract
@@ -270,6 +338,9 @@ class PSGDataset:
         cls,
         path: path_t,
         tz: str | None = "Europe/Berlin",
+        *,
+        edf_clock_ambiguous: Literal["raise", "dst", "standard"] = "raise",
+        edf_clock_nonexistent: Literal["raise", "shift_forward", "shift_backward"] = "raise",
     ):
         """Load PSG data from .edf file.
 
@@ -279,6 +350,17 @@ class PSGDataset:
             path to the .edf file
         tz: str, optional
             Timezone of the EDF header clock, by default Europe/Berlin. If None, use UTC.
+        edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
+            Resolution of an EDF header clock that occurs twice in ``tz`` when daylight saving time ends, by default
+            "raise". "dst" selects the first occurrence (daylight saving time) and "standard" the second one
+            (standard time). For example, 2026-10-25 02:30 in Europe/Berlin is either 00:30 UTC ("dst") or 01:30 UTC
+            ("standard").
+        edf_clock_nonexistent : {"raise", "shift_forward", "shift_backward"}, optional
+            Resolution of an EDF header clock that is skipped when daylight saving time starts, by default "raise".
+            "shift_forward" moves it to the first valid time after the gap and "shift_backward" to the last
+            nanosecond before the gap. For example, 2026-03-29 02:30 in Europe/Berlin becomes 03:00 local time
+            (01:00 UTC) or 01:59:59.999999999 local time (00:59:59.999999999 UTC, stored with
+            microsecond precision by MNE).
 
         Returns
         -------
@@ -288,9 +370,18 @@ class PSGDataset:
         Raises
         ------
         ValueError
-            If the local EDF header clock is ambiguous or nonexistent in the recording timezone.
+            If the local EDF header clock is ambiguous or nonexistent in the recording timezone and the
+            matching ``edf_clock_*`` option is "raise", or if an option has an unsupported value.
 
         """
+        if edf_clock_ambiguous not in _AMBIGUOUS_OPTIONS:
+            raise ValueError(
+                f"edf_clock_ambiguous must be one of {list(_AMBIGUOUS_OPTIONS)}, got {edf_clock_ambiguous!r}."
+            )
+        if edf_clock_nonexistent not in _NONEXISTENT_OPTIONS:
+            raise ValueError(
+                f"edf_clock_nonexistent must be one of {list(_NONEXISTENT_OPTIONS)}, got {edf_clock_nonexistent!r}."
+            )
         # ensure pathlib
         path = Path(path)
         _assert_file_extension(path, ".edf")
@@ -307,7 +398,11 @@ class PSGDataset:
             local_clock = pd.Timestamp(edf.info["meas_date"]).tz_localize(None)
             recording_tz = tz or "UTC"
             try:
-                start = local_clock.tz_localize(recording_tz, ambiguous="raise", nonexistent="raise").tz_convert("UTC")
+                start = local_clock.tz_localize(
+                    recording_tz,
+                    ambiguous=_AMBIGUOUS_OPTIONS[edf_clock_ambiguous],
+                    nonexistent=_NONEXISTENT_OPTIONS[edf_clock_nonexistent],
+                ).tz_convert("UTC")
             except (AmbiguousTimeError, NonExistentTimeError) as error:
                 reason = "ambiguous" if isinstance(error, AmbiguousTimeError) else "nonexistent"
                 raise ValueError(
@@ -336,10 +431,11 @@ class PSGDataset:
     @classmethod
     def _generate_epochs(cls, datetime_index):
         if len(datetime_index) == 0:
-            return np.empty(0, dtype=int), None
+            return pd.array([], dtype="Int64"), None
         start = datetime_index[0]
         elapsed = (datetime_index - start).total_seconds()
-        return np.floor(elapsed / 30).astype(int), start
+        # Nullable Int64: missing time points (NaT/NaN) give <NA>, all other samples keep their epoch number.
+        return pd.array(np.floor(np.asarray(elapsed, dtype=float) / 30), dtype="Int64"), start
 
     def _add_index(self, data: pd.DataFrame, index: str) -> pd.DataFrame:
         index_names = {
