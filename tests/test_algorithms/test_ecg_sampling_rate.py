@@ -107,6 +107,15 @@ def test_missing_or_conflicting_rates_are_rejected(attributes):
         pipeline.run(datapoint)
 
 
+def test_ecg_processing_error_is_value_error():
+    """Allow callers to catch invalid ECG input via ``except ValueError``."""
+    assert issubclass(EcgProcessingError, ValueError)
+    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False)
+    datapoint = SimpleNamespace(ecg=pd.DataFrame({"ecg": [1.0, 2.0]}), fs=0)
+    with pytest.raises(ValueError, match="sampling rate"):
+        pipeline.run(datapoint)
+
+
 def test_metadata_failure_clears_previous_results():
     """Clear previously published results when rate validation fails."""
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False)

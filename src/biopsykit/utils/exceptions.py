@@ -31,8 +31,12 @@ class FeatureComputationError(Exception):
     """An error indicating that feature computation failed."""
 
 
-class EcgProcessingError(Exception):
-    """An error indicating that ECG processing failed."""
+class EcgProcessingError(ValueError):
+    """An error indicating that ECG processing failed or that the ECG input is invalid.
+
+    Derives from :class:`ValueError`, so invalid ECG input (e.g., a missing, invalid, or conflicting sampling rate)
+    can be caught with ``except ValueError``.
+    """
 
 
 class EventExtractionError(Exception):
