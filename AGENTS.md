@@ -51,6 +51,8 @@ calls `uv version`) and `uv add --no-sync` (or edit `pyproject.toml` and run `uv
   afterwards. Keep unrelated changes out of commits and preserve existing work.
 - Lint: `uv run --no-sync poe lint`
 - Same checks as CI: `uv run --no-sync poe ci_check`
+  `lint` and `ci_check` run `ruff check` on `src` only, so lint rules (e.g., docstring rules) are not enforced on
+  `tests`. `ci_check` also runs `ruff format --check` on the whole repository, including `tests`.
 - Docs: `uv run --no-sync poe docs` (needs `pandoc`). `docs/conf.py` rewrites `%matplotlib widget` to `inline` for
   the docs build, so the docs do not need `ipympl`.
 
@@ -81,6 +83,9 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
   classification reporting tests (e.g., `SklearnPipelinePermuter` candidate summaries) in `tests/test_classification`.
 - Use the existing test data in `tests/test_data` and the `biopsykit.example_data` helpers. Do not download data or
   pretrained models in tests unless the test already does so.
+- `biopsykit.example_data` reads from the repository's `example_data/` folder when running from a source checkout
+  (including worktrees), so no network is needed there. For other installs it downloads each file from GitHub on first
+  use and caches it in `~/.biopsykit_data` (no environment variable), so a first run needs network access.
 
 ## Changes and documentation
 
