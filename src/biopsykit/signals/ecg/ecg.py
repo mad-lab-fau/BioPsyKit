@@ -49,7 +49,9 @@ _REPLACEMENT_HRV = (
     f"{_REPLACEMENT_HRV_CORRECTION} and :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction` "
     "(or the HRV steps of :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`)"
 )
-_REPLACEMENT_RSP = ":func:`neurokit2.ecg_rsp` and :func:`neurokit2.hrv_rsa` directly (no replacement in the new API yet)"
+_REPLACEMENT_RSP = (
+    ":func:`neurokit2.ecg_rsp` and :func:`neurokit2.hrv_rsa` directly (no replacement in the new API yet)"
+)
 
 
 def _deprecation_message(name: str, replacement: str) -> str:
