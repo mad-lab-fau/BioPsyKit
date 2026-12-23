@@ -16,6 +16,7 @@ from biopsykit.example_data import (
 )
 from biopsykit.protocols import BaseProtocol
 from biopsykit.signals.ecg import EcgProcessor
+from biopsykit.signals.ecg._hrv import compute_hrv_from_rpeaks, resolve_hrv_algos
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
 from biopsykit.signals.ecg.plotting import (
@@ -102,15 +103,34 @@ def test_compute_hrv_results_no_legacy_calls_and_new_defaults(protocol):
     assert "HRV_MeanHR" in result.columns
     assert "HRV_HF" in result.columns  # frequency domain is part of the new default
     assert "HRV_SD1" not in result.columns  # nonlinear is not
+    freq = result[["HRV_ULF", "HRV_VLF", "HRV_LF", "HRV_HF", "HRV_VHF", "HRV_TP", "HRV_LFHF"]].to_numpy(float)
+    assert np.isfinite(freq[:, 2:]).all()
+    assert (result[["HRV_LF", "HRV_HF", "HRV_TP"]].to_numpy(float) > 0).all()
 
 
 @pytest.mark.parametrize(
     ("subject", "phase", "expected"),
     [
-        ("Vp01", "Baseline", {"HRV_MeanHR": 85.571031, "HRV_MeanNN": 701.171875, "HRV_SDNN": 44.086389}),
-        ("Vp01", "Stress", {"HRV_MeanHR": 88.21643, "HRV_MeanNN": 680.14541, "HRV_SDNN": 51.211148}),
-        ("Vp02", "Baseline", {"HRV_MeanHR": 86.826943, "HRV_MeanNN": 691.029744, "HRV_SDNN": 40.551896}),
-        ("Vp02", "Recovery", {"HRV_MeanHR": 96.427987, "HRV_MeanNN": 622.225996, "HRV_SDNN": 35.542445}),
+        (
+            "Vp01",
+            "Baseline",
+            {"HRV_MeanHR": 85.571031, "HRV_MeanNN": 701.171875, "HRV_SDNN": 44.086389, "HRV_HF": 0.018638},
+        ),
+        (
+            "Vp01",
+            "Stress",
+            {"HRV_MeanHR": 88.21643, "HRV_MeanNN": 680.14541, "HRV_SDNN": 51.211148, "HRV_HF": 0.009921},
+        ),
+        (
+            "Vp02",
+            "Baseline",
+            {"HRV_MeanHR": 86.826943, "HRV_MeanNN": 691.029744, "HRV_SDNN": 40.551896, "HRV_HF": 0.059921},
+        ),
+        (
+            "Vp02",
+            "Recovery",
+            {"HRV_MeanHR": 96.427987, "HRV_MeanNN": 622.225996, "HRV_SDNN": 35.542445, "HRV_HF": 0.011982},
+        ),
     ],
 )
 def test_compute_hrv_results_pinned_values(protocol, subject, phase, expected):
@@ -118,24 +138,48 @@ def test_compute_hrv_results_pinned_values(protocol, subject, phase, expected):
     row = protocol.hrv_results["hrv"].loc[(subject, phase)]
     for column, value in expected.items():
         assert row[column] == pytest.approx(value, abs=1e-5)
-    assert row["HRV_HF"] == pytest.approx(row["HRV_HF"])  # finite
 
 
-def test_new_path_matches_legacy_hrv_process_for_same_rpeaks(protocol, legacy_data):
-    protocol.compute_hrv_results("all", sampling_rate_hz=FS, hrv_extraction_algo=HrvExtraction(hrv_types="all"))
-    result = protocol.hrv_results["all"]
-    with pytest.warns(FutureWarning):
-        old = EcgProcessor.hrv_process(
-            rpeaks=legacy_data["Vp02"]["Stress"], hrv_types="all", correct_rpeaks=True, sampling_rate=FS
-        )
-    new = result.loc[("Vp02", "Stress")]
-    shared = [c for c in old.columns if c in new.index]
-    assert len(shared) == old.shape[1]
-    np.testing.assert_allclose(
-        new[shared].to_numpy(float), old[shared].iloc[0].to_numpy(float), rtol=1e-9, equal_nan=True
+def _float_sample_data(legacy_data):
+    """New schema that keeps the fractional (imputed) R-peak positions of the legacy data."""
+    return {
+        s: {p: _to_new_schema(df).assign(r_peak_sample=df["R_Peak_Idx"].to_numpy()) for p, df in phases.items()}
+        for s, phases in legacy_data.items()
+    }
+
+
+@pytest.mark.parametrize("correct_rpeaks", [True, False])
+def test_new_path_matches_legacy_hrv_process_for_same_rpeaks(protocol, legacy_data, correct_rpeaks):
+    # all subjects and phases, including phases with fractional (outlier-imputed) legacy R-peak positions
+    assert any((df["R_Peak_Idx"] % 1 != 0).any() for phases in legacy_data.values() for df in phases.values())
+    protocol.rpeak_data["Study"] = _float_sample_data(legacy_data)
+    protocol.compute_hrv_results(
+        "all",
+        sampling_rate_hz=FS,
+        hrv_r_peak_correction_algo="default" if correct_rpeaks else None,
+        hrv_extraction_algo=HrvExtraction(hrv_types="all"),
     )
-    # the only additional column is HRV_MeanHR
-    assert set(new.index) - set(old.columns) == {"HRV_MeanHR"}
+    result = protocol.hrv_results["all"]
+    assert len(result) == 8
+    for (subject, phase), new in result.iterrows():
+        with pytest.warns(FutureWarning):
+            old = EcgProcessor.hrv_process(
+                rpeaks=legacy_data[subject][phase], hrv_types="all", correct_rpeaks=correct_rpeaks, sampling_rate=FS
+            )
+        shared = list(old.columns)
+        assert set(shared) <= set(new.index)
+        np.testing.assert_allclose(
+            new[shared].to_numpy(float),
+            old.iloc[0].to_numpy(float),
+            rtol=1e-9,
+            equal_nan=True,
+            err_msg=f"{subject} {phase}",
+        )
+        # the only additional computed column is HRV_MeanHR. Length-dependent nonlinear columns that the old path
+        # omitted for this phase are NaN (they exist because longer phases of the same result have them)
+        extra = set(new.index) - set(shared) - {"HRV_MeanHR"}
+        assert new[list(extra)].isna().all()
+        assert np.isfinite(new["HRV_MeanHR"])
 
 
 def test_no_correction_uses_samples_as_given(protocol, rpeak_data):
@@ -174,7 +218,24 @@ def test_legacy_rpeak_schema_raises_value_error(protocol, legacy_data):
         protocol.compute_hrv_results("x", sampling_rate_hz=FS)
 
 
-@pytest.mark.parametrize("bad_fs", [0, -1, float("nan"), float("inf"), True, "256"])
+@pytest.mark.parametrize(
+    "bad_fs",
+    [
+        0,
+        -1,
+        float("nan"),
+        float("inf"),
+        True,
+        np.bool_(True),
+        "256",
+        np.timedelta64(250, "s"),
+        np.timedelta64(4, "ns"),
+        np.datetime64("2024-01-01"),
+        pd.Timedelta(seconds=1),
+        10**400,
+        None,
+    ],
+)
 def test_invalid_sampling_rate_raises(protocol, bad_fs):
     with pytest.raises(ValueError, match="sampling_rate_hz"):
         protocol.compute_hrv_results("x", sampling_rate_hz=bad_fs)
@@ -215,25 +276,160 @@ def test_too_few_rpeaks_raise(protocol, rpeak_data):
         protocol.compute_hrv_results("x", sampling_rate_hz=FS)
 
 
-def test_split_into_subphases_uses_r_peak_time(protocol, rpeak_data):
-    subphases = {"A": 60, "B": 60}
+def _synthetic_rpeaks(n=200, fs=250, pattern=(245, 255)):
+    """R-peaks with exact beats at integer seconds for every second beat (RR alternates 0.98 s / 1.02 s)."""
+    rr = np.resize(np.asarray(pattern), n)
+    samples = np.concatenate([[0], np.cumsum(rr)[:-1]])
+    times = pd.Timestamp("2024-01-01 10:00:00") + pd.to_timedelta(samples / fs, unit="s")
+    return pd.DataFrame({"r_peak_time": times, "r_peak_sample": samples, "rr_interval_ms": rr / fs * 1000}).rename_axis(
+        "heartbeat_id"
+    )
+
+
+SUBPHASES = {"A": 60, "B": 60}
+TIME_ONLY = HrvExtraction(hrv_types="time")
+
+
+def _subphase_protocol(rpeaks_by_subject):
+    protocol = BaseProtocol(name="test")
+    protocol.rpeak_data["Study"] = {s: {"P": df} for s, df in rpeaks_by_subject.items()}
+    return protocol
+
+
+def _compute_subphases(protocol, **kwargs):
     protocol.compute_hrv_results(
         "sub",
-        select_phases=True,
         split_into_subphases=True,
-        sampling_rate_hz=FS,
-        hrv_extraction_algo=HrvExtraction("time"),
-        params={"select_phases": ["Stress"], "split_into_subphases": subphases},
+        sampling_rate_hz=250,
+        hrv_extraction_algo=TIME_ONLY,
+        params={"split_into_subphases": SUBPHASES},
+        **kwargs,
     )
-    result = protocol.hrv_results["sub"]
+    return protocol.hrv_results["sub"]
+
+
+def test_split_into_subphases_is_inclusive_at_both_ends():
+    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
+
+    rpeaks = _synthetic_rpeaks()
+    start = rpeaks["r_peak_time"].iloc[0]
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES)["S"]
+    a, b = split["A"], split["B"]
+    pd.testing.assert_frame_equal(
+        a,
+        rpeaks[rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=60)]
+        .reset_index(drop=True)
+        .rename_axis("heartbeat_id"),
+    )
+    expected_b = rpeaks[
+        (rpeaks["r_peak_time"] >= start + pd.Timedelta(seconds=60))
+        & (rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=120))
+    ]
+    pd.testing.assert_frame_equal(b, expected_b.reset_index(drop=True).rename_axis("heartbeat_id"))
+    # the beat exactly at 60 s belongs to both subphases (existing semantics of split_dict_into_subphases)
+    assert a["r_peak_sample"].iloc[-1] == b["r_peak_sample"].iloc[0]
+    assert (len(a), len(b)) == (61, 61)
+
+
+def test_subphase_hrv_values_match_reference_slices():
+    rpeaks = _synthetic_rpeaks()
+    result = _compute_subphases(_subphase_protocol({"S1": rpeaks}))
+    start = rpeaks["r_peak_time"].iloc[0]
+    for name, (lo, hi) in {"A": (0, 60), "B": (60, 120)}.items():
+        ref = rpeaks[
+            (rpeaks["r_peak_time"] >= start + pd.Timedelta(seconds=lo))
+            & (rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=hi))
+        ]
+        correction, extraction = resolve_hrv_algos("default", TIME_ONLY)
+        expected = compute_hrv_from_rpeaks(ref, 250, correction, extraction).iloc[0]
+        np.testing.assert_allclose(result.loc[("S1", "P", name)].to_numpy(float), expected.to_numpy(float), rtol=1e-12)
     assert list(result.index.names) == ["subject", "phase", "subphase"]
-    assert len(result) == 4
-    stress = rpeak_data["Vp01"]["Stress"]
-    start = stress["r_peak_time"].iloc[0]
-    sub_a = stress[stress["r_peak_time"] < start + pd.Timedelta(seconds=60)]
-    expected = sub_a["r_peak_sample"].diff().iloc[1:].mean() / FS * 1000
-    # RR from samples of the corrected beats of subphase A (correction keeps the count of the first beats)
-    assert result.loc[("Vp01", "Stress", "A"), "HRV_MeanNN"] == pytest.approx(expected, rel=0.02)
+
+
+def test_split_without_duplicate_removal_of_last_duration_zero():
+    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
+
+    rpeaks = _synthetic_rpeaks(n=100, pattern=(300,))  # 1.2 s spacing
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0})["S"]
+    assert len(split["A"]) == 51
+    # B lasts until the last R-peak (and is not cut after len(data) = 100 seconds)
+    assert split["B"]["r_peak_sample"].iloc[-1] == rpeaks["r_peak_sample"].iloc[-1]
+    assert len(split["B"]) == 50
+
+
+@pytest.mark.parametrize(("nat_beat", "nan_subphases"), [(30, ["A"]), (90, ["B"]), (0, ["A"]), (199, [])])
+def test_nat_in_r_peak_time_gives_nan_for_affected_subphase_only(nat_beat, nan_subphases):
+    rpeaks = _synthetic_rpeaks()
+    reference = _compute_subphases(_subphase_protocol({"S1": rpeaks}))
+    broken = rpeaks.copy()
+    broken.loc[nat_beat, "r_peak_time"] = pd.NaT
+    result = _compute_subphases(_subphase_protocol({"S1": broken}))
+    assert result.shape == reference.shape
+    for name in ["A", "B"]:
+        row = result.loc[("S1", "P", name)]
+        if name in nan_subphases:
+            assert row.isna().all()
+        else:
+            np.testing.assert_allclose(row.to_numpy(float), reference.loc[("S1", "P", name)].to_numpy(float))
+
+
+def test_nat_at_subphase_boundary_marks_both_neighbors_nan():
+    rpeaks = _synthetic_rpeaks()
+    rpeaks.loc[60, "r_peak_time"] = pd.NaT
+    result = _compute_subphases(_subphase_protocol({"S1": rpeaks}))
+    assert result.isna().all(axis=1).all()
+
+
+def test_non_increasing_r_peak_time_raises():
+    rpeaks = _synthetic_rpeaks()
+    swapped = rpeaks.copy()
+    swapped["r_peak_time"] = swapped["r_peak_time"].to_numpy()[::-1]
+    with pytest.raises(ValueError, match="increasing"):
+        _compute_subphases(_subphase_protocol({"S1": swapped}))
+    duplicate = rpeaks.copy()
+    duplicate.loc[11, "r_peak_time"] = duplicate.loc[10, "r_peak_time"]
+    with pytest.raises(ValueError, match="increasing"):
+        _compute_subphases(_subphase_protocol({"S1": duplicate}))
+
+
+def test_empty_recording_gives_nan_and_does_not_abort():
+    rpeaks = _synthetic_rpeaks()
+    empty = rpeaks.iloc[0:0]
+    assert len(empty) == 0
+    reference = _compute_subphases(_subphase_protocol({"S2": rpeaks}))
+    result = _compute_subphases(_subphase_protocol({"S1": empty, "S2": rpeaks}))
+    assert result.loc["S1"].isna().all(axis=None)
+    assert result.shape == (4, reference.shape[1])
+    pd.testing.assert_frame_equal(result.loc[["S2"]], reference)
+    # without subphases
+    protocol = _subphase_protocol({"S1": empty, "S2": rpeaks})
+    protocol.compute_hrv_results("plain", sampling_rate_hz=250, hrv_extraction_algo=TIME_ONLY)
+    assert protocol.hrv_results["plain"].loc[("S1", "P")].isna().all()
+    assert np.isfinite(protocol.hrv_results["plain"].loc[("S2", "P"), "HRV_MeanNN"])
+
+
+def test_empty_typed_pipeline_result_gives_nan():
+    from biopsykit.signals.ecg.event_extraction import RPeakExtractionNeurokit  # noqa: PLC0415
+
+    ecg = pd.DataFrame({"ecg": np.zeros(1)}, index=pd.date_range("2024-01-01", periods=1, freq="4ms", name="time"))
+    empty = RPeakExtractionNeurokit(handle_missing_events="ignore").extract(ecg=ecg, sampling_rate_hz=250).points_
+    assert len(empty) == 0
+    result = _compute_subphases(_subphase_protocol({"S1": empty}))
+    assert result.shape[0] == 2
+    assert result.isna().all(axis=None)
+
+
+def test_single_missing_phase_returns_full_nan_schema(protocol, rpeak_data):
+    protocol.compute_hrv_results("ref", sampling_rate_hz=FS)
+    expected_columns = protocol.hrv_results["ref"].columns
+    broken = rpeak_data["Vp01"]["Baseline"].astype({"r_peak_sample": float})
+    broken.loc[3, "r_peak_sample"] = np.nan
+    protocol.rpeak_data["Study"] = {"Vp01": {"Baseline": broken}}
+    protocol.compute_hrv_results("one", sampling_rate_hz=FS)
+    result = protocol.hrv_results["one"]
+    assert result.shape == (1, 36)
+    assert list(result.columns) == list(expected_columns)
+    assert result["HRV_MeanNN"].isna().all()  # no KeyError
 
 
 def test_split_into_subphases_requires_datetime_r_peak_time(protocol, rpeak_data):
@@ -264,25 +460,85 @@ def test_hrv_plots_no_legacy_calls(rpeak_data):
         rr_distribution_plot(corrected, FS)
 
 
-def test_hrv_plot_rr_values_are_derived_from_samples(rpeak_data):
+def test_rr_distribution_plot_bins_match_rr_intervals_from_samples(rpeak_data):
     rpeaks = rpeak_data["Vp01"]["Baseline"]
+    rri = np.diff(rpeaks["r_peak_sample"].to_numpy(float)) / FS * 1000
+    counts, edges = np.histogram(rri, bins=10)
     _, ax = rr_distribution_plot(rpeaks, FS)
-    heights = sum(p.get_height() for p in ax.patches)
-    assert heights == len(rpeaks) - 1
+    bars = sorted(ax.patches, key=lambda p: p.get_x())
+    np.testing.assert_allclose([p.get_height() for p in bars], counts)
+    np.testing.assert_allclose([p.get_x() for p in bars], edges[:-1])
+    np.testing.assert_allclose([p.get_x() + p.get_width() for p in bars], edges[1:])
 
 
-def test_hrv_plot_signature_has_no_ecg_processor(rpeak_data):
-    with pytest.raises(TypeError):
-        hrv_plot(rpeak_data["Vp01"]["Baseline"], FS, ecg_processor=object())  # type: ignore[call-arg]
+def test_poincare_plot_statistics_match_rr_intervals_from_samples(rpeak_data):
+    rpeaks = rpeak_data["Vp01"]["Baseline"]
+    rri = np.diff(rpeaks["r_peak_sample"].to_numpy(float)) / FS * 1000
+    sd1 = np.std(np.diff(rri), ddof=1) / np.sqrt(2)
+    sd2 = np.sqrt(2 * np.std(rri, ddof=1) ** 2 - sd1**2)
+    _, axs = hrv_poincare_plot(rpeaks, FS)
+    legend = [t.get_text() for t in axs[0].get_legend().get_texts()]
+    assert legend[0] == f"SD1: ${sd1:.3f} ms$"
+    assert legend[1] == f"SD2: ${sd2:.3f} ms$"
+
+
+def test_legacy_plot_usage_is_rejected_consistently(rpeak_data):
+    rpeaks = rpeak_data["Vp01"]["Baseline"]
+    legacy_processor = object.__new__(EcgProcessor)  # isinstance check only; avoids the constructor warning
+    plots = [hrv_plot, rr_distribution_plot, hrv_poincare_plot, hrv_frequency_plot]
+    for plot in plots:
+        with pytest.raises(TypeError, match="sampling_rate_hz"):
+            plot(legacy_processor, "Data")
+        with pytest.raises(TypeError, match="sampling_rate_hz"):
+            plot(rpeaks, 250, sampling_rate=500)
+        with pytest.raises(TypeError, match="sampling_rate_hz"):
+            plot(ecg_processor=legacy_processor, key="Data")
+    with pytest.raises(TypeError, match="sampling_rate_hz"):
+        hrv_plot(rpeaks, FS, ecg_processor=object())
+    assert plt.get_fignums() == []
 
 
 def test_hrv_plots_validate_input(rpeak_data):
     rpeaks = rpeak_data["Vp01"]["Baseline"]
     with pytest.raises(ValueError, match="legacy"):
         hrv_plot(rpeaks.rename(columns={"r_peak_sample": "R_Peak_Idx", "rr_interval_ms": "RR_Interval"}), FS)
-    with pytest.raises(ValueError, match="sampling_rate_hz"):
-        rr_distribution_plot(rpeaks, 0)
+    for bad in (0, np.timedelta64(250, "s"), 10**400):
+        with pytest.raises(ValueError, match="sampling_rate_hz"):
+            rr_distribution_plot(rpeaks, bad)
     with pytest.raises(ValueError, match="missing"):
         hrv_poincare_plot(rpeaks.astype({"r_peak_sample": float}).assign(r_peak_sample=np.nan), FS)
     with pytest.raises(InsufficientRPeaksError):
         hrv_frequency_plot(rpeaks.iloc[:3], FS)
+
+
+def test_non_positive_rr_intervals_raise(protocol, rpeak_data):
+    base = rpeak_data["Vp01"]["Baseline"]
+    protocol.compute_hrv_results("ref", sampling_rate_hz=FS)
+    for bad in (-1000.0, 0.0):
+        broken = base.assign(rr_interval_ms=np.where(base.index == 10, bad, base["rr_interval_ms"]))
+        _with_phase(protocol, broken)
+        with pytest.raises(ValueError, match="positive"):
+            protocol.compute_hrv_results("x", sampling_rate_hz=FS)
+        with pytest.raises(ValueError, match="positive"):
+            hrv_plot(broken, FS)
+    # a non-positive RR interval is irrelevant (and allowed) without correction
+    _with_phase(protocol, base.assign(rr_interval_ms=-1.0))
+    protocol.compute_hrv_results("nocorr", sampling_rate_hz=FS, hrv_r_peak_correction_algo=None)
+    assert np.isfinite(protocol.hrv_results["nocorr"].filter(regex="MeanNN|MeanHR").to_numpy(float)).all()
+
+
+def test_nan_rr_interval_gives_nan_not_error(protocol, rpeak_data):
+    base = rpeak_data["Vp01"]["Baseline"]
+    _with_phase(protocol, base.assign(rr_interval_ms=np.where(base.index == 10, np.nan, base["rr_interval_ms"])))
+    protocol.compute_hrv_results("x", sampling_rate_hz=FS)
+    assert protocol.hrv_results["x"].isna().all(axis=None)
+
+
+def test_complex_values_are_rejected(protocol, rpeak_data):
+    base = rpeak_data["Vp01"]["Baseline"]
+    for column in ("r_peak_sample", "rr_interval_ms"):
+        _with_phase(protocol, base.assign(**{column: base[column].astype(complex)}))
+        with pytest.raises(ValueError, match="real-valued"):
+            protocol.compute_hrv_results("x", sampling_rate_hz=FS)
+    with pytest.raises(ValidationError):
+        is_r_peak_result_dataframe(base.assign(r_peak_sample=base["r_peak_sample"] + 1j))

@@ -188,11 +188,15 @@
   is removed; all parameters after `dict_levels` are keyword-only. New required `sampling_rate_hz` (previously
   hidden default 256 Hz). Replace `hrv_params={"hrv_types": ...}` by `hrv_extraction_algo=HrvExtraction(hrv_types=...)`
   and `hrv_params={"correct_rpeaks": False}` by `hrv_r_peak_correction_algo=None`. The default HRV types change
-  from time + nonlinear to time + frequency and the result gains `HRV_MeanHR`: 76 columns become 36 (25
-  time-domain columns unchanged; the 51 nonlinear columns need `HrvExtraction("all")`; added: `HRV_MeanHR` and 10
-  frequency columns). For identical R-peaks the new and the old computation agree to numerical precision.
-  Phases with missing R-peak values give NaN; too few R-peaks raise `InsufficientRPeaksError`. Splitting into
-  subphases uses the datetime column `r_peak_time`.
+  from time + nonlinear to time + frequency and the result gains `HRV_MeanHR`. Time-domain columns are unchanged,
+  nonlinear columns (their number depends on the recording length) now need `HrvExtraction("all")`, and
+  `HRV_MeanHR` plus the frequency-domain columns are added. For identical R-peaks the new and the old computation
+  agree to numerical precision.
+  Phases (or subphases) with empty R-peaks or missing values give NaN in all columns of the configured HRV types;
+  non-empty phases with too few R-peaks raise `InsufficientRPeaksError`; non-positive RR intervals, complex or
+  infinite values, and non-increasing samples raise `ValueError`. Splitting into subphases uses the datetime column
+  `r_peak_time` (inclusive at both ends; a last subphase of duration 0 lasts until the last R-peak; a missing time
+  makes the neighboring subphases NaN; non-increasing times raise `ValueError`).
 - **Breaking** `biopsykit.signals.ecg.plotting`: `hrv_plot`, `rr_distribution_plot`, `hrv_poincare_plot`, and
   `hrv_frequency_plot` take R-peaks in the new schema (`r_peak_sample`; `hrv_plot` also `rr_interval_ms`) and the
   required `sampling_rate_hz` (was `sampling_rate`, default 256). `hrv_plot` no longer accepts `ecg_processor`,
