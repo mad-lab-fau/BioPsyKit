@@ -148,7 +148,7 @@ requires-dist = [
     { name = "jinja2", specifier = ">=3.1.2,<4" },
     { name = "joblib", specifier = ">=1.3,<2" },
     { name = "matplotlib", specifier = ">=3.9,<4" },
-    { name = "mne", marker = "extra == 'mne'", specifier = ">=1.2.1,<2" },
+    { name = "mne", marker = "extra == 'mne'", specifier = ">=1.10.0,<2" },
     { name = "neurokit2", specifier = ">=0.2.13,<0.3" },
     { name = "nilspodlib", specifier = ">=4.0.0" },
     { name = "numpy", specifier = ">=2,<3" },

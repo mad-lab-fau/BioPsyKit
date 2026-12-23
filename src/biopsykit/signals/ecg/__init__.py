@@ -8,10 +8,11 @@ from biopsykit.signals.ecg import (
     segmentation,
     transformation,
 )
-from biopsykit.signals.ecg._pipeline import EcgProcessingPipeline
+from biopsykit.signals.ecg._pipeline import EcgDatapoint, EcgProcessingPipeline
 from biopsykit.signals.ecg.ecg import EcgProcessor
 
 __all__ = [
+    "EcgDatapoint",
     "EcgProcessingPipeline",
     "EcgProcessor",
     "event_extraction",

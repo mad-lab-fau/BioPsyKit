@@ -77,22 +77,17 @@ def predictions_as_df(
         predictions as dataframe
 
     """
-    metric_summary = pipeline_permuter.metric_summary()
-    label_cols = ["true_labels", "predicted_labels"]
-    predictions = (
-        metric_summary[label_cols]
-        .explode(label_cols)
-        .sort_index()  # ensure lexsorted index to avoid PerformanceWarning
-        .loc[pipeline]
-    )
+    row = _pipeline_summary_row(pipeline_permuter.metric_summary(), pipeline)
+    positions = np.asarray(row["test_indices"], dtype=int)
+    predictions = pd.DataFrame({"true_labels": row["true_labels"], "predicted_labels": row["predicted_labels"]})
+    if len(predictions) != len(positions):
+        raise ValueError("Prediction rows do not match stored test indices.")
     if isinstance(data.index, pd.MultiIndex):
-        if index_col is None:
-            index_col = data.index.names[0]
-        index_vals = data.index.get_level_values(index_col)
+        index_vals = data.index.get_level_values(index_col or data.index.names[0])
     else:
         index_vals = data.index
-
-    predictions.index = index_vals
+    predictions.index = index_vals.take(positions)
+    predictions = predictions.iloc[np.argsort(positions, kind="stable")]
     if label_mapping:
         predictions = predictions.replace(label_mapping)
     return predictions
@@ -128,37 +123,34 @@ def predict_proba_from_estimator(
         dataframe with predictions as probabilities
 
     """
-    metric_summary = pipeline_permuter.metric_summary()
-    best_pipeline = pipeline_permuter.best_estimator_summary()
-    best_pipeline = best_pipeline.loc[pipeline].iloc[0].pipeline
-
-    test_indices = metric_summary.loc[pipeline]["test_indices_folds"]
-    test_indices_flat = list(metric_summary.loc[pipeline]["test_indices"])
-
+    row = _pipeline_summary_row(pipeline_permuter.metric_summary(), pipeline)
+    best = _pipeline_summary_row(pipeline_permuter.best_estimator_summary(), pipeline)
+    fitted_models = best["best_estimator"].pipeline
+    folds = row["test_indices_folds"]
     x, y, _, _ = prepare_df_sklearn(data, label_col=label_col, subject_col=subject_col, print_summary=False)
-
-    label_order = best_pipeline[0].classes_
-
-    predict_proba_results = []
-    predict_proba_labels = []
-
-    for i, test_idx in enumerate(test_indices):
-        test_idx_list = list(test_idx)
-        pipeline_fold = best_pipeline[i]
-        predict_proba_results.append(pipeline_fold.predict_proba(x[test_idx_list]))
-        predict_proba_labels.append(y[test_idx_list])
-
-    results_proba = pd.DataFrame(
-        np.concatenate(predict_proba_results),
-        columns=label_order,
-        index=data.index[test_indices_flat],
-    )
+    label_order = pd.Index(np.unique(y))
+    results = []
+    positions = []
+    for fold_indices, model in zip(folds, fitted_models, strict=True):
+        test_idx = np.asarray(fold_indices, dtype=int)
+        frame = pd.DataFrame(model.predict_proba(x[test_idx]), columns=model.classes_, index=data.index.take(test_idx))
+        results.append(frame.reindex(columns=label_order, fill_value=0.0))
+        positions.extend(test_idx)
+    results_proba = pd.concat(results).iloc[np.argsort(positions, kind="stable")]
     if column_names is not None:
         results_proba = results_proba.rename(columns=column_names)
-    results_proba = results_proba.sort_index()
     results_proba = results_proba.round(4)
 
     return results_proba
+
+
+def _pipeline_summary_row(summary: pd.DataFrame, pipeline: tuple[str]) -> pd.Series:
+    row = summary.loc[pipeline]
+    if isinstance(row, pd.DataFrame):
+        if len(row) != 1:
+            raise ValueError("Expected one summary row for the selected pipeline.")
+        row = row.iloc[0]
+    return row
 
 
 def _conf_matrix_from_proba_df(

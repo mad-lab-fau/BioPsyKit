@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+### New Features
+
+- `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
+  keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
+  (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
+  transition. The default `"raise"` keeps the previous `ValueError`.
+- `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
+  that receive too few R-peaks.
+
 ### Breaking changes
 
+- `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
+  `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
+  also catch it.
+- `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
+  call `sssq(data, language="german")` or `sssq_g(data)`. German score columns now use the `SSSQ_G_` prefix.
+  The German Worry subscale now includes item 23, which changes its calculated scores.
 - `biopsykit.signals.imu.static_moment_detection.find_static_moments`: Interval ends are now exclusive, matching slices
   `[start:end]`. Convert saved outputs from earlier versions by adding one to their `end` column.
 - `HeartbeatSegmentationNeurokit`: Fixed-length heartbeat ends are now exclusive, and padded, incomplete segments
@@ -20,12 +35,44 @@
 - `EcgProcessingPipeline`: Read the final annotated ECG from `ecg_processed_`. `ecg_clean_` now contains preprocessing
   output, and `rpeaks_hrv_` exposes the peaks used for HRV. Failed runs clear prior results.
   ([#67](https://github.com/mad-lab-fau/BioPsyKit/pull/67))
+- `biopsykit.signals.ecg`: Added the public structural `EcgDatapoint` protocol (`ecg`, `sampling_rate_hz`).
+  `EcgProcessingPipeline.run` previously used the first present attribute in the order `fs`, `sampling_rate`,
+  `sampling_rate_hz`, `sampling_rate_ecg`. It now checks `sampling_rate_hz`, `sampling_rate_hz_ecg` (BIOPAC/Fibion),
+  `sampling_rate_ecg`, `fs`, `sampling_rate` in that order, skipping missing and `None` values and ignoring other
+  stream rates. All supplied aliases must agree and contain real numbers representable as finite positive floats
+  (excluding booleans, dates and durations). Missing, invalid or conflicting ECG rates raise `EcgProcessingError`
+  before preprocessing. Remove or reconcile conflicting attributes and prefer `sampling_rate_hz` for ECG recordings.
 - `compute_sleep_endpoints()` supports variable epoch lengths and reports durations in minutes. Bed intervals and
   bouts now have exclusive ends. Add one epoch to legacy inclusive bed ends. `total_sleep_duration` spans first to
   last sleep, and sleep efficiency uses time in bed.
   ([#64](https://github.com/mad-lab-fau/BioPsyKit/pull/64))
 - For non-integer rate ratios, `downsample()` processes each channel along time axis 0 on the requested sampling
   grid. Rates must be finite and positive, and the output rate must not exceed the input rate.
+- `biopsykit.io.psg`: EDF header clocks and naive starts are interpreted as local times in the recording timezone
+  and converted to UTC. Ordinary EDF/EDF+ recordings retain their previous UTC and local datetime instants.
+  Genuinely timezone-aware inputs (including RawArray with a UTC measurement date) now yield corrected timestamps.
+  For EDF recordings, the Raw object's `info["meas_date"]` returned by `load_data_raw()` and `start_time_datetime`
+  now represent the corrected UTC instant. Ambiguous or nonexistent local EDF header clocks raise a `ValueError`.
+  Raw datetime indices change from timezone-naive to UTC-aware, and Unix timestamps from `int64` to `float64` with
+  subsecond resolution. Numeric sample indices are scaled by sampling rate. For datetime indices, elapsed time
+  requires a valid recording start or first timestamp; without either, the elapsed-time origin is undefined and the
+  input is invalid (`ValueError`), while missing time points elsewhere propagate as NaN for those samples only.
+  Epoch membership uses exact half-open 30-second intervals
+  from recording start; the first epoch could previously be longer (e.g., 32 seconds at 4 Hz).
+  Explicitly supplied mixed channel rates are rejected. MNE discards EDF start subseconds and resamples EDF channels
+  to a common rate. Timestamp-aligned analyses and epoch aggregations computed with earlier versions may need
+  recomputation.
+- `biopsykit.signals.ecg`: Too few R-peaks are invalid input. Outlier detectors, `RPeakOutlierDetectionChain`,
+  `RPeakOutlierCorrection`, `RPeakOutlierCorrectionHrvLipponen2019`, `HrvExtraction`, and `EcgProcessingPipeline`
+  now raise `InsufficientRPeaksError` (`"<Component> requires at least <N> R-peaks, got <M>."`) before computing,
+  instead of failing with `IndexError`, `ZeroDivisionError`, or NeuroKit errors. Minimum R-peaks: Berntson,
+  physiological, quality, RR-statistics, RR-difference detectors and Lipponen correction 2; correlation detector 4;
+  `RPeakOutlierCorrection` 3; `HrvExtraction` 2 (time), 4 (frequency, nonlinear); a chain the maximum of its
+  detectors; the pipeline the maximum of its configured steps (4 for the default pipeline). The pipeline checks
+  right after R-peak extraction; steps that run later (e.g., correction or HRV after outlier removal) raise the same
+  error (`RPeakOutlierCorrection` appends "(after outlier removal)" to the count) if too few peaks remain. No
+  partial results are published. Inputs with enough R-peaks are unchanged.
+  `RPeakExtractionNeurokit` still returns typed empty results.
 
 ### Bugfixes
 
@@ -36,8 +83,31 @@
   and reject distinct requested levels that collapse at that precision. Ignore unused categorical hue levels during
   grouping and reject explicit unobserved hue levels and temporal measurement dtypes with descriptive errors. Copy
   caller-provided statistics configuration before using it in boxplots.
+- `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
+  raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
+  traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
+  translated messages (regression with classification metrics, missing scoring metric) are unchanged.
+- `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
+  and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
+  `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
+  `handle_missing_events="warn"`/`"ignore"`. The `"warn"` policy emits a warning;
+  `"raise"` raises `EcgProcessingError` with the original cause. Previous results are cleared before each call.
+  Downstream components raise `InsufficientRPeaksError` for such empty results.
+- `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
+  list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
+  "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
+  duration when grouping by subject alone, restoring previously discarded samples for affected inputs.
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: Evaluate all parameter grids in one inner CV
+  search per pipeline combination, so they compete inside the inner CV and one `n_iter` budget applies per
+  combination and outer fold (not per grid). Candidates are built in pipeline step and user list order, so the candidate
+  order, and with an integer `random_state` the sampled parameters, no longer depend on Python's hash seed. Earlier
+  versions depended on it, so seeded results may differ from previous runs. Estimators with their own unseeded
+  randomness can still vary. Preserve caller configuration and limit cache cleanup to a temporary directory owned by the search.
 - Questionnaire totals and subscale sums now return `NaN` when all contributing items are missing. Genuine zero
   scores and sums for partially answered scales retain their previous behavior.
+- `biopsykit.io.fibion`: Fibion CSV loading works without the optional MNE backend. EDF loading imports it on demand
+  and names the correct `biopsykit[mne]` extra if it is missing. EDF file and folder paths accept strings as documented.
+- Align out-of-fold predictions by stored test positions and probability columns by the fitted model's class labels.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.
@@ -46,10 +116,31 @@
 - `biopsykit.saliva.standard_features`: With `keep_index=True`, the aggregated rows are now matched to the original index by
   their grouping keys. Before, they were assigned by position, which could swap values between subjects when grouping
   reordered the rows. A non-one-to-one mapping raises `DataFrameTransformationError`.
+- `biopsykit.saliva.auc`: A list of `saliva_type` values now forwards `compute_auc_post` to every analyte, so
+  `*_auc_i_post` is no longer missing. `compute_auc_post=True` without any sample time >= 0 raises a `ValueError`
+  instead of a cryptic `IndexError`. Infinite sample times raise a `ValueError` instead of silently giving infinite
+  values. Missing sample times (NaN) give NaN for the affected features; before, a NaN sample was silently dropped
+  from the post-stressor window, which gave 0.0 or a wrong `auc_i_post` (e.g. for times `[-10, 0, nan, 20]`). Shared
+  sample times with a NaN in the `time` column are now recognized as shared, so `auc_i_post` is no longer silently dropped.
+- `biopsykit.saliva.slope`: Infinite sample times raise a `ValueError`. Sample times must be strictly increasing
+  among the non-missing times.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
   statistics for empty inputs or subsets. Orientation means include every sample in each half-open interval.
+- `biopsykit.classification.model_selection.SklearnPipelinePermuter`: `parameter_combination_id` now identifies the
+  actual hyperparameters of a pipeline (int and float values and distinct closures are different candidates), not the
+  row position within each outer fold. Randomized searches that draw different candidates per fold no longer mix
+  parameters in `mean_pipeline_score_results()`. All raw draws stay in `pipeline_score_results()`, `.results` and the
+  csv export (new column `draw_position`); repeated draws are averaged within each outer fold before the mean/std over
+  folds, and the new column `("n_outer_folds", "count")` reports the distinct fold count.
+  `best_hyperparameter_pipeline()` only considers candidates with a finite score in every outer fold of their pipeline
+  (otherwise `ValueError`) and returns one averaged row per fold. `from_csv` re-identifies legacy exports from `params`
+  (parsed without `eval`, with the `param_*` text only as a fallback for unparsable rows, which is rejected if
+  different unparsed `params` share the same text) and makes the summaries raise a `ValueError` if the candidates are
+  ambiguous (cached results without `draw_position` are rejected the same way). `merge_permuter_instances` keeps all
+  raw draws and re-identifies the merged candidates (results of invalid merges lose `draw_position` and are rejected on
+  reload; legacy fitted pickles are recomputed from their stored searches). Grid-search results are unchanged; means, ranking and best pipeline of randomized searches may change.
 
 ### Changes
 
@@ -57,6 +148,10 @@
   list for a single feature. Previously, a single feature raised an error and multiple features returned a NumPy array.
   This also applies to the `saliva_multi_feature_boxplot` wrappers in `biopsykit.protocols.plotting` and `BaseProtocol`.
   Use `np.asarray(axs)` if NumPy array methods or attributes are needed. Caller-supplied axes are returned by identity.
+- `biopsykit.io.psg`: Missing starts permit relative time output. Load MNE only when reading EDF files and accept
+  string paths in `from_edf_file`.
+- `biopsykit.questionnaires`: Align the documented item ranges of PHQ-9, SCI, and nine other questionnaire scorers
+  with their existing input validators. Correct the SSSQ-G description, subscale definitions, and return documentation.
 - `biopsykit`: BioPsyKit keeps `requires-python = ">=3.10,<4.0"`. The upgraded stack has been tested on Python 3.10
   (NumPy 2.2) and Python 3.13 (NumPy 2.5); CI runs Python 3.10, 3.11, 3.12, and 3.13.
 - `biopsykit`: Upgrade to NumPy 2 and NeuroKit >=0.2.13 with compatible scientific/plotting floors (pandas >=2.2.2,
@@ -73,9 +168,19 @@
   groups; the `docs` and `notebooks` groups are opt-in. Update pytest, coverage, and Poe ranges, and remove unused
   `toml`, `memory_profiler`, `coverage-badge`, `sphinx_issues`, and `ipywidgets` development dependencies. Keep
   numpydoc available for tpcp's pytest plugin. Read the Docs installs the `docs` group from the lock file.
+- `biopsykit` (optional `mne` extra): Raise the minimum MNE version to 1.10.0 (`mne>=1.10.0,<2`). Older releases
+  do not work with the required NumPy 2 (MNE 1.2.1 calls the removed `np.in1d`), and MNE 1.8 and 1.9 cannot import
+  `mne.io` (and thus read EDF files) with SciPy >= 1.17, which removed `scipy.special.sph_harm`.
 
 ### Internal Changes
 
+- CI: Add a `test_minimum_versions` job that runs the test suite on Python 3.10 with all direct dependencies (including
+  extras and the `test` group) resolved to their lowest allowed versions (`uv run --isolated --resolution
+  lowest-direct`), so too-low lower bounds in `pyproject.toml` are caught. It does not modify `uv.lock`.
+- Tests: Rename the nose-style `setup` helper methods of test classes to `_setup`, because pytest 8.0 treats nose-style
+  `setup(self)` methods as errors. The tests already call them explicitly.
+- `biopsykit.io.psg`: The internal epoch IDs use the nullable `Int64` dtype. Missing time points give `<NA>`
+  instead of raising an error. A leading missing time without a recording start is invalid input (`ValueError`).
 - CI: Pin uv to 0.14.0 and use current `actions/checkout`, `astral-sh/setup-uv`, and `codecov/codecov-action`
   releases. Run tests on Python 3.10, 3.11, 3.12, and 3.13 (Codecov upload on 3.10 only), install with
   `uv sync --locked`, and cancel superseded runs.

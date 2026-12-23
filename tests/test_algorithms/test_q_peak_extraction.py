@@ -19,7 +19,7 @@ def does_not_raise():
 
 
 class TestQPeakExtractionNeurokitDwt:
-    def setup(self):
+    def _setup(self):
         # Sample ECG data
         self.ecg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_ecg.csv"), index_col=0)
         self.sampling_rate_hz = 1000
@@ -31,7 +31,7 @@ class TestQPeakExtractionNeurokitDwt:
         self.test_case = unittest.TestCase()
 
     def test_extract(self):
-        self.setup()
+        self._setup()
 
         self.extract_algo.extract(ecg=self.ecg_data, heartbeats=self.heartbeats, sampling_rate_hz=self.sampling_rate_hz)
 
@@ -41,7 +41,7 @@ class TestQPeakExtractionNeurokitDwt:
 
     # add regression test to check if the extracted q-peaks match with the saved reference
     def test_regression_extract_dataframe(self):
-        self.setup()
+        self._setup()
 
         ecg_data = self.ecg_data
         _assert_is_dtype(ecg_data, pd.DataFrame)
@@ -52,7 +52,7 @@ class TestQPeakExtractionNeurokitDwt:
         self._check_q_peaks_equal(reference_q_peaks, self.extract_algo.points_)
 
     def test_regression_extract_series(self):
-        self.setup()
+        self._setup()
 
         ecg_data = self.ecg_data.squeeze()
         _assert_is_dtype(ecg_data, pd.Series)
@@ -72,7 +72,7 @@ class TestQPeakExtractionNeurokitDwt:
 
 
 class TestQPeakExtractionVanLien2013:
-    def setup(self, time_interval_ms: int = 40):
+    def _setup(self, time_interval_ms: int = 40):
         # Sample ECG data
         self.ecg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_ecg.csv"), index_col=0)
         self.sampling_rate_hz = 1000
@@ -87,11 +87,11 @@ class TestQPeakExtractionVanLien2013:
         [34, 36, 38, 40],
     )
     def test_initialization(self, time_interval_ms):
-        self.setup(time_interval_ms)
+        self._setup(time_interval_ms)
         assert self.extract_algo.time_interval_ms == time_interval_ms
 
     def test_extract(self):
-        self.setup()
+        self._setup()
 
         self.extract_algo.extract(ecg=self.ecg_data, heartbeats=self.heartbeats, sampling_rate_hz=self.sampling_rate_hz)
 
@@ -104,7 +104,7 @@ class TestQPeakExtractionVanLien2013:
         [34, 36, 38, 40],
     )
     def test_regression_extract_dataframe(self, time_interval_ms):
-        self.setup(time_interval_ms)
+        self._setup(time_interval_ms)
 
         ecg_data = self.ecg_data
         _assert_is_dtype(ecg_data, pd.DataFrame)
@@ -118,7 +118,7 @@ class TestQPeakExtractionVanLien2013:
         [34, 36, 38, 40],
     )
     def test_regression_extract_series(self, time_interval_ms):
-        self.setup(time_interval_ms)
+        self._setup(time_interval_ms)
 
         ecg_data = self.ecg_data.squeeze()
         _assert_is_dtype(ecg_data, pd.Series)

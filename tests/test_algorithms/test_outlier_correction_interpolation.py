@@ -18,7 +18,7 @@ def does_not_raise():
 
 
 class TestOutlierCorrectionInterpolation:
-    def setup(self):
+    def _setup(self):
         # Sample ECG data
         self.ecg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_ecg.csv"), index_col=0)
         self.icg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_icg.csv"), index_col=0)
@@ -43,7 +43,7 @@ class TestOutlierCorrectionInterpolation:
         self.test_case = unittest.TestCase()
 
     def test_correct_outlier(self):
-        self.setup()
+        self._setup()
 
         self.outlier_algo.correct_outlier(
             b_points=self.b_points, c_points=self.c_points, sampling_rate_hz=self.sampling_rate_hz
@@ -58,7 +58,7 @@ class TestOutlierCorrectionInterpolation:
         [("middle")],
     )
     def test_regression_correct_outlier(self, outlier_type):
-        self.setup()
+        self._setup()
 
         if outlier_type == "middle":
             b_points = self._get_b_point_outlier_middle()
