@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import numpy as np
 import pandas as pd
 from typing_extensions import Self
@@ -15,9 +17,15 @@ class RPeakOutlierDetectionRRDiffIntervalStatistics(BaseRPeakOutlierDetection):
     z-score of the successive RR interval differences is outside certain multiple of the standard deviation, it is
     considered an outlier.
 
+    Requires at least 2 R-peaks (the z-score needs a standard deviation over at least two RR interval
+    differences). Fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+
     """
 
     rr_diff_statistics_threshold: float
+
+    _MIN_RPEAKS: ClassVar[int] = 2
 
     def __init__(self, rr_diff_statistics_threshold: float = 1.96) -> None:
         """Initialize new ``RPeakOutlierDetectionRRDiffIntervalStatistics`` algorithm instance.
@@ -39,6 +47,7 @@ class RPeakOutlierDetectionRRDiffIntervalStatistics(BaseRPeakOutlierDetection):
             )
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
+        self._assert_enough_rpeaks(rpeaks)
         self._assert_params()
         if not rpeaks.index.is_unique:
             raise ValidationError("R-peak heartbeat IDs must be unique.")

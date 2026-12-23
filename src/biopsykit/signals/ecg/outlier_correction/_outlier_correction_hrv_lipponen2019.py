@@ -3,6 +3,8 @@ import numpy as np
 import pandas as pd
 from tpcp import Algorithm
 
+from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+
 __all__ = ["RPeakOutlierCorrectionHrvLipponen2019"]
 
 
@@ -16,6 +18,9 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
         might **not** match with the previously detected R peaks anymore. Thus, R peaks resulting from this might not
         be used in combination with the raw ECG signal for further processing.
 
+
+    Requires at least 2 R-peaks (the algorithm classifies RR intervals). Fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     Attributes
     ----------
@@ -34,11 +39,16 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
 
     _action_methods = "correct_outlier"
 
+    _MIN_RPEAKS = 2
+
     points_: pd.DataFrame
 
     def __init__(self):
         """Initialize new ``RPeakOutlierCorrectionHrvLipponen2019`` algorithm instance."""
         super().__init__()
+
+    def _required_rpeaks(self) -> int:
+        return self._MIN_RPEAKS
 
     def correct_outlier(
         self,
@@ -57,6 +67,7 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
             The sampling rate of the ECG signal in Hz.
 
         """
+        _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
         # fill missing RR intervals with interpolated R Peak Locations
         rpeaks_corrected = (rpeaks["rr_interval_ms"].cumsum() * sampling_rate_hz / 1000).astype(int)
         rpeaks_corrected = np.append(

@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import neurokit2 as nk
 import pandas as pd
 from typing_extensions import Self
@@ -15,9 +17,15 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
     each heartbeat and the average. If the correlation coefficient is below a specified threshold, the heartbeat is
     considered an outlier.
 
+    Requires at least 4 R-peaks (heartbeat segmentation estimates the beat window from the heart rate, which
+    needs at least four peaks). Fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+
     """
 
     correlation_threshold: float
+
+    _MIN_RPEAKS: ClassVar[int] = 4
 
     def __init__(self, correlation_threshold: float = 0.3) -> None:
         """Initialize new ``RPeakOutlierDetectionCorrelation`` algorithm instance.
@@ -39,6 +47,7 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
             )
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:
+        self._assert_enough_rpeaks(rpeaks)
         self._assert_params()
 
         # signal outlier

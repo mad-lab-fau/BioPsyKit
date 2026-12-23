@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import pandas as pd
 from typing_extensions import Self
 
@@ -11,9 +13,14 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
 
     This class detects R-peak outliers based on the quality of the ECG signal.
 
+    Requires at least 1 R-peaks (one quality value per peak). Fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+
     """
 
     quality_threshold: float
+
+    _MIN_RPEAKS: ClassVar[int] = 1
 
     def __init__(self, quality_threshold: float = 0.4) -> None:
         """Initialize new ``RPeakOutlierDetectionQuality`` algorithm instance.
@@ -33,6 +40,7 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
             raise ValueError(f"quality_threshold must be a float between 0 and 1. Got {self.quality_threshold}.")
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
+        self._assert_enough_rpeaks(rpeaks)
         self._assert_params()
 
         # signal outlier

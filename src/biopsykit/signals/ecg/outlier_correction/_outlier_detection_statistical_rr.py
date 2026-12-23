@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import numpy as np
 import pandas as pd
 from typing_extensions import Self
@@ -13,10 +15,15 @@ class RPeakOutlierDetectionRRIntervalStatistics(BaseRPeakOutlierDetection):
     This class detects R-peak outliers based on statistical outlier of the RR intervals. If a RR interval is
     outside certain multiple of the standard deviation, it is considered an outlier.
 
+    Requires at least 2 R-peaks (the z-score needs a standard deviation over at least two RR intervals).
+    Fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
     """
 
     rr_statistics_threshold: float
+
+    _MIN_RPEAKS: ClassVar[int] = 2
 
     def __init__(self, rr_statistics_threshold: float = 2.576) -> None:
         """Initialize new ``RPeakOutlierDetectionRRIntervalStatistics`` algorithm instance.
@@ -38,6 +45,7 @@ class RPeakOutlierDetectionRRIntervalStatistics(BaseRPeakOutlierDetection):
             )
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
+        self._assert_enough_rpeaks(rpeaks)
         self._assert_params()
 
         # compute z-score of RR intervals

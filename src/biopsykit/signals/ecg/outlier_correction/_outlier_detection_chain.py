@@ -35,6 +35,9 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
 
     Examples
     --------
+    Requires as many R-peaks as the most demanding configured detector (0 for an empty chain); fewer R-peaks raise
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` before any detector runs.
+
     Configure a child with ``chain.set_params(detectors__physiological__hr_thresholds=(40, 180))``.
     Within an ECG pipeline the parameter path is
     ``outlier_detection_algo__detectors__physiological__hr_thresholds``.
@@ -61,6 +64,7 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
         self._validate_detectors()
         if not rpeaks.index.is_unique:
             raise ValueError("R-peak indices must be unique.")
+        self._assert_enough_rpeaks(rpeaks)
 
         masks = {}
         executed = []
@@ -76,6 +80,9 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
         self.points_ = self.outlier_masks_.any(axis=1).to_frame("is_outlier")
         self.detectors_ = executed
         return self
+
+    def _required_rpeaks(self) -> int:
+        return max((detector._required_rpeaks() for _, detector in self.detectors), default=0)
 
     def _validate_detectors(self) -> None:
         if not isinstance(self.detectors, Sequence) or isinstance(self.detectors, (str, bytes)):
