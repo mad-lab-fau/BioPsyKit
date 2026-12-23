@@ -152,7 +152,7 @@ def load_log_one_subject(
         with zipfile.ZipFile(path, "r") as zip_ref:
             export_folder = path.parent.joinpath(re.search(log_filename_pattern, path.name).group(1))
             export_folder.mkdir(exist_ok=True)
-            if overwrite_unzipped_logs or len(list(export_folder.glob("*"))) == 0:
+            if overwrite_unzipped_logs or len(_glob_files(export_folder, "*")) == 0:
                 zip_ref.extractall(export_folder)
                 # call recursively with newly exported folder
                 return log_folder_to_dataframe(export_folder)

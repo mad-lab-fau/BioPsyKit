@@ -1,6 +1,7 @@
 """Tests that macOS AppleDouble files (``._<name>``) next to real data files are ignored by the folder loaders."""
 
 import shutil
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -160,9 +161,46 @@ def test_fibion_only_appledouble_files_behaves_like_empty_folder(tmp_path):
         FibionDataset.from_folder(tmp_path)
 
 
-def test_sleep_analyzer_folder_ignores_appledouble_files(tmp_path):
+def test_sleep_analyzer_folder_consistency_with_appledouble_files(tmp_path):
+    # consistency test only: the glob pattern never matched ``._raw_...`` files, so this also passed before
     from biopsykit.io.sleep_analyzer import load_withings_sleep_analyzer_raw_folder
 
     _write_junk(tmp_path / "._raw_sleep-monitor_hr.csv")
     with pytest.raises(ValueError, match="No sleep analyzer raw files found"):
         load_withings_sleep_analyzer_raw_folder(tmp_path)
+
+
+def test_nilspod_synced_session_matches_nilspodlib_selection_and_order(tmp_path):
+    from nilspodlib import SyncedSession
+
+    folder = TEST_DATA / "nilspod" / "synced_sample_session"
+    session = SyncedSession.from_folder_path(folder, legacy_support="warn", tz="Europe/Berlin").align_to_syncregion()
+    expected = session.data_as_df(None, index="local_datetime", concat_df=True)
+    actual, _ = load_synced_session_nilspod(folder, legacy_support="warn", timezone="Europe/Berlin")
+    assert list(actual.columns) == list(expected.columns)
+    assert actual.iloc[0, 0] == expected.iloc[0, 0]
+    pd.testing.assert_frame_equal(actual, expected, check_names=False)
+
+
+def test_nilspod_synced_session_filter_pattern_semantics(tmp_path):
+    sub = tmp_path / "sub"
+    shutil.copytree(TEST_DATA / "nilspod" / "synced_sample_session", sub)
+    # recordings only in a subdirectory: the top-level check fails, even with a recursive pattern
+    with pytest.raises(ValueError, match="No NilsPod files found in directory"):
+        load_synced_session_nilspod(tmp_path, legacy_support="warn", filter_pattern="**/*.bin")
+    # valid top-level recordings, but the custom pattern matches nothing: pattern-specific error
+    with pytest.raises(ValueError, match=r'No files matching "no\*\.bin" where found in'):
+        load_synced_session_nilspod(sub, legacy_support="warn", filter_pattern="no*.bin")
+
+
+def test_carwatch_zip_with_export_folder_containing_only_appledouble_file(tmp_path):
+    csv = tmp_path / "logs_AB12C.csv"
+    _write_log_csv(csv)
+    with zipfile.ZipFile(tmp_path / "logs_AB12C.zip", "w") as zf:
+        zf.write(csv, "logs_AB12C.csv")
+    csv.unlink()
+    export_folder = tmp_path / "AB12C"
+    export_folder.mkdir()
+    _write_junk(export_folder / "._logs_AB12C.csv")
+    result = load_log_one_subject(tmp_path / "logs_AB12C.zip")
+    assert len(result) == 2

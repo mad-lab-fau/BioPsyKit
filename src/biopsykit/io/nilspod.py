@@ -161,7 +161,11 @@ def load_synced_session_nilspod(
         * "ignore": ignore the counter check result
 
     **kwargs
-        optional arguments passed to :func:`~nilspodlib.Session.from_folder_path`, such as:
+        optional arguments passed to :func:`~nilspodlib.Session.from_file_paths` (the files are selected like
+        :func:`~nilspodlib.Session.from_folder_path` does, but macOS AppleDouble files ``._*`` are ignored), such as:
+
+        filter_pattern : str, optional
+            glob pattern to select the files in the folder. Default: ``"*.bin"``
 
         legacy_support : {"error", "warn", "resolve"}, optional
             Flag indicating how to deal with older NilsPod firmware versions:
@@ -206,10 +210,15 @@ def load_synced_session_nilspod(
     # ensure pathlib
     folder_path = Path(folder_path)
 
-    # list the files here (instead of ``SyncedSession.from_folder_path``) to ignore macOS AppleDouble files
-    nilspod_files = _glob_files(folder_path, kwargs.pop("filter_pattern", "*.bin"))
-    if len(nilspod_files) == 0:
+    # replicate the file selection of ``SyncedSession.from_folder_path`` (same glob call and order), but ignore
+    # macOS AppleDouble files
+    if len(_glob_files(folder_path, "*.bin")) == 0:
         raise ValueError("No NilsPod files found in directory!")
+
+    filter_pattern = kwargs.pop("filter_pattern", "*.bin")
+    nilspod_files = _glob_files(folder_path, filter_pattern, sort=False)
+    if len(nilspod_files) == 0:
+        raise ValueError(f'No files matching "{filter_pattern}" where found in {folder_path}')
 
     kwargs.setdefault("tz", kwargs.pop("timezone", tz))
     session = SyncedSession.from_file_paths(nilspod_files, **kwargs)

@@ -10,7 +10,7 @@ from biopsykit.utils._datatype_validation_helper import _assert_file_extension
 from biopsykit.utils._types_internal import path_t
 
 
-def _glob_files(folder: path_t, pattern: str) -> list[Path]:
+def _glob_files(folder: path_t, pattern: str, *, sort: bool = True) -> list[Path]:
     """List sorted entries of a folder matching a glob pattern, ignoring macOS AppleDouble files.
 
     macOS writes companion files named ``._<name>`` (AppleDouble files) next to the real files on external drives.
@@ -23,14 +23,18 @@ def _glob_files(folder: path_t, pattern: str) -> list[Path]:
         folder to search in
     pattern : str
         glob pattern, passed to :meth:`~pathlib.Path.glob`
+    sort : bool, optional
+        ``True`` to sort the result, ``False`` to keep the order returned by :meth:`~pathlib.Path.glob`.
+        Default: ``True``
 
     Returns
     -------
     list of :class:`~pathlib.Path`
-        sorted list of matching paths whose name does not start with ``._``
+        list of matching paths whose name does not start with ``._``
 
     """
-    return sorted(p for p in Path(folder).glob(pattern) if not p.name.startswith("._"))
+    files = [p for p in Path(folder).glob(pattern) if not p.name.startswith("._")]
+    return sorted(files) if sort else files
 
 
 def mkdirs(dir_list: path_t | Sequence[path_t]) -> None:
