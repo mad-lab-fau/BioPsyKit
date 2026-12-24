@@ -296,6 +296,20 @@ class TestEcgPlots:
         _, ax = hr_distribution_plot(hr.dropna())
         assert len(ax.texts) == 0
 
+    def test_hr_plots_accept_object_backed_pd_na(self):
+        hr = pd.DataFrame(
+            {"heart_rate_bpm": [60.0, pd.NA, 62.0]},
+            index=pd.date_range("2020-01-01", periods=3, freq="s", name="time"),
+        )
+        assert hr["heart_rate_bpm"].dtype == object
+        fig, ax = hr_plot(hr)
+        np.testing.assert_allclose(ax.lines[0].get_ydata(orig=False), [60.0, np.nan, 62.0])
+        np.testing.assert_allclose(ax.lines[1].get_ydata()[0], 61.0)
+        plt.close(fig)
+        fig, ax = hr_distribution_plot(hr)
+        assert "missing" in " ".join(t.get_text() for t in ax.texts)
+        plt.close(fig)
+
     def test_cft_plot_with_missing_heart_rate_value(self):
         data = bp.example_data.get_mist_hr_example()["MIST3"].copy()
         data.iloc[len(data) // 2, 0] = np.nan
@@ -312,12 +326,16 @@ class TestEcgPlots:
         collections = {c.get_label(): c for c in axs[0].collections}
         displayed = np.sort(mpl.dates.date2num(ecg.index[original]))
         offsets = np.sort(collections["Outlier"].get_offsets()[:, 0])
-        np.testing.assert_allclose(offsets, displayed)
+        half_sample_days = 0.5 / fs / 86400
+        np.testing.assert_allclose(offsets, displayed, rtol=0, atol=half_sample_days)
         # R-peaks are the original detections without the outliers
         indicator = np.flatnonzero(ecg["r_peak_indicator"].to_numpy(dtype=float) == 1)
         expected_peaks = np.setdiff1d(indicator, original)
         np.testing.assert_allclose(
-            np.sort(collections["R Peaks"].get_offsets()[:, 0]), np.sort(mpl.dates.date2num(ecg.index[expected_peaks]))
+            np.sort(collections["R Peaks"].get_offsets()[:, 0]),
+            np.sort(mpl.dates.date2num(ecg.index[expected_peaks])),
+            rtol=0,
+            atol=half_sample_days,
         )
 
     def test_individual_beats_plot_rejects_fractional_and_out_of_bounds_positions(self, pipeline_result):

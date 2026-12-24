@@ -10,8 +10,6 @@
   transition. The default `"raise"` keeps the previous `ValueError`.
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
-- `biopsykit.io.ecg`: New `write_rpeak_phase_dict` and `load_rpeak_phase_dict` to save and reload R-peak dicts in the new
-  schema (Excel; `r_peak_time` keeps millisecond resolution).
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.

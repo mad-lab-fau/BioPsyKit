@@ -451,7 +451,7 @@ def hr_plot(
 
     hr_label = "Heart Rate" if n_missing == 0 else f"Heart Rate ({n_missing} of {len(heart_rate)} missing)"
     # missing values are shown as gaps in the trace
-    ax.plot(heart_rate["heart_rate_bpm"].astype("float64"), color=color, label=hr_label, linewidth=1.5, **kwargs)
+    ax.plot(_hr_values(heart_rate), color=color, label=hr_label, linewidth=1.5, **kwargs)
 
     if plot_mean:
         _hr_plot_plot_mean(heart_rate, mean_color, ax)
@@ -472,7 +472,7 @@ def hr_plot(
 
 
 def _hr_plot_plot_mean(heart_rate: pd.DataFrame, mean_color: str, ax: plt.Axes):
-    rate_mean = heart_rate["heart_rate_bpm"].astype("float64").mean()  # over the available values
+    rate_mean = _hr_values(heart_rate).mean()  # over the available values
     ax.axhline(
         y=rate_mean,
         label=f"Mean: {rate_mean:.1f} bpm",
@@ -509,6 +509,15 @@ def _hr_plot_style_axis(heart_rate: pd.DataFrame, ax: plt.Axes):
     ax.set_ylabel("Heart Rate [bpm]")
 
 
+def _hr_values(heart_rate: pd.DataFrame) -> pd.Series:
+    """Return the heart rate as float series (same index); nullable or object-backed missing values become NaN."""
+    return pd.Series(
+        heart_rate["heart_rate_bpm"].to_numpy(dtype=float, na_value=np.nan),
+        index=heart_rate.index,
+        name="heart_rate_bpm",
+    )
+
+
 def _assert_heart_rate_input(func_name: str, heart_rate: HeartRateDataFrame) -> int:
     """Validate a heart rate dataframe for plotting and return the number of missing values.
 
@@ -530,7 +539,7 @@ def _assert_heart_rate_input(func_name: str, heart_rate: HeartRateDataFrame) -> 
                 "biopsykit.utils.legacy_helper.legacy_convert_hr_data()."
             )
         raise ValueError(f"{func_name}(): 'heart_rate' is missing the required column 'heart_rate_bpm'.")
-    values = pd.Series(heart_rate["heart_rate_bpm"]).to_numpy(dtype=float, na_value=np.nan)
+    values = _hr_values(heart_rate).to_numpy()
     n_missing = int(np.isnan(values).sum())
     if n_missing == len(values):
         raise ValueError(
@@ -701,7 +710,7 @@ def hr_distribution_plot(heart_rate: pd.DataFrame, **kwargs) -> tuple[plt.Figure
         fig = ax.get_figure()
 
     # statistics over the available observations; missing observations are reported in the plot
-    hr = heart_rate["heart_rate_bpm"].astype("float64").dropna()
+    hr = _hr_values(heart_rate).dropna()
     ax = sns.histplot(hr, color=colors_all.tech, ax=ax, kde=True, legend=False)
 
     ax.set_title("Heart Rate Distribution")
