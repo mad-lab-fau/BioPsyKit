@@ -131,3 +131,12 @@ def test_untagged_regressor_with_label_target_raises_clear_error():
     with pytest.raises(ValueError, match="RegressorMixin") as exc_info:
         _run(x, y, _UntaggedRegressor(), {"est__offset": [0.0, 0.1]}, None)
     assert isinstance(exc_info.value.__cause__, ValueError)
+
+
+def test_mixed_classifier_and_regressor_best_estimators_raise():
+    # The param grid swaps the final step, so the best estimator is a classifier in some folds and a regressor in
+    # others. Confusion matrices could then not be assigned to the outer folds.
+    x, y = make_classification(n_samples=80, n_features=5, n_classes=3, n_informative=3, random_state=0)
+    param_dict = [{"est": [Ridge()]}, {"est": [LogisticRegression()], "est__C": [0.01, 1.0]}]
+    with pytest.raises(ValueError, match="mix of classifiers and regressors"):
+        _run(x, y, LogisticRegression(), param_dict, "neg_mean_squared_error", outer_cv=KFold(4))

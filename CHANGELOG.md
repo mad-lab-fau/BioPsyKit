@@ -246,7 +246,9 @@
   errors propagate; an estimator that predicts continuous values for a label target raises a `ValueError` that points
   to `RegressorMixin`. For regressors and non-label targets (continuous, multi-output), `conf_matrix` stays an empty
   list as before, and the per-fold "Cannot compute confusion matrix for regression tasks." warning (emitted for
-  integer regression targets) is removed. Classification results are unchanged.
+  integer regression targets) is removed. If the param grid swaps the final step so that the best estimators of the
+  outer folds are a mix of classifiers and regressors, a `ValueError` is raised instead of returning fewer
+  confusion matrices than folds. Classification results are unchanged.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under

@@ -133,6 +133,8 @@ def nested_cv_param_search(  # pylint:disable=invalid-name # pylint:disable=too-
             if hasattr(splitter, "random_state"):
                 splitter.random_state = deepcopy(random_state)
 
+    is_label_target = None
+    compute_conf_matrix = None
     for train, test in tqdm(list(outer_cv.split(X, y, groups)), desc="Outer CV"):
         cv_obj = _get_param_search_cv_object(pipeline, param_dict, inner_cv, scoring, hyper_search_params, **kwargs)
 
@@ -161,19 +163,31 @@ def nested_cv_param_search(  # pylint:disable=invalid-name # pylint:disable=too-
         results_dict["true_labels"].append(y_test)
         results_dict["cv_results"].append(cv_obj.cv_results_)
         results_dict["best_estimator"].append(cv_obj.best_estimator_)
-        if _confusion_matrix_defined(cv_obj.best_estimator_, y):
+        compute_conf_matrix, is_label_target = _check_conf_matrix_decision(
+            cv_obj.best_estimator_, y, compute_conf_matrix, is_label_target
+        )
+        if compute_conf_matrix:
             # Errors propagate, so that every outer fold has exactly one confusion matrix (see #135).
             results_dict["conf_matrix"].append(_confusion_matrix_one_fold(y_test, y_pred))
 
     return results_dict
 
 
-def _confusion_matrix_defined(estimator, y) -> bool:
-    # Decided from the estimator and the complete target (same result for every fold), not from error messages.
-    # Only checked after fitting, so invalid targets keep raising the estimator's own error during fitting.
-    if is_regressor(estimator):
-        return False
-    return type_of_target(y) in ("binary", "multiclass")
+def _check_conf_matrix_decision(estimator, y, compute_conf_matrix, is_label_target):
+    # Decided from the estimator type and the complete target, not from error messages. The target type is only
+    # determined after the first fit, so invalid targets keep raising the estimator's own error during fitting.
+    if is_label_target is None:
+        is_label_target = type_of_target(y) in ("binary", "multiclass")
+    fold_conf_matrix = is_label_target and not is_regressor(estimator)
+    if compute_conf_matrix is None:
+        return fold_conf_matrix, is_label_target
+    if fold_conf_matrix != compute_conf_matrix:
+        raise ValueError(
+            "The best estimators of the outer folds are a mix of classifiers and regressors, so the confusion "
+            "matrices cannot be assigned to the outer folds consistently. Use either only classifiers or only "
+            "regressors as final pipeline step in `param_dict`."
+        )
+    return compute_conf_matrix, is_label_target
 
 
 def _confusion_matrix_one_fold(y_test, y_pred):
