@@ -222,6 +222,53 @@ def test_plot_markers_match_splitting():
     assert split["End"].index[-1] == windows[-1][1]
 
 
+def _ensemble_plot(index, subphases):
+    import matplotlib  # noqa: PLC0415
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    from biopsykit.protocols.plotting import hr_ensemble_plot  # noqa: PLC0415
+
+    df = pd.DataFrame({"S1": np.arange(len(index), dtype=float), "S2": 1.0}, index=pd.Index(index, name="time"))
+    fig, ax = plt.subplots()
+    hr_ensemble_plot({"Phase": df}, subphases={"Phase": subphases}, ax=ax)
+    from matplotlib.collections import LineCollection  # noqa: PLC0415
+    from matplotlib.patches import Rectangle  # noqa: PLC0415
+
+    # axvspan rectangles have unit height in axes coordinates (the white header rectangle has height 0.1)
+    spans = sorted(
+        (float(p.get_x()), float(p.get_x() + p.get_width()))
+        for p in ax.patches
+        if isinstance(p, Rectangle) and p.get_height() == 1
+    )
+    vlines = [float(seg[0][0]) for c in ax.collections if isinstance(c, LineCollection) for seg in c.get_segments()]
+    plt.close(fig)
+    return spans, vlines
+
+
+def test_plot_markers_1hz_example_data():
+    index = np.arange(1.0, 110.0)
+    spans, vlines = _ensemble_plot(index, {"Start": 20, "Middle": 30, "End": 0})
+    assert spans == [(0.0, 20.0), (20.0, 50.0), (50.0, 109.0)]
+    assert vlines == [109.0]  # end of phase == number of rows at 1 Hz (unchanged)
+
+
+def test_plot_markers_use_seconds_for_non_1hz_data():
+    index = np.arange(1, 11) * 0.5  # 10 samples at 2 Hz, 0.5 ... 5.0 s
+    spans, vlines = _ensemble_plot(index, {"A": 1, "B": 0})
+    assert [s for s in spans if s[1] > 1 or s[0] == 0][-2:] == [(0.0, 1.0), (1.0, 5.0)]
+    assert vlines == [5.0]  # not the row count 10
+
+
+def test_plot_markers_never_negative_width():
+    index = np.arange(1, 11) * 0.5
+    spans, _ = _ensemble_plot(index, {"A": 6, "B": 0})
+    widths = [b - a for a, b in spans]
+    assert all(w >= 0 for w in widths)
+    assert (6.0, 6.0) in spans  # B has no samples: zero width at its start
+
+
 def test_per_beat_numeric_float_index_open_ended_keeps_trailing_beats():
     df = pd.DataFrame({"x": range(100)}, index=pd.Index(np.arange(100) * 1.2, name="time"))
     split = split_dict_into_subphases({"S": df}, {"A": 60, "B": 0})["S"]
@@ -238,3 +285,74 @@ def test_integer_seconds_index_named_time_is_accepted():
     filtered = pd.DataFrame({"x": range(100)}).query("x > 10")  # unnamed integer row index
     with pytest.raises(ValueError, match="time information"):
         split_dict_into_subphases({"S": filtered}, {"A": 20, "B": 0})
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "uint32", "uint64"])
+def test_unsigned_times_non_increasing_raise(dtype):
+    index = pd.Index(np.array([1, 3, 2], dtype=dtype), name="time")
+    df = pd.DataFrame({"hr": [70.0, 80.0, 90.0]}, index=index)
+    with pytest.raises(ValueError, match="strictly increasing"):
+        split_dict_into_subphases({"S": df}, {"A": 2, "B": 0})
+    with pytest.raises(ValueError, match="strictly increasing"):
+        get_subphase_durations(df, {"A": 2, "B": 0})
+    column = pd.DataFrame({"t": np.array([1, 3, 2], dtype=dtype), "hr": [70.0, 80.0, 90.0]})
+    with pytest.raises(ValueError, match="strictly increasing"):
+        split_dataframe_into_subphases(column, {"A": 2, "B": 0}, time_column="t")
+    # increasing unsigned times work
+    ok = pd.DataFrame({"hr": [70.0, 80.0, 90.0]}, index=pd.Index(np.array([1, 2, 3], dtype=dtype), name="time"))
+    split = split_dict_into_subphases({"S": ok}, {"A": 2, "B": 0})["S"]
+    assert list(split["A"]["hr"]) == [70.0, 80.0]
+    assert list(split["B"]["hr"]) == [90.0]
+
+
+@pytest.mark.parametrize("times", [[1.0, 3.0, 2.0], [1.0, 1.0, 2.0], [1.0, 2.0, np.inf], [1.0, -np.inf, 2.0]])
+def test_splitter_and_durations_validate_identically(times):
+    df = pd.DataFrame({"hr": [1.0, 2.0, 3.0]}, index=pd.Index(times, name="time"))
+    with pytest.raises(ValueError, match="strictly increasing|finite"):
+        split_dict_into_subphases({"S": df}, {"A": 1, "B": 0})
+    with pytest.raises(ValueError, match="strictly increasing|finite"):
+        get_subphase_durations(df, {"A": 1, "B": 0})
+
+
+def test_durations_all_times_missing_raise():
+    df = pd.DataFrame({"hr": [1.0, 2.0, 3.0]}, index=pd.Index([np.nan] * 3, name="time"))
+    with pytest.raises(ValueError, match="all times"):
+        get_subphase_durations(df, {"A": 1, "B": 0})
+    nat = pd.DataFrame({"hr": [1.0, 2.0]}, index=pd.DatetimeIndex([pd.NaT, START], name="time"))
+    with pytest.raises(ValueError, match="first sample"):
+        get_subphase_durations(nat, {"A": 1, "B": 0})
+    # fixed durations do not need times
+    assert get_subphase_durations(df, {"A": 1, "B": 2}) == [(0, 1), (1, 3)]
+
+
+def test_durations_exact_nanosecond_endpoint():
+    index = pd.DatetimeIndex([START, START + pd.Timedelta(seconds=1), START + pd.Timedelta(2000000001, unit="ns")])
+    df = pd.DataFrame({"hr": [1.0, 2.0, 3.0]}, index=index)
+    assert get_subphase_durations(df, {"A": 1, "B": 0})[-1] == (1, 2.000000001)
+
+
+def test_durations_end_never_before_start():
+    df = pd.DataFrame({"hr": [1.0, 2.0]}, index=pd.Index([0.5, 1.0], name="time"))
+    assert get_subphase_durations(df, {"A": 6, "B": 0}) == [(0, 6), (6, 6)]
+
+
+def test_returned_frames_are_independent():
+    df = _datetime_df(np.arange(10))
+    split = split_dataframe_into_subphases(df, {"A": 5, "B": 100})
+    assert split["B"] is not df
+    empty = split_dataframe_into_subphases(df.iloc[0:0], {"A": 5, "B": 0})
+    assert empty["A"] is not empty["B"]
+    mixed = split_dataframe_into_subphases(_datetime_df([0.0, 1.0]), {"A": (0, 5), "B": (50, 60)})
+    assert mixed["B"] is not split["B"]
+
+
+def test_mean_per_subject_does_not_mutate_returned_frames():
+    from biopsykit.utils.data_processing import mean_per_subject_dict  # noqa: PLC0415
+
+    df = _datetime_df(np.arange(30)).rename(columns={"heart_rate_bpm": "Vp01"})
+    split = split_dict_into_subphases({"Vp01": {"Phase": df}}, {"A": 10, "B": 0})
+    first = split["Vp01"]["Phase"]["A"]
+    assert first.columns.name is None
+    mean_per_subject_dict(split, ["subject", "phase", "subphase"], "heart_rate_bpm")
+    assert first.columns.name is None
+    assert df.columns.name is None

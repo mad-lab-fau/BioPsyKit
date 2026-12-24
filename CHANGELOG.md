@@ -20,12 +20,16 @@
   subphase boundaries as row positions (#129). Data without time information (neither `DatetimeIndex` nor numeric index
   named `time`/`time_s`/`time_sec`/`seconds`/`sec`/`t`) now raise a `ValueError` instead of being sliced by rows.
   Unnamed or differently named numeric indices (incl. `RangeIndex`) are rejected because they cannot be told apart from
-  row positions; pass the times via the new `time_column` of `split_dataframe_into_subphases`. `get_subphase_durations` takes an optional
-  `time_column`, never returns row counts, and raises a `ValueError` for an open-ended last subphase (duration 0) if
+  row positions; pass the times via the new `time_column` of `split_dataframe_into_subphases`. `get_subphase_durations` takes an
+  optional `time_column`, never returns row counts, and raises a `ValueError` for an open-ended last subphase (duration 0) if
   `data` has no time information. Boundary conventions are unchanged and differ between time types: numeric indices
   (seconds since the start of the phase, e.g. `resample_sec` output) are split half-open `(start, end]`, reproducing
-  the former results for 1 Hz data; `DatetimeIndex` and R-peak data are inclusive at both ends (a boundary sample
-  belongs to both subphases).
+  the former row-based results for 1 Hz data with index `1..N` (as returned by `resample_sec`); for a zero-based 1 Hz
+  index `0..N-1`, old `iloc[a:b]` was `[a, b)`, so results differ by one row at the boundaries (e.g., HR
+  `[70, 80, 90, 100]` at `0..3 s` with `{"A": 2, "B": 0}`: A/B were 75/95 bpm, now 80/100 bpm). `DatetimeIndex` and
+  R-peak data are inclusive at both ends (a boundary sample belongs to both subphases). Infinite and non-increasing
+  times raise a `ValueError` in the splitting and in `get_subphase_durations` alike; the end of an open-ended last
+  subphase is never before its start, and plot markers (`hr_ensemble_plot`) use seconds instead of row counts.
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
   `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
   also catch it.

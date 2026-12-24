@@ -447,8 +447,9 @@ def _hr_ensemble_plot_end_phase_annotation(ax: plt.Axes, data: pd.DataFrame, pha
     end_phase_line_style = kwargs.get("end_phase_line_style", _hr_ensemble_plot_params.get("end_phase_line_style"))
     end_phase_line_width = kwargs.get("end_phase_line_width", _hr_ensemble_plot_params.get("end_phase_line_width"))
 
+    end_time = _phase_end_time(data)
     ax.vlines(
-        x=len(data),
+        x=end_time,
         ymin=0,
         ymax=1,
         transform=ax.get_xaxis_transform(),
@@ -459,7 +460,7 @@ def _hr_ensemble_plot_end_phase_annotation(ax: plt.Axes, data: pd.DataFrame, pha
     )
     ax.annotate(
         text=end_phase_text.format(phase),
-        xy=(len(data), 0.85 - 0.075 * i),
+        xy=(end_time, 0.85 - 0.075 * i),
         xytext=(-5, 0),
         xycoords=ax.get_xaxis_transform(),
         textcoords="offset points",
@@ -468,6 +469,20 @@ def _hr_ensemble_plot_end_phase_annotation(ax: plt.Axes, data: pd.DataFrame, pha
         bbox={"facecolor": "#e0e0e0", "alpha": 0.7, "boxstyle": "round"},
         zorder=5,
     )
+
+
+def _ensemble_time_data(df: pd.DataFrame) -> pd.DataFrame:
+    """Return ``df`` with its index (the x-axis of the ensemble plot, in seconds) as explicit time index."""
+    return df.set_axis(pd.Index(df.index.to_numpy(), name="time"), axis=0)
+
+
+def _phase_end_time(df: pd.DataFrame) -> float:
+    """End of the phase on the x-axis (seconds), i.e., the last valid index value (not the number of rows)."""
+    index = pd.Series(df.index.to_numpy())
+    index = index[index.notna()]
+    if len(index) == 0:
+        raise ValueError("Cannot determine the end of the phase: all time values of the data are missing.")
+    return index.iloc[-1]
 
 
 def _hr_ensemble_plot_subphase_vspans(
@@ -485,7 +500,7 @@ def _hr_ensemble_plot_subphase_vspans(
         dictionary with phases (keys) and subphases (values - dict with subphase names and subphase durations)
 
     """
-    subphase_times = [get_subphase_durations(df, subphases[phase]) for phase, df in data.items()]
+    subphase_times = [get_subphase_durations(_ensemble_time_data(df), subphases[phase]) for phase, df in data.items()]
     subphase_times = np.array(subphase_times)
     subphase_times = np.max(subphase_times, axis=0)
 

@@ -563,9 +563,25 @@ def _get_time_values(data: pd.DataFrame | pd.Series, time_column: str | None = N
         return pd.Series(index.to_numpy(), index=range(len(index)))
     raise ValueError(
         "Splitting into subphases requires time information: a DatetimeIndex, a numeric index named after time in "
-        f"seconds ({sorted(_TIME_INDEX_NAMES)}) or a time column, got index of type {type(index).__name__} with name "
-        f"{index.name!r}. Subphase boundaries are times in seconds, not row positions."
+        f"seconds ({sorted(_TIME_INDEX_NAMES)}) or a time column (use split_dataframe_into_subphases(..., "
+        f"time_column=...)), got index of type {type(index).__name__} with name {index.name!r}. Subphase boundaries "
+        "are times in seconds, not row positions."
     )
+
+
+def _validate_times(times: pd.Series) -> np.ndarray:
+    """Validate the times that determine subphase boundaries and return the mask of valid (non-missing) times.
+
+    Times must be finite and strictly increasing (ignoring missing times). Adjacent times are compared directly
+    (no subtraction), so unsigned integer times cannot wrap around.
+    """
+    valid = times.notna().to_numpy()
+    values = times.to_numpy()[valid]
+    if not pd.api.types.is_datetime64_any_dtype(times) and np.isinf(values.astype(float)).any():
+        raise ValueError("Times must be finite to split data into subphases.")
+    if (values[1:] <= values[:-1]).any():
+        raise ValueError("Times must be strictly increasing to split data into subphases.")
+    return valid
 
 
 def split_dataframe_into_subphases(
@@ -579,6 +595,8 @@ def split_dataframe_into_subphases(
     (``time``, ``time_s``, ``time_sec``, ``seconds``, ``sec`` or ``t``, case-insensitive, as set by
     :func:`~biopsykit.utils.data_processing.resample_sec`) and it is not a :class:`~pandas.RangeIndex`. Otherwise (e.g.,
     unnamed integer indices resulting from ``reset_index()`` or filtering) pass the times via ``time_column``.
+    The name is only a safeguard against row positions: the caller remains responsible for the values being seconds
+    (e.g., an integer index named ``t`` holding sample numbers would be accepted).
     The subphase boundaries (in seconds, see
     :func:`~biopsykit.utils.data_processing.get_subphase_durations`) are relative to the first timestamp for
     datetime times and relative to 0 for numeric times.
@@ -589,7 +607,8 @@ def split_dataframe_into_subphases(
     the last valid timestamp. Samples are never dropped because of missing *values* (NaN). Rules for invalid and missing
     *times*:
 
-    * non-increasing (including duplicate) times raise a ``ValueError``
+    * infinite and non-increasing (including duplicate) times raise a ``ValueError`` (checked by direct comparison, also
+      for unsigned integer times)
     * a sample with missing time (NaT/NaN) cannot be assigned to a subphase with certainty. It is attributed to the
       subphases of its neighboring valid samples, which become empty. All other subphases are unchanged
     * if the time of the *first* sample is missing (datetime times only), the origin of all subphase times is unknown
@@ -619,20 +638,21 @@ def split_dataframe_into_subphases(
     """
     names = list(subphases.keys())
     if len(data) == 0:
-        return dict.fromkeys(names, data.iloc[0:0])
+        return {name: data.iloc[0:0].copy() for name in names}
     times = _get_time_values(data, time_column)
     is_datetime = pd.api.types.is_datetime64_any_dtype(times)
-    valid = times.notna().to_numpy()
-    empty = dict.fromkeys(names, data.iloc[0:0])
+    valid = _validate_times(times)
+
+    def empty():
+        return {name: data.iloc[0:0].copy() for name in names}
+
     if not valid.any():
-        return empty
-    if not (times[valid].diff().iloc[1:] > (pd.Timedelta(0) if is_datetime else 0)).all():
-        raise ValueError("Times must be strictly increasing to split data into subphases.")
+        return empty()
 
     if is_datetime:
         if not valid[0]:
             # the origin of all subphase times (first timestamp) is unknown: never shift the boundaries
-            return empty
+            return empty()
         origin = times.iloc[0]
         to_time = lambda sec: origin + pd.Timedelta(seconds=sec)  # noqa: E731
     else:
@@ -653,7 +673,7 @@ def split_dataframe_into_subphases(
         # an open-ended last subphase lasts until the last valid time (inclusive, no float round-trip)
         in_window &= (times <= last_valid_time) if end is None else (times <= to_time(end))
         affected = any(in_window.iloc[neighbors].any() for neighbors in invalid_neighbors)
-        result[name] = data.iloc[0:0] if affected else data[in_window.to_numpy()]
+        result[name] = data.iloc[0:0].copy() if affected else data[in_window.to_numpy()].copy()
     return result
 
 
@@ -676,8 +696,9 @@ def get_subphase_durations(
         The end of this subphase is then the time (in seconds, see below) of the last valid sample of ``data``.
         For this, ``data`` needs time information (:class:`~pandas.DatetimeIndex` or numeric index named as time in
         seconds, or ``time_column``), otherwise a ``ValueError`` is raised. Row counts are never used.
-        The returned boundaries are the same for datetime and numeric times; only the splitting convention at the
-        boundaries differs (datetime: inclusive at both ends, numeric: half-open ``(start, end]``, see
+        If the data end before the start of the last subphase, this subphase has zero width at its start (never
+        negative). The returned boundaries are the same for datetime and numeric times; only the splitting convention
+        at the boundaries differs (datetime: inclusive at both ends, numeric: half-open ``(start, end]``, see
         :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`).
 
     Parameters
@@ -700,7 +721,8 @@ def get_subphase_durations(
     Raises
     ------
     ValueError
-        if the duration of the last subphase is 0 and ``data`` has no time information
+        if the duration of the last subphase is 0 and ``data`` has no time information, no valid (all times
+        missing, first datetime missing) or invalid (infinite, not strictly increasing) times
 
     Examples
     --------
@@ -716,14 +738,22 @@ def get_subphase_durations(
         return windows
     # open-ended last subphase: end is the last valid time of the data in seconds
     times = _get_time_values(data, time_column)
-    valid_times = times[times.notna()]
-    if len(valid_times) == 0:
-        end = windows[-1][0]
-    elif pd.api.types.is_datetime64_any_dtype(valid_times):
-        end = (valid_times.iloc[-1] - times.iloc[0]).total_seconds() if pd.notna(times.iloc[0]) else windows[-1][0]
+    valid = _validate_times(times)
+    if not valid.any():
+        raise ValueError("Cannot determine the end of the last subphase: all times of the data are missing.")
+    last_valid_time = times[valid].iloc[-1]
+    if pd.api.types.is_datetime64_any_dtype(times):
+        if not valid[0]:
+            raise ValueError(
+                "Cannot determine the end of the last subphase: the time of the first sample (origin of the "
+                "subphase times) is missing."
+            )
+        # exact integer nanoseconds, no truncation to microseconds
+        end = (last_valid_time - times.iloc[0]).value / 1e9
     else:
-        end = float(valid_times.iloc[-1])
-    return [*windows[:-1], (windows[-1][0], end)]
+        end = float(last_valid_time)
+    # if the data end before the start of the last subphase, it has no samples: zero width at its start
+    return [*windows[:-1], (windows[-1][0], max(end, windows[-1][0]))]
 
 
 def add_subject_conditions(
@@ -835,10 +865,11 @@ def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], para
             key_len = 1 if isinstance(key, str | int) else len(key)
             result_data[key] = mean_per_subject_dict(value, dict_levels[key_len:], param_name)
         else:
-            value.columns.name = "subject"
+            # do not modify the input (its column index may be shared with previously returned frames)
+            value_subject = value.rename_axis(columns="subject")
             if len(value.columns) == 1:
                 one_col_df = True
-            df = pd.DataFrame(value.mean(axis=0), columns=[param_name])
+            df = pd.DataFrame(value_subject.mean(axis=0), columns=[param_name])
             result_data[key] = df
 
     key_lengths = list({1 if isinstance(k, str | int) else len(k) for k in result_data})
