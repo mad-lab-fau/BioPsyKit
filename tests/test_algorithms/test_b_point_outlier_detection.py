@@ -5,6 +5,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import median_abs_deviation
 
 from biopsykit.signals.icg.outlier_correction import (
     BaseBPointOutlierCorrection,
@@ -43,10 +44,21 @@ class TestDetectBPointOutlier:
     def test_empty(self):
         assert _detect(np.array([], dtype=float)) == []
 
+    def test_threshold_uses_scaled_mad(self):
+        # median 0, MAD 1 => scaled MAD 1.4826 and threshold 3 * 1.4826 = 4.4478 (Forouzanfar et al., 2018);
+        # deviations of 3.5 would be outliers with the unscaled MAD
+        assert _detect([0.0, 0.0, 1.0, -1.0, 3.5, -3.5, 0.0]) == []
+        assert _detect([0.0, 0.0, 1.0, -1.0, 4.4, -4.4, 0.0]) == []
+        assert _detect([0.0, 0.0, 1.0, -1.0, 4.5, -4.5, 0.0]) == [4, 5]
+
     def test_threshold_is_strict(self):
-        # median 0, MAD 1 => threshold 3; deviations of exactly 3 are no outliers
-        assert _detect([0.0, 0.0, 1.0, -1.0, 3.0, -3.0, 0.0]) == []
-        assert _detect([0.0, 0.0, 1.0, -1.0, 3.5, -3.5, 0.0]) == [4, 5]
+        values = np.array([-2.0, -1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0])
+        threshold = 3 * median_abs_deviation(values, scale="normal")
+        # a deviation of exactly the threshold (that does not change median and MAD) is no outlier
+        values_at_threshold = np.append(values, [threshold, -threshold])
+        assert median_abs_deviation(values_at_threshold, scale="normal") == median_abs_deviation(values, scale="normal")
+        assert _detect(values_at_threshold) == []
+        assert _detect(np.append(values, [np.nextafter(threshold, np.inf), -threshold])) == [9]
 
     def test_zero_mad(self):
         # at least half of the values equal the median => every deviating value is an outlier
@@ -104,8 +116,8 @@ class TestSyntheticOutlierCorrection:
     )
     def test_extreme_is_corrected(self, algo_cls, shift, missing):
         b_points, c_points = _synthetic_points(shift, missing)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             result = (
                 algo_cls()
                 .correct_outlier(b_points=b_points, c_points=c_points, sampling_rate_hz=SAMPLING_RATE_HZ)
@@ -116,10 +128,11 @@ class TestSyntheticOutlierCorrection:
         # nothing is dropped: missing B-points are imputed and all B-points end up close to the clean series
         assert result["b_point_sample"].notna().all()
         deviation = (result["b_point_sample"].astype(float) - B_POINTS_CLEAN).abs()
-        assert deviation[20] <= 5
-        assert deviation.max() <= 6
-        for beat in missing:
-            assert deviation[beat] <= 3
+        assert deviation.max() <= 4
+        # only the shifted and the missing B-points are changed
+        changed = result.index[(result["b_point_sample"] != b_points["b_point_sample"]).fillna(True)].tolist()
+        assert changed == sorted([*shift, *missing])
+        assert not [w for w in caught if "did not converge" in str(w.message)]
 
     def test_clean_series_is_unchanged(self, algo_cls):
         b_points, c_points = _synthetic_points({})
@@ -127,3 +140,25 @@ class TestSyntheticOutlierCorrection:
             algo_cls().correct_outlier(b_points=b_points, c_points=c_points, sampling_rate_hz=SAMPLING_RATE_HZ).points_
         )
         np.testing.assert_array_equal(result["b_point_sample"].to_numpy(dtype=float), B_POINTS_CLEAN)
+
+    def test_warns_if_not_converged(self, algo_cls, monkeypatch):
+        b_points, c_points = _synthetic_points({20: 40})
+        max_cycles = {OutlierCorrectionLinearInterpolation: 199, OutlierCorrectionForouzanfar2018: 29}[algo_cls]
+
+        def _always_outlier(stationary_data):
+            return pd.DataFrame({"outliers": True}, index=stationary_data.index[[20]])
+
+        monkeypatch.setattr(algo_cls, "detect_b_point_outlier", staticmethod(_always_outlier))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="(?!.*did not converge)")
+            with pytest.warns(
+                UserWarning,
+                match=rf"did not converge: stopped after {max_cycles} correction cycles with 1 outlier\(s\) still "
+                r"detected \(heartbeats: \[20\]\)",
+            ):
+                result = (
+                    algo_cls()
+                    .correct_outlier(b_points=b_points, c_points=c_points, sampling_rate_hz=SAMPLING_RATE_HZ)
+                    .points_
+                )
+        assert result["b_point_sample"].notna().all()

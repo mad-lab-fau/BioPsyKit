@@ -47,9 +47,13 @@ class BaseBPointOutlierCorrection(Algorithm):
     def detect_b_point_outlier(stationary_data: pd.DataFrame) -> pd.DataFrame:
         """Detect outliers in stationary B-Point data.
 
-        Outliers are detected based on the median absolute deviation (MAD) of the stationary data, following
-        Forouzanfar et al. (2018): a B-point is considered an outlier if its absolute deviation from the median is
-        greater than 3 times the MAD, i.e., if it occurs too early *or* too late compared to the other B-points.
+        Outliers are detected based on the scaled median absolute deviation (MAD) of the stationary data, following
+        Forouzanfar et al. (2018): "The outliers were detected as those points that were three times of the scaled
+        median absolute deviation (MAD) away from the median", i.e., B-points that "occur too early or too late compared
+        to the rest of the data points". A B-point is an outlier if its absolute deviation from the median is greater
+        than ``3 * 1.4826 * MAD``. The scaled MAD (MAD multiplied by ``1 / Phi^-1(3/4) ~ 1.4826``, computed with
+        :func:`scipy.stats.median_abs_deviation` and ``scale="normal"``) is a consistent estimator of the standard
+        deviation for normally distributed data and corresponds to the default of MATLAB's ``isoutlier``.
 
         Missing values are handled as follows:
 
@@ -76,6 +80,20 @@ class BaseBPointOutlierCorrection(Algorithm):
         ValueError
             If the stationary data contain infinite values
 
+        Notes
+        -----
+        As in the published method, the baseline that is subtracted to stationarize the B-point data is computed from
+        all B-points, including the outliers. A large outlier therefore also shifts the baseline (and thus the
+        stationarized values) of its neighboring heartbeats, so that neighbors of a large outlier can be flagged and
+        over-corrected as well.
+
+        References
+        ----------
+        Forouzanfar, M., Baker, F. C., De Zambotti, M., McCall, C., Giovangrandi, L., & Kovacs, G. T. A. (2018).
+        Toward a better noninvasive assessment of preejection period: A novel automatic algorithm for B-point detection
+        and correction on thoracic impedance cardiogram. Psychophysiology, 55(8), e13072.
+        https://doi.org/10.1111/psyp.13072
+
         """
         values = stationary_data["statio_data"].to_numpy(dtype=float, na_value=np.nan)
         if np.isinf(values).any():
@@ -90,7 +108,7 @@ class BaseBPointOutlierCorrection(Algorithm):
         finite_values = values[~is_missing]
         if finite_values.size > 0:
             median = np.median(finite_values)
-            median_abs_dev = median_abs_deviation(finite_values)
+            median_abs_dev = median_abs_deviation(finite_values, scale="normal")
             is_outlier[~is_missing] = np.abs(finite_values - median) > (3 * median_abs_dev)
 
         outliers = pd.DataFrame({"outliers": is_outlier}, index=stationary_data.index)

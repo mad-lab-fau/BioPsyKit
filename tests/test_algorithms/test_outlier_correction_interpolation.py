@@ -72,8 +72,8 @@ class TestOutlierCorrectionInterpolation:
         corrected_beats = (self.b_points - self.outlier_algo.points_)["b_point_sample"] != 0
         corrected_beats = self.b_points.index[corrected_beats]
 
-        # symmetric MAD thresholding (#95) also corrects B-points that occur too late
-        self.test_case.assertListEqual(corrected_beats.tolist(), [1, 3, 5, 6, 7, 8, 9])
+        # symmetric thresholding with the scaled MAD (#95, Forouzanfar et al., 2018)
+        self.test_case.assertListEqual(corrected_beats.tolist(), [1, 3, 5, 6, 8])
 
         reference_corrected_beats = self._get_regression_reference()
         self._check_b_point_equal(reference_corrected_beats, self.outlier_algo.points_)

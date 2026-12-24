@@ -68,6 +68,11 @@ class OutlierCorrectionForouzanfar2018(BaseBPointOutlierCorrection):
         -------
             self
 
+        Warns
+        -----
+        UserWarning
+            If outliers are still detected after the maximum number of correction cycles (29)
+
         """
         verbose = kwargs.get("verbose", False)
         is_b_point_dataframe(b_points)
@@ -94,6 +99,12 @@ class OutlierCorrectionForouzanfar2018(BaseBPointOutlierCorrection):
         # Perform the outlier correction until no more outliers are detected
         while len(outliers) > 0:
             if counter >= 30:
+                warnings.warn(
+                    f"OutlierCorrectionForouzanfar2018 did not converge: stopped after {counter - 1} correction cycles "
+                    f"with {len(outliers)} outlier(s) still detected (heartbeats: {outliers.index.tolist()}).",
+                    UserWarning,
+                    stacklevel=2,
+                )
                 break
             corrected_b_points = self._correct_outlier_autoregression(
                 b_points, c_points, stationary_data, outliers, stationary_data["baseline"], sampling_rate_hz, **kwargs
