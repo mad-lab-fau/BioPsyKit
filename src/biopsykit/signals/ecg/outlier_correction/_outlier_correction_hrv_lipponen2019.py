@@ -19,6 +19,9 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
         be used in combination with the raw ECG signal for further processing.
 
 
+    The R-peak positions are reconstructed from the first R-peak and the cumulative ``rr_interval_ms`` and rounded to
+    the nearest sample (so that regular rhythms keep their sample positions) before the correction is applied.
+
     Requires at least 2 R-peaks (contract minimum; RR intervals need two peaks). Fewer R-peaks
     raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
@@ -68,8 +71,9 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
 
         """
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
-        # fill missing RR intervals with interpolated R Peak Locations
-        rpeaks_corrected = (rpeaks["rr_interval_ms"].cumsum() * sampling_rate_hz / 1000).astype(int)
+        # fill missing RR intervals with interpolated R Peak Locations. Round to the nearest sample: truncating would
+        # move a peak by one sample whenever floating-point error leaves the cumulative sum slightly below an integer.
+        rpeaks_corrected = np.rint(rpeaks["rr_interval_ms"].cumsum() * sampling_rate_hz / 1000).astype(int)
         rpeaks_corrected = np.append(
             rpeaks["r_peak_sample"].iloc[0], rpeaks_corrected.iloc[:-1] + rpeaks["r_peak_sample"].iloc[0]
         )
