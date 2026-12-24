@@ -79,14 +79,13 @@ class RspProcessor(_BaseProcessor):
 
         Examples
         --------
-        >>> from biopsykit.signals.ecg import EcgProcessor
-        >>> # initialize EcgProcessor instance
-        >>> ecg_processor = EcgProcessor(...)
-
-        >>> # Extract respiration signal estimated from ECG using the 'peak_trough_diff' method
-        >>> rsp_signal = ecg_processor.ecg_estimate_rsp(ecg_processor, key="Data", edr_type='peak_trough_diff')
+        >>> import neurokit2 as nk
+        >>> from biopsykit.signals.rsp import RspProcessor
+        >>> # ``pipeline`` is an EcgProcessingPipeline that was run on an ECG recording with `sampling_rate_hz`
+        >>> # Extract respiration signal estimated from ECG (ECG-derived respiration, EDR) using NeuroKit2
+        >>> rsp_signal = nk.ecg_rsp(pipeline.ecg_processed_["heart_rate_bpm"], sampling_rate=sampling_rate_hz)
         >>> # Compute respiration rate from respiration signal
-        >>> rsp_rate = ecg_processor.rsp_compute_rate(rsp_signal)
+        >>> rsp_rate = RspProcessor.rsp_compute_rate(rsp_signal, sampling_rate=sampling_rate_hz)
 
         """
         # find peaks: minimal distance between peaks: 1 seconds

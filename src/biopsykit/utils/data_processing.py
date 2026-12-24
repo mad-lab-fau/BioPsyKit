@@ -719,7 +719,7 @@ def mean_se_per_phase(data: pd.DataFrame) -> MeanSeDataFrame:
     group_cols = list(data.index.names)
     group_cols.remove("subject")
 
-    data = data.groupby(group_cols, sort=False).agg([np.mean, se])
+    data = data.groupby(group_cols, sort=False).agg(["mean", se])
     is_mean_se_dataframe(data)
 
     return _MeanSeDataFrame(data)

@@ -73,6 +73,7 @@ def test_nilspod_only_appledouble_files_behaves_like_empty_folder(tmp_path, load
         loader(tmp_path, legacy_support="warn")
 
 
+@pytest.mark.filterwarnings("ignore:The heart rate file.*:FutureWarning")
 def test_hr_subject_folder_ignores_appledouble_files(tmp_path):
     folder = tmp_path / "hr"
     shutil.copytree(TEST_DATA / "load_hr_subject_dict_folder", folder)
@@ -86,6 +87,7 @@ def test_hr_subject_folder_ignores_appledouble_files(tmp_path):
     assert list(actual) == list(expected)
 
 
+@pytest.mark.filterwarnings("ignore:The heart rate file.*:FutureWarning")
 def test_hr_subject_folder_only_appledouble_files_behaves_like_empty_folder(tmp_path):
     _write_junk(tmp_path / "._hr_result_Vp01.xlsx")
     with pytest.raises(FileNotFoundError):
@@ -94,8 +96,8 @@ def test_hr_subject_folder_only_appledouble_files_behaves_like_empty_folder(tmp_
 
 def test_hr_phase_dict_csv_folder_ignores_appledouble_files(tmp_path):
     phases = {
-        "Baseline": pd.DataFrame({"Heart_Rate": [60.0, 61.0]}, index=pd.Index([0.0, 1.0], name="time")),
-        "Stress": pd.DataFrame({"Heart_Rate": [80.0, 81.0]}, index=pd.Index([0.0, 1.0], name="time")),
+        "Baseline": pd.DataFrame({"heart_rate_bpm": [60.0, 61.0]}, index=pd.Index([0.0, 1.0], name="time")),
+        "Stress": pd.DataFrame({"heart_rate_bpm": [80.0, 81.0]}, index=pd.Index([0.0, 1.0], name="time")),
     }
     write_hr_phase_dict_csv(phases, tmp_path, "hr_{}.csv")
     pattern = r"hr_(\w+).csv"

@@ -1,10 +1,19 @@
 from contextlib import contextmanager
 from pathlib import Path
 
+import warnings
+
+import numpy as np
 import pandas as pd
 import pytest
 
-from biopsykit.io.ecg import load_hr_phase_dict, load_hr_phase_dict_folder, write_hr_phase_dict
+from biopsykit.io.ecg import (
+    load_hr_phase_dict,
+    load_hr_phase_dict_csv,
+    load_hr_phase_dict_folder,
+    write_hr_phase_dict,
+    write_hr_phase_dict_csv,
+)
 from biopsykit.utils.dtypes import is_hr_phase_dict
 from biopsykit.utils.exceptions import FileExtensionError, ValidationError
 
@@ -18,7 +27,7 @@ def does_not_raise():
 
 def hr_phase_dict_correct():
     phases = ["phase1", "phase2", "phase3"]
-    df = pd.DataFrame(columns=["Heart_Rate"], index=pd.Index(range(5), name="time"))
+    df = pd.DataFrame(columns=["heart_rate_bpm"], index=pd.Index(range(5), name="time"))
     hr_phase_dict = dict.fromkeys(phases, df)
     return hr_phase_dict
 
@@ -26,7 +35,7 @@ def hr_phase_dict_correct():
 def hr_phase_dict_datetimeindex_correct():
     phases = ["phase1", "phase2", "phase3"]
     df = pd.DataFrame(
-        columns=["Heart_Rate"],
+        columns=["heart_rate_bpm"],
         index=pd.DatetimeIndex(
             pd.to_datetime(["00:01 12.02.2021", "00:02 12.02.2021", "00:03 12.02.2021", "00:04 12.02.2021"]),
             name="time",
@@ -49,7 +58,7 @@ def hr_phase_dict_wrong_col_name():
 
 def hr_phase_dict_too_many_columns():
     phases = ["phase1", "phase2", "phase3"]
-    df = pd.DataFrame(columns=["Heart_Rate", "test"], index=range(5))
+    df = pd.DataFrame(columns=["heart_rate_bpm", "test"], index=range(5))
     hr_phase_dict = dict.fromkeys(phases, df)
     return hr_phase_dict
 
@@ -57,7 +66,7 @@ def hr_phase_dict_too_many_columns():
 def hr_phase_dict_wrong_col_index():
     phases = ["phase1", "phase2", "phase3"]
     df = pd.DataFrame(
-        columns=pd.MultiIndex.from_product([["hr"], [1, 2, 3]], names=["Heart_Rate", "number"]), index=range(5)
+        columns=pd.MultiIndex.from_product([["hr"], [1, 2, 3]], names=["heart_rate_bpm", "number"]), index=range(5)
     )
     hr_phase_dict = dict.fromkeys(phases, df)
     return hr_phase_dict
@@ -66,7 +75,7 @@ def hr_phase_dict_wrong_col_index():
 def hr_phase_dict_wrong_index_name():
     phases = ["phase1", "phase2", "phase3"]
     index = pd.Index(range(5), name="Time")
-    df = pd.DataFrame(columns=["Heart_Rate"], index=index)
+    df = pd.DataFrame(columns=["heart_rate_bpm"], index=index)
     hr_phase_dict = dict.fromkeys(phases, df)
     return hr_phase_dict
 
@@ -74,7 +83,7 @@ def hr_phase_dict_wrong_index_name():
 def hr_phase_dict_wrong_index_levels():
     phases = ["phase1", "phase2", "phase3"]
     index = pd.MultiIndex.from_product([["phase1"], range(5)], names=["Phase", "Time"])
-    df = pd.DataFrame(columns=["Heart_Rate"], index=index)
+    df = pd.DataFrame(columns=["heart_rate_bpm"], index=index)
     hr_phase_dict = dict.fromkeys(phases, df)
     return hr_phase_dict
 
@@ -138,7 +147,8 @@ class TestIoEcg:
         ],
     )
     def test_load_hr_subject_dict(self, filename, expected):
-        with expected:
+        with expected, warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
             load_hr_phase_dict(TEST_FILE_PATH.joinpath(filename))
 
     @pytest.mark.parametrize(
@@ -150,7 +160,8 @@ class TestIoEcg:
         ],
     )
     def test_load_hr_subject_dict_folder(self, base_path, filename, expected):
-        with expected:
+        with expected, warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
             dict_hr_subject = load_hr_phase_dict_folder(TEST_FILE_PATH.joinpath(base_path), filename)
             assert len(dict_hr_subject) == 2
             assert list(dict_hr_subject.keys()) == ["Vp01", "Vp02"]
@@ -165,7 +176,8 @@ class TestIoEcg:
         ],
     )
     def test_load_hr_subject_dict_folder_subfolder(self, base_path, filename, subfolder, expected):
-        with expected:
+        with expected, warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
             dict_hr_subject = load_hr_phase_dict_folder(
                 TEST_FILE_PATH.joinpath(base_path), filename, subfolder_pattern=subfolder
             )
@@ -181,6 +193,7 @@ class TestIoEcg:
     )
     def test_load_hr_subject_dict_folder_subfolder_multiple_filed(self, base_path, filename, subfolder):
         with pytest.warns(UserWarning):
+            warnings.simplefilter("ignore", FutureWarning)
             dict_hr_subject = load_hr_phase_dict_folder(
                 TEST_FILE_PATH.joinpath(base_path), filename, subfolder_pattern=subfolder
             )
@@ -202,3 +215,82 @@ class TestIoEcg:
     def test_write_hr_subject_dict(self, data, filename, expected, tmp_path):
         with expected:
             write_hr_phase_dict(data, tmp_path.joinpath(filename))
+
+
+LEGACY_FILE = TEST_FILE_PATH.joinpath("hr_result.xlsx")
+LEGACY_FOLDER = TEST_FILE_PATH.joinpath("load_hr_subject_dict_folder")
+
+
+def _raw_legacy_phase_dict(path):
+    return pd.read_excel(path, index_col="time", sheet_name=None)
+
+
+class TestLegacyHeartRateColumn:
+    def test_load_legacy_file_warns_and_renames_with_identical_values(self):
+        raw = _raw_legacy_phase_dict(LEGACY_FILE)
+        assert all(list(df.columns) == ["Heart_Rate"] for df in raw.values())
+        with pytest.warns(FutureWarning, match="Heart_Rate.*heart_rate_bpm"):
+            loaded = load_hr_phase_dict(LEGACY_FILE)
+        assert list(loaded) == list(raw)
+        for key, df in loaded.items():
+            assert list(df.columns) == ["heart_rate_bpm"]
+            np.testing.assert_array_equal(df["heart_rate_bpm"].to_numpy(), raw[key]["Heart_Rate"].to_numpy())
+            assert len(df) == len(raw[key])
+        assert is_hr_phase_dict(loaded)
+
+    def test_load_legacy_file_without_format_check_warns(self):
+        with pytest.warns(FutureWarning):
+            loaded = load_hr_phase_dict(LEGACY_FILE, assert_format=False)
+        assert all(list(df.columns) == ["heart_rate_bpm"] for df in loaded.values())
+
+    def test_write_load_roundtrip_uses_new_column_without_warning(self, tmp_path):
+        with pytest.warns(FutureWarning):
+            loaded = load_hr_phase_dict(LEGACY_FILE)
+        path = tmp_path / "hr.xlsx"
+        write_hr_phase_dict(loaded, path)
+        assert all(list(df.columns) == ["heart_rate_bpm"] for df in _raw_legacy_phase_dict(path).values())
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            reloaded = load_hr_phase_dict(path)
+        for key in loaded:
+            pd.testing.assert_frame_equal(reloaded[key], loaded[key])
+
+    def test_writers_reject_legacy_column(self, tmp_path):
+        legacy = {"p": pd.DataFrame({"Heart_Rate": [60.0, 61.0]}, index=pd.Index([0.0, 1.0], name="time"))}
+        with pytest.raises(ValidationError, match="heart_rate_bpm"):
+            write_hr_phase_dict(legacy, tmp_path / "hr.xlsx")
+        with pytest.raises(ValidationError, match="heart_rate_bpm"):
+            write_hr_phase_dict_csv(legacy, tmp_path, "hr_{}.csv")
+
+    def test_validator_message_names_migration(self):
+        legacy = {"p": pd.DataFrame({"Heart_Rate": [60.0]}, index=pd.Index([0.0], name="time"))}
+        with pytest.raises(ValidationError, match=r"legacy heart rate column 'Heart_Rate'.*legacy_convert_hr_data"):
+            is_hr_phase_dict(legacy)
+        assert is_hr_phase_dict(legacy, raise_exception=False) is False
+
+    def test_folder_loader_warns_once_per_call(self):
+        with pytest.warns(FutureWarning) as record:
+            result = load_hr_phase_dict_folder(LEGACY_FOLDER, r"hr_result_(\w+).xlsx")
+        assert len([w for w in record if issubclass(w.category, FutureWarning)]) == 1
+        assert all(list(df.columns) == ["heart_rate_bpm"] for phases in result.values() for df in phases.values())
+
+    def test_folder_loader_subfolder_warns_once_per_call(self):
+        with pytest.warns(FutureWarning) as record:
+            load_hr_phase_dict_folder(LEGACY_FOLDER, "hr_result_*.xlsx", "Vp*")
+        assert len([w for w in record if issubclass(w.category, FutureWarning)]) == 1
+
+    def test_csv_loader_legacy_files(self, tmp_path):
+        data = pd.DataFrame({"Heart_Rate": [60.0, 61.5]}, index=pd.Index([0.0, 1.0], name="time"))
+        data.to_csv(tmp_path / "hr_Baseline.csv")
+        with pytest.warns(FutureWarning, match="Heart_Rate"):
+            loaded = load_hr_phase_dict_csv(tmp_path, r"hr_(\w+).csv")
+        assert list(loaded["Baseline"].columns) == ["heart_rate_bpm"]
+        np.testing.assert_array_equal(loaded["Baseline"]["heart_rate_bpm"].to_numpy(), [60.0, 61.5])
+
+    def test_csv_roundtrip_new_column_no_warning(self, tmp_path):
+        data = {"Baseline": pd.DataFrame({"heart_rate_bpm": [60.0, 61.5]}, index=pd.Index([0.0, 1.0], name="time"))}
+        write_hr_phase_dict_csv(data, tmp_path, "hr_{}.csv")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            loaded = load_hr_phase_dict_csv(tmp_path, r"hr_(\w+).csv")
+        np.testing.assert_array_equal(loaded["Baseline"]["heart_rate_bpm"].to_numpy(), [60.0, 61.5])

@@ -1,5 +1,6 @@
 """I/O functions for files related to ECG processing."""
 
+import contextlib
 import re
 import warnings
 from collections.abc import Sequence
@@ -9,7 +10,13 @@ import pandas as pd
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
 from biopsykit.utils._types_internal import path_t
-from biopsykit.utils.dtypes import HeartRatePhaseDict, HeartRateSubjectDataDict, is_hr_phase_dict
+from biopsykit.utils.dtypes import (
+    HEART_RATE_DATAFRAME_COLUMNS,
+    LEGACY_HEART_RATE_COLUMN,
+    HeartRatePhaseDict,
+    HeartRateSubjectDataDict,
+    is_hr_phase_dict,
+)
 from biopsykit.utils.file_handling import _glob_files, get_subject_dirs, is_excel_file
 from biopsykit.utils.time import tz
 
@@ -20,6 +27,53 @@ __all__ = [
     "write_hr_phase_dict",
     "write_hr_phase_dict_csv",
 ]
+
+_LEGACY_HR_WARNING = (
+    f"The heart rate file(s) use the legacy column '{LEGACY_HEART_RATE_COLUMN}'. It was renamed to "
+    f"'{HEART_RATE_DATAFRAME_COLUMNS[0]}' (beats per minute) when loading; the values are unchanged. Legacy support "
+    "will be removed in a future version. Re-export the data with `write_hr_phase_dict()` or convert the files with "
+    "`biopsykit.utils.legacy_helper.legacy_convert_hr_phase_dict()`."
+)
+
+
+def _rename_legacy_hr_columns(dict_hr: dict[str, pd.DataFrame]) -> tuple[dict[str, pd.DataFrame], bool]:
+    """Rename the legacy column ``Heart_Rate`` to ``heart_rate_bpm`` in all dataframes of a dict (no warning).
+
+    Returns the renamed dict (the input dataframes are not modified) and whether any dataframe was converted.
+    """
+    renamed = {}
+    converted = False
+    for key, df in dict_hr.items():
+        if LEGACY_HEART_RATE_COLUMN in df.columns and HEART_RATE_DATAFRAME_COLUMNS[0] in df.columns:
+            raise ValueError(
+                f"Ambiguous heart rate columns in '{key}': found both the legacy column '{LEGACY_HEART_RATE_COLUMN}' "
+                f"and '{HEART_RATE_DATAFRAME_COLUMNS[0]}'. Remove one of them."
+            )
+        if LEGACY_HEART_RATE_COLUMN in df.columns:
+            df = df.rename(columns={LEGACY_HEART_RATE_COLUMN: HEART_RATE_DATAFRAME_COLUMNS[0]})  # noqa: PLW2901
+            converted = True
+        renamed[key] = df
+    return renamed, converted
+
+
+def _read_hr_phase_dict(file_path: path_t, assert_format: bool) -> tuple[HeartRatePhaseDict, bool]:
+    """Read an Excel file into a ``HeartRatePhaseDict`` and report whether legacy columns were converted."""
+    # ensure pathlib
+    file_path = Path(file_path)
+    _assert_file_extension(file_path, (".xls", ".xlsx"))
+
+    # assure that the file is an Excel file
+    is_excel_file(file_path)
+
+    dict_hr: HeartRatePhaseDict = pd.read_excel(file_path, index_col="time", sheet_name=None)
+    dict_hr, legacy = _rename_legacy_hr_columns(dict_hr)
+    if assert_format:
+        # assert that the dictionary is in the correct format
+        is_hr_phase_dict(dict_hr)
+
+    # (re-)localize each sheet since Excel does not support timezone-aware dates
+    dict_hr = {k: v.tz_localize(tz) for k, v in dict_hr.items()}
+    return dict_hr, legacy
 
 
 def load_hr_phase_dict(file_path: path_t, assert_format: bool | None = True) -> HeartRatePhaseDict:
@@ -49,26 +103,22 @@ def load_hr_phase_dict(file_path: path_t, assert_format: bool | None = True) -> 
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
         if file is no Excel file (`.xls` or `.xlsx`)
 
+    Warns
+    -----
+    FutureWarning
+        if the file uses the legacy column ``Heart_Rate``. The column is renamed to ``heart_rate_bpm`` while
+        loading (values unchanged)
+
     See Also
     --------
     ~biopsykit.utils.dtypes.HeartRatePhaseDict : Dictionary format
     write_hr_phase_dict : Write :obj:`~biopsykit.utils.dtypes.HeartRatePhaseDict` to file
+    ~biopsykit.utils.legacy_helper.legacy_convert_hr_phase_dict : Convert legacy files permanently
 
     """
-    # ensure pathlib
-    file_path = Path(file_path)
-    _assert_file_extension(file_path, (".xls", ".xlsx"))
-
-    # assure that the file is an Excel file
-    is_excel_file(file_path)
-
-    dict_hr: HeartRatePhaseDict = pd.read_excel(file_path, index_col="time", sheet_name=None)
-    if assert_format:
-        # assert that the dictionary is in the correct format
-        is_hr_phase_dict(dict_hr)
-
-    # (re-)localize each sheet since Excel does not support timezone-aware dates
-    dict_hr = {k: v.tz_localize(tz) for k, v in dict_hr.items()}
+    dict_hr, legacy = _read_hr_phase_dict(file_path, assert_format)
+    if legacy:
+        warnings.warn(_LEGACY_HR_WARNING, FutureWarning, stacklevel=2)
     return dict_hr
 
 
@@ -119,6 +169,12 @@ def load_hr_phase_dict_folder(
     :exc:`FileNotFoundError`
         if no files match ``filename_pattern`` or no subfolders match ``subfolder_pattern``
 
+    Warns
+    -----
+    FutureWarning
+        if any file uses the legacy column ``Heart_Rate`` (one warning per call). The column is renamed to
+        ``heart_rate_bpm`` while loading (values unchanged)
+
     See Also
     --------
     ~biopsykit.utils.file_handling.get_subject_dirs : Filter for subject subfolders in a given folder
@@ -155,6 +211,7 @@ def load_hr_phase_dict_folder(
     base_path = Path(base_path)
 
     dict_hr_subjects = {}
+    legacy = False
     if subfolder_pattern is None:
         file_list = _glob_files(base_path, "*")
         file_list = [f for f in file_list if re.search(filename_pattern, f.name)]
@@ -162,20 +219,26 @@ def load_hr_phase_dict_folder(
             raise FileNotFoundError(f"No files matching the pattern '{filename_pattern}' found in {base_path}.")
         for file in file_list:
             subject_id = re.findall(filename_pattern, file.name)[0]
-            dict_hr_subjects[subject_id] = load_hr_phase_dict(file)
+            dict_hr_subjects[subject_id], file_legacy = _read_hr_phase_dict(file, assert_format=True)
+            legacy = legacy or file_legacy
     else:
         subject_dirs = get_subject_dirs(base_path, subfolder_pattern)
 
         for subject_dir in subject_dirs:
             subject_id = subject_dir.name
-            hr_phase_dict = _load_hr_phase_dict_single_subject(subject_dir, filename_pattern)
+            hr_phase_dict, subject_legacy = _load_hr_phase_dict_single_subject(subject_dir, filename_pattern)
+            legacy = legacy or subject_legacy
             if hr_phase_dict is None:
                 continue
             dict_hr_subjects[subject_id] = hr_phase_dict
+    if legacy:
+        warnings.warn(_LEGACY_HR_WARNING, FutureWarning, stacklevel=2)
     return dict_hr_subjects
 
 
-def _load_hr_phase_dict_single_subject(subject_dir: Path, filename_pattern: str) -> HeartRatePhaseDict | None:
+def _load_hr_phase_dict_single_subject(
+    subject_dir: Path, filename_pattern: str
+) -> tuple[HeartRatePhaseDict | None, bool]:
     subject_id = subject_dir.name
     # first try to search for files with glob (assuming that a regex string without capture group was passed),
     # then try to search via regex search (assuming that a regex string with capture group was passed,
@@ -187,19 +250,22 @@ def _load_hr_phase_dict_single_subject(subject_dir: Path, filename_pattern: str)
         file_list = [f for f in file_list if re.search(filename_pattern, f.name)]
 
     if len(file_list) == 1:
-        return load_hr_phase_dict(file_list[0])
+        return _read_hr_phase_dict(file_list[0], assert_format=True)
     if len(file_list) > 1:
         warnings.warn(
             f'More than one file matching file pattern "{filename_pattern}" found in folder {subject_dir}. '
             "Trying to merge these files into one HeartRatePhaseDict"
         )
         dict_hr = {}
+        legacy = False
         for file in file_list:
-            dict_hr.update(load_hr_phase_dict(file))
-        return dict_hr
+            file_dict, file_legacy = _read_hr_phase_dict(file, assert_format=True)
+            dict_hr.update(file_dict)
+            legacy = legacy or file_legacy
+        return dict_hr, legacy
 
     print(f"No Heart Rate data for subject {subject_id}")
-    return None
+    return None, False
 
 
 def write_hr_phase_dict(hr_phase_dict: HeartRatePhaseDict, file_path: path_t):
@@ -326,6 +392,12 @@ def load_hr_phase_dict_csv(
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
         if file is no Excel file (`.xls` or `.xlsx`)
 
+    Warns
+    -----
+    FutureWarning
+        if any file uses the legacy column ``Heart_Rate`` (one warning per call). The column is renamed to
+        ``heart_rate_bpm`` while loading (values unchanged)
+
     See Also
     --------
     ~biopsykit.utils.dtypes.HeartRatePhaseDict : Dictionary format
@@ -349,8 +421,14 @@ def load_hr_phase_dict_csv(
             raise ValueError(f"Too many strings matching the pattern {file_pattern} found in {file}!")
         phase_name = phase_name[0]
         df = pd.read_csv(file, index_col="time")
-        df.index = pd.to_datetime(df.index, errors="ignore")
+        # if the index cannot be interpreted as time stamps (e.g., arbitrary strings) keep it as it is
+        with contextlib.suppress(ValueError, TypeError):
+            df.index = pd.to_datetime(df.index)
         dict_hr[phase_name] = df
+
+    dict_hr, legacy = _rename_legacy_hr_columns(dict_hr)
+    if legacy:
+        warnings.warn(_LEGACY_HR_WARNING, FutureWarning, stacklevel=2)
 
     if assert_format:
         # assert that the dictionary is in the correct format

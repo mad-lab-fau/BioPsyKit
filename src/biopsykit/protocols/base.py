@@ -541,7 +541,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
                 param = params.get("mean_per_subject", ["subject", "phase", "subphase"])
             else:
                 param = params.get("mean_per_subject", ["subject", "phase"])
-            data_dict = mean_per_subject_dict(data_dict, param, "Heart_Rate")
+            data_dict = mean_per_subject_dict(data_dict, param, "heart_rate_bpm")
 
         if add_conditions:
             param = params.get("add_conditions")

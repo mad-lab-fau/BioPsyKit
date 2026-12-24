@@ -49,15 +49,27 @@ With this package you have everything you need for analyzing biopsychological da
 
 #### Quick Example
 ```python
-from biopsykit.signals.ecg import EcgProcessor
+from dataclasses import dataclass
+
+import pandas as pd
+
 from biopsykit.example_data import get_ecg_example
+from biopsykit.signals.ecg import EcgProcessingPipeline
 
-ecg_data, sampling_rate = get_ecg_example()
 
-ep = EcgProcessor(ecg_data, sampling_rate)
-ep.ecg_process()
+@dataclass
+class EcgRecording:
+    ecg: pd.DataFrame
+    sampling_rate_hz: float
 
-print(ep.ecg_result)
+
+ecg_data, sampling_rate_hz = get_ecg_example()
+
+pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline()
+pipeline.run(EcgRecording(ecg=ecg_data, sampling_rate_hz=sampling_rate_hz))
+
+print(pipeline.rpeaks_)  # R-peaks (r_peak_sample, rr_interval_ms, heart_rate_bpm, ...)
+print(pipeline.hrv_extracted_)  # HRV parameters
 ```
 
 ... more biosignals coming soon!

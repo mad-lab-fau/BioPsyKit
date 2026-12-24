@@ -18,7 +18,7 @@ from biopsykit.io import (
     load_subject_condition_list,
     load_time_log,
 )
-from biopsykit.io.ecg import load_hr_phase_dict
+from biopsykit.io.ecg import _read_hr_phase_dict, _rename_legacy_hr_columns
 from biopsykit.io.eeg import MuseDataset
 from biopsykit.io.nilspod import load_dataset_nilspod
 from biopsykit.io.saliva import load_saliva_plate, load_saliva_wide_format
@@ -234,6 +234,18 @@ def get_saliva_mean_se_example() -> dict[str, SalivaMeanSeDataFrame]:
     return data_dict
 
 
+def _load_legacy_hr_phase_dict(file_path: path_t, localize: bool = False) -> HeartRatePhaseDict:
+    """Load an example heart rate file (stored with the legacy column ``Heart_Rate``) in the current format.
+
+    The example files are converted while loading (no warning), the files themselves are not modified.
+    ``localize`` additionally validates the format and localizes the time index like ``load_hr_phase_dict``.
+    """
+    if localize:
+        return _read_hr_phase_dict(file_path, assert_format=True)[0]
+    dict_hr = pd.read_excel(file_path, sheet_name=None, index_col="time")
+    return _rename_legacy_hr_columns(dict_hr)[0]
+
+
 def get_hr_subject_data_dict_example() -> HeartRateSubjectDataDict:
     """Return heart rate example data in the form of a :obj:`~biopsykit.utils.dtypes.HeartRateSubjectDataDict`.
 
@@ -247,7 +259,7 @@ def get_hr_subject_data_dict_example() -> HeartRateSubjectDataDict:
     subject_ids = ["Vp01", "Vp02"]
     for subject_id in subject_ids:
         file_path = _get_data(f"ecg_results/hr_result_{subject_id}.xlsx")
-        study_data_dict_hr[subject_id] = pd.read_excel(file_path, sheet_name=None, index_col="time")
+        study_data_dict_hr[subject_id] = _load_legacy_hr_phase_dict(file_path)
     return study_data_dict_hr
 
 
@@ -265,7 +277,7 @@ def get_hr_subject_data_dict_tuple_example() -> HeartRateSubjectDataDict:
     keys = [("Vp01", "Control"), ("Vp01", "Intervention")]
     for subject_id, key in zip(subject_ids, keys, strict=False):
         file_path = _get_data(f"ecg_results/hr_result_{subject_id}.xlsx")
-        study_data_dict_hr[key] = pd.read_excel(file_path, sheet_name=None, index_col="time")
+        study_data_dict_hr[key] = _load_legacy_hr_phase_dict(file_path)
     return study_data_dict_hr
 
 
@@ -308,7 +320,7 @@ def get_mist_hr_example() -> HeartRatePhaseDict:
         dictionary with heart rate time-series data from one subject during multiple phases
 
     """
-    return load_hr_phase_dict(_get_data("hr_sample_mist.xlsx"))
+    return _load_legacy_hr_phase_dict(_get_data("hr_sample_mist.xlsx"), localize=True)
 
 
 def get_ecg_path_example() -> path_t:
