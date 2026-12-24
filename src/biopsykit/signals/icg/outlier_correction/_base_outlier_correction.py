@@ -115,6 +115,14 @@ class BaseBPointOutlierCorrection(Algorithm):
         return outliers[outliers["outliers"]]
 
     @staticmethod
+    def _format_heartbeat_ids(index: pd.Index, max_ids: int = 10) -> str:
+        """Format heartbeat ids for messages, showing at most ``max_ids`` ids."""
+        ids = [str(heartbeat_id) for heartbeat_id in index[:max_ids]]
+        if len(index) > max_ids:
+            ids.append("...")
+        return "[" + ", ".join(ids) + "]"
+
+    @staticmethod
     def stationarize_b_points(b_points: pd.DataFrame, c_points: pd.DataFrame, sampling_rate_hz: float) -> pd.DataFrame:
         """Stationarize B-Point data by removing the baseline.
 

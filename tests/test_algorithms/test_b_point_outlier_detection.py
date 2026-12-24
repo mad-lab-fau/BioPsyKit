@@ -141,20 +141,24 @@ class TestSyntheticOutlierCorrection:
         )
         np.testing.assert_array_equal(result["b_point_sample"].to_numpy(dtype=float), B_POINTS_CLEAN)
 
-    def test_warns_if_not_converged(self, algo_cls, monkeypatch):
+    @pytest.mark.parametrize(
+        ("flagged", "expected_ids"),
+        [([20], r"\[20\]"), (list(range(5, 17)), r"\[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, \.\.\.\]")],
+    )
+    def test_warns_if_not_converged(self, algo_cls, monkeypatch, flagged, expected_ids):
         b_points, c_points = _synthetic_points({20: 40})
         max_cycles = {OutlierCorrectionLinearInterpolation: 199, OutlierCorrectionForouzanfar2018: 29}[algo_cls]
 
         def _always_outlier(stationary_data):
-            return pd.DataFrame({"outliers": True}, index=stationary_data.index[[20]])
+            return pd.DataFrame({"outliers": True}, index=stationary_data.index[flagged])
 
         monkeypatch.setattr(algo_cls, "detect_b_point_outlier", staticmethod(_always_outlier))
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message="(?!.*did not converge)")
             with pytest.warns(
                 UserWarning,
-                match=rf"did not converge: stopped after {max_cycles} correction cycles with 1 outlier\(s\) still "
-                r"detected \(heartbeats: \[20\]\)",
+                match=rf"did not converge: stopped after {max_cycles} correction cycles with {len(flagged)} outlier\(s\) "
+                rf"still detected \(heartbeats: {expected_ids}\)",
             ):
                 result = (
                     algo_cls()

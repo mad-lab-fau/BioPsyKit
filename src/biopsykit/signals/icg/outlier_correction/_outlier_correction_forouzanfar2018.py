@@ -99,9 +99,10 @@ class OutlierCorrectionForouzanfar2018(BaseBPointOutlierCorrection):
         # Perform the outlier correction until no more outliers are detected
         while len(outliers) > 0:
             if counter >= 30:
+                heartbeat_ids = self._format_heartbeat_ids(outliers.index)
                 warnings.warn(
                     f"OutlierCorrectionForouzanfar2018 did not converge: stopped after {counter - 1} correction cycles "
-                    f"with {len(outliers)} outlier(s) still detected (heartbeats: {outliers.index.tolist()}).",
+                    f"with {len(outliers)} outlier(s) still detected (heartbeats: {heartbeat_ids}).",
                     UserWarning,
                     stacklevel=2,
                 )
