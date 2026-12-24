@@ -288,6 +288,10 @@
   `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input. Signals too short for the
   filter (fewer than two ECG samples, or too few ICG samples for the selected filter) now give NaN output with the input
   index instead of a filter error. Results for signals long enough to filter are unchanged.
+- `biopsykit.signals.ecg.preprocessing`: `EcgPreprocessingNeurokit.clean` requires a minimum duration and sampling rate
+  per method (`neurokit`: 0.5 s and 50 Hz, `biosppy`: 5 s and 100 Hz). Shorter signals raise
+  `InsufficientSignalDurationError`, and invalid or too-low sampling rates raise `EcgProcessingError`. All-NaN input
+  gives all-NaN output.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
 

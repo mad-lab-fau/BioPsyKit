@@ -1,3 +1,4 @@
+import math
 from typing import ClassVar
 
 import neurokit2 as nk
@@ -7,12 +8,11 @@ from tpcp import Parameter
 
 __all__ = ["EcgPreprocessingNeurokit"]
 
+from biopsykit.signals.ecg._rpeak_validation import _validate_sampling_rate_hz
 from biopsykit.signals.ecg.preprocessing import BaseEcgPreprocessing
 from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import EcgRawDataFrame, is_ecg_raw_dataframe
-
-# A single sample cannot be filtered by NeuroKit. Signals shorter than this get NaN output instead of an error.
-_MIN_ECG_SAMPLES = 2
+from biopsykit.utils.exceptions import EcgProcessingError, InsufficientSignalDurationError
 
 
 class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
@@ -47,6 +47,11 @@ class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
     _action_methods = "clean"
 
     PRPROCESSING_METHODS: ClassVar[list[str]] = ["biosppy", "neurokit"]
+
+    # Fixed minimum requirements per method. NeuroKit's internal filters fail below these; the limits are
+    # deliberately rounded up from the values measured with NeuroKit 0.2.13 and SciPy 1.15.3.
+    MIN_DURATION_S: ClassVar[dict[str, float]] = {"neurokit": 0.5, "biosppy": 5.0}
+    MIN_SAMPLING_RATE_HZ: ClassVar[dict[str, float]] = {"neurokit": 50.0, "biosppy": 100.0}
 
     method: Parameter[str]
 
@@ -83,23 +88,49 @@ class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
         ------
         ValueError
             If the specified method is not implemented yet
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number, or is below the minimum sampling rate of the
+            method (``neurokit``: 50 Hz, ``biosppy``: 100 Hz).
+        InsufficientSignalDurationError
+            If the signal is shorter than the minimum duration of the method (``neurokit``: 0.5 s, ``biosppy``: 5 s).
+            :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError` is a ``ValueError``.
+
+        Notes
+        -----
+        An all-NaN signal returns all-NaN output for any length, without calling NeuroKit. Signals that are long
+        enough are processed exactly as before.
 
         """
         is_ecg_raw_dataframe(ecg)
         ecg = sanitize_input_dataframe_1d(ecg, column="ecg")
         ecg = ecg.iloc[:, 0]
-        if ecg.empty:
-            self.ecg_clean_ = pd.DataFrame(index=ecg.index, columns=["ecg"])
-            return self
 
         if self.method not in self.PRPROCESSING_METHODS:
             raise ValueError(
                 f"Preprocessing method not implemented yet! "
                 f"Got: {self.method}, must be one of {self.PRPROCESSING_METHODS}."
             )
-        if len(ecg) < _MIN_ECG_SAMPLES:
+        rate = _validate_sampling_rate_hz(sampling_rate_hz)
+        min_rate = self.MIN_SAMPLING_RATE_HZ[self.method]
+        if rate < min_rate:
+            raise EcgProcessingError(
+                f"Sampling rate {rate:g} Hz is too low for method '{self.method}'. The minimum is {min_rate:g} Hz."
+            )
+
+        if ecg.empty:
+            self.ecg_clean_ = pd.DataFrame(index=ecg.index, columns=["ecg"])
+            return self
+        if ecg.isna().all():
             self.ecg_clean_ = pd.DataFrame(np.nan, index=ecg.index, columns=["ecg"])
             return self
+
+        min_duration_s = self.MIN_DURATION_S[self.method]
+        min_samples = math.ceil(min_duration_s * rate)
+        if len(ecg) < min_samples:
+            raise InsufficientSignalDurationError(
+                f"Signal has {len(ecg)} samples at {rate:g} Hz, but method '{self.method}' requires at least "
+                f"{min_duration_s:g} s ({min_samples} samples)."
+            )
 
         clean_signal = nk.ecg_clean(ecg, sampling_rate=sampling_rate_hz, method=self.method)
         self.ecg_clean_ = pd.DataFrame(clean_signal, index=ecg.index, columns=["ecg"])
