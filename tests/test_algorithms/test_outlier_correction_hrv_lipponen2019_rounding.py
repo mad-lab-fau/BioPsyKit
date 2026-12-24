@@ -47,10 +47,11 @@ def test_colliding_rounded_positions_raise_instead_of_returning_duplicate_peaks(
 def test_colliding_positions_raise_in_protocol():
     from biopsykit.protocols import BaseProtocol  # noqa: PLC0415
 
-    rpeaks = pd.DataFrame({"r_peak_sample": [0, 252, 252, 502], "rr_interval_ms": [1006.0, 4.0, 1000.0, 1000.0]})
+    # strictly increasing input positions (passes input validation); only the reconstruction collides: 0, 252, 252, 502
+    rpeaks = pd.DataFrame({"r_peak_sample": [0, 252, 253, 503], "rr_interval_ms": [1006.0, 4.0, 1000.0, 1000.0]})
     protocol = BaseProtocol(name="collision")
     protocol.rpeak_data["Study"] = {"S": {"P": rpeaks}}
-    with pytest.raises(ValueError, match="strictly increasing"):
+    with pytest.raises(ValueError, match="reconstructed R-peak samples are not strictly increasing"):
         protocol.compute_hrv_results("x", sampling_rate_hz=250, hrv_extraction_algo=HrvExtraction("time"))
 
 
@@ -77,6 +78,8 @@ def test_unused_last_rr_interval_may_be_missing_but_other_gaps_raise():
         ("rr_interval_ms", 5, np.nan),
         ("rr_interval_ms", 5, np.inf),
         ("r_peak_sample", 0, np.nan),
+        ("r_peak_sample", 0, np.inf),
+        ("r_peak_sample", 0, -np.inf),
     ):
         broken = _rpeaks(samples, 250).astype({"r_peak_sample": float})
         broken.loc[row, column] = value

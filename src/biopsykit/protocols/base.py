@@ -659,7 +659,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         if split_into_subphases:
             param = params.get("split_into_subphases")
-            data_dict = _split_rpeak_dict_into_subphases(data_dict, param, sampling_rate_hz)
+            data_dict = _split_rpeak_dict_into_subphases(data_dict, param)
 
         hrv_result = self._compute_hrv_dict(data_dict, sampling_rate_hz, correction, extraction, dict_levels)
         # drop most inner level (comes from neurokit's hrv function and is not needed)

@@ -347,7 +347,7 @@ def test_split_into_subphases_is_inclusive_at_both_ends():
 
     rpeaks = _synthetic_rpeaks()
     start = rpeaks["r_peak_time"].iloc[0]
-    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES, 250)["S"]
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES)["S"]
     a, b = split["A"], split["B"]
     pd.testing.assert_frame_equal(
         a,
@@ -384,14 +384,14 @@ def test_split_without_duplicate_removal_of_last_duration_zero():
     from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
 
     rpeaks = _synthetic_rpeaks(n=100, pattern=(300,))  # 1.2 s spacing
-    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0}, 250)["S"]
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0})["S"]
     assert len(split["A"]) == 51
     # B lasts until the last R-peak (and is not cut after len(data) = 100 seconds)
     assert split["B"]["r_peak_sample"].iloc[-1] == rpeaks["r_peak_sample"].iloc[-1]
     assert len(split["B"]) == 50
 
 
-@pytest.mark.parametrize(("nat_beat", "nan_subphases"), [(30, ["A"]), (90, ["B"]), (0, ["A"]), (199, [])])
+@pytest.mark.parametrize(("nat_beat", "nan_subphases"), [(30, ["A"]), (90, ["B"]), (0, ["A", "B"]), (199, [])])
 def test_nat_in_r_peak_time_gives_nan_for_affected_subphase_only(nat_beat, nan_subphases):
     rpeaks = _synthetic_rpeaks()
     reference = _compute_subphases(_subphase_protocol({"S1": rpeaks}))
@@ -602,23 +602,24 @@ def real_pipeline_rpeaks():
     return result
 
 
-@pytest.mark.parametrize("subject", SUBJECTS)
 @pytest.mark.parametrize("nat_rows", [[0], [0, 1], [0, 1, 2]])
-def test_leading_nat_does_not_shift_subphase_boundaries(real_pipeline_rpeaks, subject, nat_rows):
+@pytest.mark.parametrize("broken_subject", SUBJECTS)
+def test_leading_nat_makes_all_subphases_of_that_recording_nan(real_pipeline_rpeaks, broken_subject, nat_rows):
     from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
 
-    rpeaks, fs = real_pipeline_rpeaks[subject]
-    broken = rpeaks.copy()
+    other_subject = next(s for s in SUBJECTS if s != broken_subject)
+    broken = real_pipeline_rpeaks[broken_subject][0].copy()
     broken.loc[nat_rows, "r_peak_time"] = pd.NaT
-    complete = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES, fs)["S"]
-    split = _split_rpeak_dict_into_subphases({"S": broken}, SUBPHASES, fs)["S"]
-    assert len(split["A"]) == 0  # the subphase with the missing time is NaN
-    # subphase B is bit-identical to the complete case (same boundaries, same beats)
-    pd.testing.assert_frame_equal(split["B"], complete["B"], check_exact=True)
+    complete_other = real_pipeline_rpeaks[other_subject][0]
+    fs = real_pipeline_rpeaks[other_subject][1]
+    assert fs == real_pipeline_rpeaks[broken_subject][1]
 
-    # same for the resulting HRV values
+    # the origin of the subphase times is unknown: no subphase is shifted or reconstructed, all are empty
+    split = _split_rpeak_dict_into_subphases({"S": broken}, SUBPHASES)["S"]
+    assert [len(v) for v in split.values()] == [0, 0]
+
     def hrv(data):
-        protocol = _subphase_protocol({subject: data})
+        protocol = _subphase_protocol(data)
         protocol.compute_hrv_results(
             "x",
             split_into_subphases=True,
@@ -628,38 +629,40 @@ def test_leading_nat_does_not_shift_subphase_boundaries(real_pipeline_rpeaks, su
         )
         return protocol.hrv_results["x"]
 
-    reference, result = hrv(rpeaks), hrv(broken)
-    assert result.loc[(subject, "P", "A")].isna().all()
-    pd.testing.assert_series_equal(
-        result.loc[(subject, "P", "B")], reference.loc[(subject, "P", "B")], check_exact=True
-    )
+    reference = hrv({broken_subject: real_pipeline_rpeaks[broken_subject][0], other_subject: complete_other})
+    result = hrv({broken_subject: broken, other_subject: complete_other})
+    # full NaN schema for both subphases of the broken recording
+    assert result.shape == reference.shape
+    assert list(result.columns) == list(reference.columns)
+    assert result.loc[broken_subject].isna().all(axis=None)
+    assert reference.loc[broken_subject].notna().any(axis=None)
+    # the other, complete recording is bit-identical to the all-complete run (and to a run on its own)
+    pd.testing.assert_frame_equal(result.loc[[other_subject]], reference.loc[[other_subject]], check_exact=True)
+    alone = hrv({other_subject: complete_other})
+    pd.testing.assert_frame_equal(result.loc[[other_subject]], alone, check_exact=True)
 
 
-def test_leading_nat_with_irregular_rhythm_keeps_boundaries():
-    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
-
+def test_leading_nat_with_irregular_rhythm_gives_all_nan_subphases():
     rng = np.random.default_rng(3)
     steps = np.round(250 * (0.8 + 0.08 * rng.random(220))).astype(int)
     rpeaks = _synthetic_rpeaks(n=len(steps), pattern=steps)
     broken = rpeaks.copy()
     broken.loc[0, "r_peak_time"] = pd.NaT
-    complete = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES, 250)["S"]
-    split = _split_rpeak_dict_into_subphases({"S": broken}, SUBPHASES, 250)["S"]
-    assert len(split["A"]) == 0
-    pd.testing.assert_frame_equal(split["B"], complete["B"], check_exact=True)
+    result = _compute_subphases(_subphase_protocol({"S1": broken, "S2": rpeaks}))
+    reference = _compute_subphases(_subphase_protocol({"S2": rpeaks}))
+    assert result.loc["S1"].isna().all(axis=None)
+    pd.testing.assert_frame_equal(result.loc[["S2"]], reference, check_exact=True)
 
 
-def test_leading_nat_without_valid_sample_makes_all_subphases_empty():
-    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
-
-    rpeaks = _synthetic_rpeaks().astype({"r_peak_sample": float})
+def test_nat_in_second_beat_is_not_a_leading_nat():
+    """Only a missing time of the first beat makes the origin unknown; later NaT use the neighbour rule."""
+    rpeaks = _synthetic_rpeaks()
+    reference = _compute_subphases(_subphase_protocol({"S1": rpeaks}))
     broken = rpeaks.copy()
-    broken.loc[0, ["r_peak_time", "r_peak_sample"]] = [pd.NaT, np.nan]
-    split = _split_rpeak_dict_into_subphases({"S": broken}, SUBPHASES, 250)["S"]
-    assert [len(v) for v in split.values()] == [0, 0]  # windows are never shifted
-    # also through the protocol: NaN for every subphase, nothing shifted or raised
-    result = _compute_subphases(_subphase_protocol({"S1": broken.astype({"r_peak_sample": float})}))
-    assert result.isna().all(axis=None)
+    broken.loc[1, "r_peak_time"] = pd.NaT
+    result = _compute_subphases(_subphase_protocol({"S1": broken}))
+    assert result.loc[("S1", "P", "A")].isna().all()
+    pd.testing.assert_series_equal(result.loc[("S1", "P", "B")], reference.loc[("S1", "P", "B")], check_exact=True)
 
 
 def test_open_ended_last_subphase_includes_the_final_beat():
@@ -667,14 +670,14 @@ def test_open_ended_last_subphase_includes_the_final_beat():
 
     rpeaks = _synthetic_rpeaks(n=100, fs=256, pattern=(211,))
     assert rpeaks["r_peak_sample"].iloc[-1] == 20889  # 81.597656250 s
-    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0}, 256)["S"]
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0})["S"]
     assert split["B"]["r_peak_sample"].iloc[-1] == 20889
     assert len(split["B"]) == 27
     assert len(split["A"]) == 73
     # a missing last time makes the open-ended subphase NaN but never drops other beats silently
     broken = rpeaks.copy()
     broken.loc[99, "r_peak_time"] = pd.NaT
-    split = _split_rpeak_dict_into_subphases({"S": broken}, {"A": 60, "B": 0}, 256)["S"]
+    split = _split_rpeak_dict_into_subphases({"S": broken}, {"A": 60, "B": 0})["S"]
     assert len(split["B"]) == 0
     assert len(split["A"]) == 73
 

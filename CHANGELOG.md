@@ -96,7 +96,8 @@
   non-empty phases with too few R-peaks raise `InsufficientRPeaksError`; non-positive RR intervals, complex or
   infinite values, and non-increasing samples raise `ValueError`. Splitting into subphases uses the datetime column
   `r_peak_time` (inclusive at both ends; a last subphase of duration 0 lasts until the last R-peak; a missing time
-  makes the neighboring subphases NaN; non-increasing times raise `ValueError`).
+  makes the neighboring subphases NaN, a missing time of the first R-peak (the origin of the subphase times) makes all
+  subphases of that recording NaN; non-increasing times raise `ValueError`).
 - **Breaking** `biopsykit.signals.ecg.plotting`: `hrv_plot`, `rr_distribution_plot`, `hrv_poincare_plot`, and
   `hrv_frequency_plot` take R-peaks in the new schema (`r_peak_sample`; `hrv_plot` also `rr_interval_ms`) and the
   required `sampling_rate_hz` (was `sampling_rate`, default 256). `hrv_plot` no longer accepts `ecg_processor`,
@@ -113,7 +114,7 @@
   Corrected R-peaks, and HRV parameters computed from them (including frequency-domain measures), change. The
   reconstruction step moves a peak by at most one sample, but NeuroKit's subsequent artifact classification can amplify
   this (e.g., a beat is classified differently and its final position moves by several samples). On the example ECG
-  data, about 10-33 % of the corrected peaks of a phase move; the largest observed changes were 0.023 ms for
+  data, about 6-34 % of the corrected peaks of a phase move; the largest observed changes were 0.023 ms for
   `HRV_MeanNN`, 0.132 ms for `HRV_SDNN`, and 0.360 ms for `HRV_RMSSD`. Results saved with earlier versions need
   recomputation for exact agreement. The correction now raises a `ValueError` if reconstructed or corrected R-peak
   positions are not strictly increasing (e.g., two peaks fall on the same sample, or RR intervals are not positive)

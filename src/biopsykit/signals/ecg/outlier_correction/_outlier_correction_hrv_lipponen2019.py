@@ -80,7 +80,8 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
         # RR interval (to a following R-peak that does not exist) is not used, so it may be missing.
         first_sample = rpeaks["r_peak_sample"].iloc[0]
         rr_used = rpeaks["rr_interval_ms"].iloc[:-1]
-        if pd.isna(first_sample) or not np.isfinite(rr_used.to_numpy(dtype=float, na_value=np.nan)).all():
+        first_finite = np.isfinite(rpeaks["r_peak_sample"].iloc[:1].to_numpy(dtype=float, na_value=np.nan)).all()
+        if not first_finite or not np.isfinite(rr_used.to_numpy(dtype=float, na_value=np.nan)).all():
             raise ValueError(
                 "RPeakOutlierCorrectionHrvLipponen2019 needs the first 'r_peak_sample' and all 'rr_interval_ms' "
                 "(except the last, unused one) to be present and finite. Remove or impute missing R-peaks first."

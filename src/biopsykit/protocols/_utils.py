@@ -72,7 +72,7 @@ def _check_sample_times_match(data: SalivaMeanSeDataFrame, sample_times: Sequenc
         )
 
 
-def _split_rpeak_dict_into_subphases(data_dict: dict, subphases: dict[str, Any], sampling_rate_hz: float) -> dict:
+def _split_rpeak_dict_into_subphases(data_dict: dict, subphases: dict[str, Any]) -> dict:
     """Split R-peak dataframes in a nested dictionary into subphases based on their ``r_peak_time``.
 
     The R-peak schema (:obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`) stores the R-peak time in the column
@@ -87,42 +87,23 @@ def _split_rpeak_dict_into_subphases(data_dict: dict, subphases: dict[str, Any],
     * an R-peak with missing time (NaT) cannot be assigned to a subphase with certainty. It is attributed to the
       subphases of its neighboring valid R-peaks, which become empty (and thus NaN in the HRV results). All other
       subphases are unchanged
-    * if the time of the *first* R-peak is missing, the origin of all subphase times is reconstructed from the
-      ``r_peak_sample`` difference to the first valid R-peak and ``sampling_rate_hz``, so that the subphase
-      boundaries do not move. If that is not possible (missing or inconsistent ``r_peak_sample``), all subphases of
-      this recording are empty. Windows are never shifted
+    * if the time of the *first* R-peak is missing, the origin of all subphase times is unknown and all subphases of
+      this recording are empty (NaN in the HRV results). The origin is not reconstructed, and the boundaries are
+      never shifted. Other recordings are unaffected
     * empty R-peak data result in empty subphases
     """
     result_dict = {}
     for key, value in data_dict.items():
         if isinstance(value, dict):
-            result_dict[key] = _split_rpeak_dict_into_subphases(value, subphases, sampling_rate_hz)
+            result_dict[key] = _split_rpeak_dict_into_subphases(value, subphases)
             continue
         if not isinstance(value, pd.DataFrame):
             raise ValidationError(f"Expected dict or DataFrame, got {type(value)}.")
-        result_dict[key] = _split_rpeak_dataframe(value, subphases, sampling_rate_hz)
+        result_dict[key] = _split_rpeak_dataframe(value, subphases)
     return result_dict
 
 
-def _get_subphase_origin(rpeaks: pd.DataFrame, valid: np.ndarray, sampling_rate_hz: float) -> pd.Timestamp | None:
-    """Return the time of the first R-peak, reconstructing it from ``r_peak_sample`` if its time is missing."""
-    times = rpeaks["r_peak_time"]
-    if valid[0]:
-        return times.iloc[0]
-    if "r_peak_sample" not in rpeaks.columns:
-        return None
-    first_valid = int(np.flatnonzero(valid)[0])
-    sample_first = pd.to_numeric(rpeaks["r_peak_sample"].iloc[0], errors="coerce")
-    sample_ref = pd.to_numeric(rpeaks["r_peak_sample"].iloc[first_valid], errors="coerce")
-    if not (np.isfinite(sample_first) and np.isfinite(sample_ref)) or sample_first >= sample_ref:
-        return None
-    offset = pd.Timedelta(round((float(sample_ref) - float(sample_first)) * 1e9 / sampling_rate_hz), unit="ns")
-    return times.iloc[first_valid] - offset
-
-
-def _split_rpeak_dataframe(
-    rpeaks: pd.DataFrame, subphases: dict[str, Any], sampling_rate_hz: float
-) -> dict[str, pd.DataFrame]:
+def _split_rpeak_dataframe(rpeaks: pd.DataFrame, subphases: dict[str, Any]) -> dict[str, pd.DataFrame]:
     names = list(subphases.keys())
     if len(rpeaks) == 0:
         return {name: _finalize_subphase(rpeaks) for name in names}
@@ -135,10 +116,10 @@ def _split_rpeak_dataframe(
     if not (times[valid].diff().iloc[1:] > pd.Timedelta(0)).all():
         raise ValueError("'r_peak_time' must be strictly increasing.")
 
-    origin = _get_subphase_origin(rpeaks, valid, sampling_rate_hz)
-    if origin is None:
-        # the subphase boundaries cannot be established safely: never shift them
+    if not valid[0]:
+        # the origin of all subphase times (time of the first R-peak) is unknown: never shift the boundaries
         return {name: _finalize_subphase(rpeaks.iloc[0:0]) for name in names}
+    origin = times.iloc[0]
 
     windows = [tuple(w) for w in get_subphase_durations(rpeaks.iloc[0:0], subphases)]
     open_ended = np.ndim(list(subphases.values())) == 1 and list(subphases.values())[-1] == 0
