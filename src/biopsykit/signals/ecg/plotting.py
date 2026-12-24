@@ -819,10 +819,12 @@ def individual_beats_plot(
         )
     _assert_columns(ecg_processed, ["ecg"], "ecg_processed", "individual_beats_plot")
     sampling_rate_hz = _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
+    rpeaks_name = "rpeaks"
     if isinstance(rpeaks, pd.DataFrame):
         _assert_columns(rpeaks, ["r_peak_sample"], "rpeaks", "individual_beats_plot")
         rpeaks = rpeaks["r_peak_sample"]
-    samples = _to_float_array(rpeaks, "rpeaks", "individual_beats_plot")
+        rpeaks_name = "rpeaks['r_peak_sample']"
+    samples = _to_float_array(rpeaks, rpeaks_name, "individual_beats_plot")
     ecg_clean = pd.Series(
         _to_float_array(ecg_processed["ecg"], "ecg_processed['ecg']", "individual_beats_plot"),
         index=ecg_processed.index,

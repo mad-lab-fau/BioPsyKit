@@ -22,7 +22,6 @@ __all__ = ["legacy_convert_hr_data", "legacy_convert_hr_phase_dict", "legacy_con
 
 _LEGACY_HR_COLUMNS = ("ECG_Rate", LEGACY_HEART_RATE_COLUMN)
 _LEGACY_RPEAK_COLUMNS = {
-    "R_Peak_Idx": "r_peak_sample",
     "R_Peak_Quality": "r_peak_quality",
     "R_Peak_Outlier": "r_peak_outlier",
     "Heart_Rate": "heart_rate_bpm",
@@ -135,12 +134,15 @@ def legacy_convert_rpeak_data(
     legacy               new
     ==================== ===================================================
     index ``time``       column ``r_peak_time`` (timezone-aware, see below)
-    ``R_Peak_Idx``       ``r_peak_sample`` (``int64``)
+    ``R_Peak_Idx``       ``r_peak_sample`` (``int64``, rounded)
     ``RR_Interval`` (s)  ``rr_interval_ms`` (milliseconds, multiplied by 1000)
     ``R_Peak_Quality``   ``r_peak_quality``
     ``R_Peak_Outlier``   ``r_peak_outlier``
     ``Heart_Rate``       ``heart_rate_bpm``
     ==================== ===================================================
+
+    ``R_Peak_Idx`` of the legacy outlier correction can contain fractional sample positions (imputed R-peaks). They
+    are rounded to the nearest sample (at most 0.5 samples), the other values are not changed.
 
     The result has the running index ``heartbeat_id``. Timezone-naive times (as in Excel exports) are localized to
     the BioPsyKit default timezone (see :obj:`biopsykit.utils.time.tz`), like
@@ -164,7 +166,7 @@ def legacy_convert_rpeak_data(
     ------
     ValueError
         if the legacy columns ``R_Peak_Idx`` or ``RR_Interval`` are missing or ``R_Peak_Idx`` contains missing or
-        non-integer values
+        infinite values
 
     """
     if isinstance(data, Mapping):
@@ -175,15 +177,15 @@ def legacy_convert_rpeak_data(
     if missing:
         raise ValueError(f"Not a legacy R-peak dataframe: missing the columns {sorted(missing)}.")
 
-    samples = pd.to_numeric(data["R_Peak_Idx"])
-    if samples.isna().any() or not np.all(np.equal(np.mod(samples.to_numpy(dtype=float), 1), 0)):
-        raise ValueError("'R_Peak_Idx' must contain integer sample indices without missing values.")
+    samples = pd.to_numeric(data["R_Peak_Idx"]).to_numpy(dtype=float)
+    if not np.isfinite(samples).all():
+        raise ValueError("'R_Peak_Idx' must not contain missing or infinite values.")
 
     times = pd.DatetimeIndex(data.index)
     if times.tz is None:
         times = times.tz_localize(tz)
     result = pd.DataFrame(
-        {"r_peak_time": times, "r_peak_sample": samples.to_numpy(dtype="int64")},
+        {"r_peak_time": times, "r_peak_sample": np.rint(samples).astype("int64")},
         index=pd.RangeIndex(len(data), name="heartbeat_id"),
     )
     result["rr_interval_ms"] = data["RR_Interval"].to_numpy(dtype=float) * 1000
