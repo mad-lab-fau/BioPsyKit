@@ -44,7 +44,8 @@ def fixture():
 
 def test_predictions_attach_fold_labels_to_original_input_rows():
     data, algo = fixture()
-    result = predictions_as_df(algo, data, KEY)
+    with pytest.warns(UserWarning, match="cannot be verified"):
+        result = predictions_as_df(algo, data, KEY)
     assert result.index.tolist() == data.index.get_level_values("subject").tolist()
     assert result["true_labels"].tolist() == [0, 1, 2, 2]
     assert result["predicted_labels"].tolist() == [0, 10, 20, 20]
@@ -53,7 +54,8 @@ def test_predictions_attach_fold_labels_to_original_input_rows():
 def test_probability_columns_align_each_folds_class_labels():
     data, algo = fixture()
     original = data.copy(deep=True)
-    result = predict_proba_from_estimator(algo, data, KEY)
+    with pytest.warns(UserWarning, match="cannot be verified"):
+        result = predict_proba_from_estimator(algo, data, KEY)
     pd.testing.assert_index_equal(result.index, data.index)
     assert result.columns.tolist() == [0, 1, 2]
     np.testing.assert_allclose(result.to_numpy(), [[0.2, 0, 0.8], [0, 0.6, 0.4], [0.2, 0, 0.8], [0, 0.6, 0.4]])

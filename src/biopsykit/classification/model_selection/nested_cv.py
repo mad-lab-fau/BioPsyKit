@@ -1,13 +1,14 @@
 """Module with functions for model selection using "nested" cross-validation."""
 
-import warnings
 from copy import deepcopy
 from typing import Any
 
 import numpy as np
+from sklearn.base import is_regressor
 from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import BaseCrossValidator, GridSearchCV, RandomizedSearchCV
 from sklearn.pipeline import Pipeline
+from sklearn.utils.multiclass import type_of_target
 from tqdm.auto import tqdm
 
 from biopsykit.classification.utils import split_train_test
@@ -80,7 +81,10 @@ def nested_cv_param_search(  # pylint:disable=invalid-name # pylint:disable=too-
           (e.g., :class:`~sklearn.model_selection.GridSearchCV`). Each entry of "best_estimator" is the estimator that
           was chosen by the hyperparameter in the respective fold, i.e. the estimator which gave the highest
           average score (or smallest loss if specified) on the test data.
-        - "conf_matrix": list of confusion matrices from test scores for each outer fold
+        - "conf_matrix": list of confusion matrices from test scores for each outer fold. The list is empty if the
+          estimator is a regressor (see :func:`~sklearn.base.is_regressor`) or if ``y`` is not a binary or
+          multiclass target (e.g., continuous or multi-output targets), because a confusion matrix is not defined
+          for these tasks.
 
     Notes
     -----
@@ -129,6 +133,8 @@ def nested_cv_param_search(  # pylint:disable=invalid-name # pylint:disable=too-
             if hasattr(splitter, "random_state"):
                 splitter.random_state = deepcopy(random_state)
 
+    is_label_target = None
+    compute_conf_matrix = None
     for train, test in tqdm(list(outer_cv.split(X, y, groups)), desc="Outer CV"):
         cv_obj = _get_param_search_cv_object(pipeline, param_dict, inner_cv, scoring, hyper_search_params, **kwargs)
 
@@ -152,18 +158,49 @@ def nested_cv_param_search(  # pylint:disable=invalid-name # pylint:disable=too-
             results_dict.setdefault(f"test_{name}", []).append(score)
         results_dict["train_indices"].append(train)
         results_dict["test_indices"].append(test)
-        results_dict["predicted_labels"].append(cv_obj.predict(x_test))
+        y_pred = cv_obj.predict(x_test)
+        results_dict["predicted_labels"].append(y_pred)
         results_dict["true_labels"].append(y_test)
         results_dict["cv_results"].append(cv_obj.cv_results_)
         results_dict["best_estimator"].append(cv_obj.best_estimator_)
-        try:
-            results_dict["conf_matrix"].append(confusion_matrix(y_test, cv_obj.predict(x_test), normalize=None))
-        except ValueError as e:
-            if "Classification metrics can't handle a mix of multiclass and continuous targets" in str(e):
-                # TODO: add "error_handling" parameter to allow for different error handling strategies
-                warnings.warn("Cannot compute confusion matrix for regression tasks.")
+        compute_conf_matrix, is_label_target = _check_conf_matrix_decision(
+            cv_obj.best_estimator_, y, compute_conf_matrix, is_label_target
+        )
+        if compute_conf_matrix:
+            # Errors propagate, so that every outer fold has exactly one confusion matrix (see #135).
+            results_dict["conf_matrix"].append(_confusion_matrix_one_fold(y_test, y_pred))
 
     return results_dict
+
+
+def _check_conf_matrix_decision(estimator, y, compute_conf_matrix, is_label_target):
+    # Decided from the estimator type and the complete target, not from error messages. The target type is only
+    # determined after the first fit, so invalid targets keep raising the estimator's own error during fitting.
+    if is_label_target is None:
+        is_label_target = type_of_target(y) in ("binary", "multiclass")
+    fold_conf_matrix = is_label_target and not is_regressor(estimator)
+    if compute_conf_matrix is None:
+        return fold_conf_matrix, is_label_target
+    if fold_conf_matrix != compute_conf_matrix:
+        raise ValueError(
+            "The best estimators of the outer folds are a mix of classifiers and regressors, so the confusion "
+            "matrices cannot be assigned to the outer folds consistently. Use either only classifiers or only "
+            "regressors as final pipeline step in `param_dict`."
+        )
+    return compute_conf_matrix, is_label_target
+
+
+def _confusion_matrix_one_fold(y_test, y_pred):
+    try:
+        return confusion_matrix(y_test, y_pred, normalize=None)
+    except ValueError as e:
+        if type_of_target(y_pred) in ("continuous", "continuous-multioutput"):
+            raise ValueError(
+                "Cannot compute the confusion matrix because the estimator predicted continuous values for a "
+                "classification target. If the estimator is a regressor, make sure that scikit-learn recognizes it "
+                "as one (e.g., by inheriting from `sklearn.base.RegressorMixin`)."
+            ) from e
+        raise
 
 
 def _setup_scoring(scoring, **kwargs):
