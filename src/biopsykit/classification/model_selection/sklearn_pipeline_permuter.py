@@ -217,6 +217,31 @@ def _per_candidate_fold(results: pd.DataFrame) -> pd.DataFrame:
     return pd.concat(parts, axis=1)[[c for c in results.columns if c in score_cols or c in other_cols]]
 
 
+def _split_sample_identity(X: Any, y: Any) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:  # noqa: N803
+    """Return ``X`` and ``y`` as arrays and the identity of the samples and features used for fitting.
+
+    The sample labels are taken from the index of a DataFrame ``X`` (or of a Series ``y`` if ``X`` is an array), the
+    feature names from the columns of a DataFrame ``X``. Both are ``None`` for arrays.
+    """
+    sample_index = feature_names = None
+    if isinstance(X, pd.DataFrame):
+        sample_index, feature_names = X.index, X.columns
+        X = X.to_numpy()  # noqa: N806
+    if isinstance(y, pd.Series | pd.DataFrame):
+        if sample_index is None:
+            sample_index = y.index
+        elif not y.index.equals(sample_index):
+            raise ValueError("The index of `y` must be identical to the index of `X` (same labels in the same order).")
+        y = y.to_numpy()
+    if sample_index is not None and not sample_index.is_unique:
+        duplicated = sample_index[sample_index.duplicated()].unique()
+        raise ValueError(
+            "The index of `X` must uniquely identify each sample, but it contains duplicated labels: "
+            f"{list(duplicated[:5])}. Add an index level that makes the labels unique, or pass NumPy arrays."
+        )
+    return X, y, {"sample_index": sample_index, "feature_names": feature_names, "n_samples": len(X)}
+
+
 def _is_regression_scoring(scoring: str_t) -> bool:
     """Return ``True`` if all scoring metrics are scikit-learn regression metrics (e.g. MAE, R²).
 
@@ -391,7 +416,12 @@ class SklearnPipelinePermuter:
         """Dictionary specifying the selected hyperparameter search method for each estimator."""
 
         self.param_searches: dict[tuple[str, str], dict[str, Any]] = {}
-        """Dictionary with parameter search results for each pipeline step combination."""
+        """Dictionary with parameter search results for each pipeline step combination.
+
+        Besides the results of :func:`~biopsykit.classification.model_selection.nested_cv_param_search`, each entry
+        contains the identity of the fitted samples: ``"sample_index"`` (index labels of ``X``), ``"feature_names"``
+        (columns of ``X``), and ``"n_samples"``. ``"sample_index"`` and ``"feature_names"`` are ``None`` if ``X`` was
+        an array; all three are missing for results of earlier versions."""
 
         self.results: pd.DataFrame | None = None
         """Dataframe with parameter search results of each pipeline step combination."""
@@ -551,10 +581,13 @@ class SklearnPipelinePermuter:
 
         Parameters
         ----------
-        X : array-like of shape (`n_samples`, `n_features`)
+        X : array-like or :class:`~pandas.DataFrame` of shape (`n_samples`, `n_features`)
             Training vector, where `n_samples` is the number of samples and `n_features` is the number of features.
-        y : array-like of shape (`n_samples`, `n_output`) or (`n_samples`,)
-            Target (i.e., class labels) relative to X for classification or regression.
+            If ``X`` is a :class:`~pandas.DataFrame`, its index labels (which must be unique) and column names are
+            stored as the identity of the samples and features (see Notes).
+        y : array-like or :class:`~pandas.Series` of shape (`n_samples`, `n_output`) or (`n_samples`,)
+            Target (i.e., class labels) relative to X for classification or regression. If ``y`` is a
+            :class:`~pandas.Series` and ``X`` is a :class:`~pandas.DataFrame`, both must have the identical index.
         outer_cv :
             Cross-validation object determining the cross-validation splitting strategy of the outer cross-validation.
         inner_cv :
@@ -570,10 +603,19 @@ class SklearnPipelinePermuter:
             class instance (e.g., :class:`~sklearn.model_selection.GridSearchCV` or
             :class:`~sklearn.model_selection.RandomizedSearchCV`).
 
+        Notes
+        -----
+        Pass ``X`` as a :class:`~pandas.DataFrame` (e.g., the dataframe passed to
+        :func:`~biopsykit.classification.utils.prepare_df_sklearn`) to store the sample labels and feature names
+        together with the outer folds. :func:`~biopsykit.classification.analysis.predictions_as_df` and
+        :func:`~biopsykit.classification.analysis.predict_proba_from_estimator` then match the rows of the data passed
+        to them by these labels instead of by position. The values are converted to NumPy arrays before fitting, so
+        the results are identical to fitting the arrays.
+
         """
         return self._fit(X=X, y=y, outer_cv=outer_cv, inner_cv=inner_cv, scoring=scoring, use_cache=use_cache, **kwargs)
 
-    def _fit(  # noqa: C901
+    def _fit(  # noqa: C901, PLR0915
         self,
         *,
         X: np.ndarray,  # noqa: N803
@@ -587,6 +629,8 @@ class SklearnPipelinePermuter:
         **kwargs,
     ):
         self.results = None
+
+        X, y, sample_identity = _split_sample_identity(X, y)  # noqa: N806
 
         if len(self.model_combinations) == 0:
             raise ValueError("No model combinations specified. Please specify at least one model combination.")
@@ -665,6 +709,8 @@ class SklearnPipelinePermuter:
                     random_state=self.random_state,
                     **kwargs,
                 )
+                # identity of the samples and features that the stored fold positions refer to
+                result_dict.update(sample_identity)
                 self.param_searches[model_combination] = result_dict
 
                 if save_intermediate:
@@ -696,10 +742,13 @@ class SklearnPipelinePermuter:
 
         Parameters
         ----------
-        X : array-like of shape (`n_samples`, `n_features`)
+        X : array-like or :class:`~pandas.DataFrame` of shape (`n_samples`, `n_features`)
             Training vector, where `n_samples` is the number of samples and `n_features` is the number of features.
-        y : array-like of shape (`n_samples`, `n_output`) or (`n_samples`,)
-            Target (i.e., class labels) relative to X for classification or regression.
+            If ``X`` is a :class:`~pandas.DataFrame`, its index labels (which must be unique) and column names are
+            stored as the identity of the samples and features (see :meth:`fit`).
+        y : array-like or :class:`~pandas.Series` of shape (`n_samples`, `n_output`) or (`n_samples`,)
+            Target (i.e., class labels) relative to X for classification or regression. If ``y`` is a
+            :class:`~pandas.Series` and ``X`` is a :class:`~pandas.DataFrame`, both must have the identical index.
         outer_cv :
             Cross-validation object determining the cross-validation splitting strategy of the outer cross-validation.
         inner_cv :
