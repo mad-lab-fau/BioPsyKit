@@ -28,6 +28,18 @@
   input still returns an empty frame, entirely NaN input is still processed as before (short all-NaN input gives
   all-NaN output of the same dtype), and results for signals that are
   long enough are bit-for-bit unchanged.
+- `biopsykit.io.psg`: `PSGDataset.load_data` (and therefore `load_data_folder` and `from_edf_file`) selects
+  datastreams by substring, like `pandas.DataFrame.filter(like=...)`, and raises the documented `ValueError` when a
+  requested datastream matches no channel of the EDF file (#109). Each entry of `datastreams` selects all channels
+  whose name contains it (case-sensitive), e.g. `"EEG"` loads `"EEG Fpz"` and `"EEG Cz"`; exact channel names keep
+  working. The error message names the unmatched datastreams and lists the available ones. Before, the error was
+  caught, the available channels were printed, and a partial result with only the found datastreams was returned, and
+  MNE `pick` selectors loaded only the *first* matching channel under the requested key (e.g. channel types such as
+  `"eeg"`, `"data"`/`"all"`, or integer positions such as `0`). Now, a requested datastream that matches no channel
+  name raises instead of silently giving fewer datastreams, a substring loads all matching channels under their
+  channel names, an empty `datastreams` list raises `ValueError` (pass `None` to load all), and non-string entries
+  raise `ValueError`. Values of loaded channels are unchanged.
+
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
   (first timestamp for datetime, 0 for numeric times), and a subphase starting at 0 is closed at its start (the sample
