@@ -130,16 +130,12 @@ def legacy_convert_rpeak_data(
 
     The conversion is:
 
-    ==================== ===================================================
-    legacy               new
-    ==================== ===================================================
-    index ``time``       column ``r_peak_time`` (timezone-aware, see below)
-    ``R_Peak_Idx``       ``r_peak_sample`` (``int64``, rounded)
-    ``RR_Interval`` (s)  ``rr_interval_ms`` (milliseconds, multiplied by 1000)
-    ``R_Peak_Quality``   ``r_peak_quality``
-    ``R_Peak_Outlier``   ``r_peak_outlier``
-    ``Heart_Rate``       ``heart_rate_bpm``
-    ==================== ===================================================
+    * index ``time`` -> column ``r_peak_time`` (timezone-aware, see below)
+    * ``R_Peak_Idx`` -> ``r_peak_sample`` (``int64``, rounded)
+    * ``RR_Interval`` (seconds) -> ``rr_interval_ms`` (milliseconds, multiplied by 1000)
+    * ``R_Peak_Quality`` -> ``r_peak_quality``
+    * ``R_Peak_Outlier`` -> ``r_peak_outlier``
+    * ``Heart_Rate`` -> ``heart_rate_bpm``
 
     ``R_Peak_Idx`` of the legacy outlier correction can contain fractional sample positions (imputed R-peaks). They
     are rounded to the nearest sample (at most 0.5 samples), the other values are not changed.
