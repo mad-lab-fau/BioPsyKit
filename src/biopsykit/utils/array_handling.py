@@ -653,7 +653,7 @@ def accumulate_array(data: arr_t, fs_in: float, fs_out: float) -> arr_t:
     """
     arr = sanitize_input_nd(data, ncols=1)
     n_samples = int(fs_in // fs_out)
-    padded_arr = np.pad(arr, (0, n_samples - len(arr) % n_samples), "constant", constant_values=0)
+    padded_arr = np.pad(arr, (0, -len(arr) % n_samples), "constant", constant_values=0)
     out = padded_arr.reshape((len(padded_arr) // n_samples, -1)).sum(axis=1)
     if isinstance(data, pd.DataFrame) and isinstance(data.index, pd.DatetimeIndex):
         out = add_datetime_index(out, start_time=data.index[0], sampling_rate=fs_out, column_name=data.columns)
