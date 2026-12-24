@@ -80,7 +80,8 @@ class PSGDataset:
         path : :class:`pathlib.Path` or str
             Path to the .edf file
         datastreams : Optional[Sequence], optional
-            List of datastreams to load, by default None. If None, all datastreams are loaded.
+            List of datastreams (exact EDF channel names) to load, by default None. If None, all datastreams are
+            loaded.
         tz : Optional[str], optional
             Timezone of the recording, by default "Europe/Berlin".
         edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
@@ -103,7 +104,8 @@ class PSGDataset:
         ------
         ValueError
             If the EDF header clock is ambiguous or nonexistent in the recording timezone and the
-            matching ``edf_clock_*`` option is "raise", or if an option has an unsupported value.
+            matching ``edf_clock_*`` option is "raise", if an option has an unsupported value, or if any requested
+            datastream is not a channel of the .edf file.
 
         """
         cls._validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent)
@@ -242,7 +244,8 @@ class PSGDataset:
         Raises
         ------
         FileNotFoundError: if no .edf file is found in the folder
-        ValueError: if more than one .edf file is found in the folder
+        ValueError: if more than one .edf file is found in the folder or if any requested datastream is not a
+            channel of the .edf file
 
         """
         cls._validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent)
@@ -285,7 +288,7 @@ class PSGDataset:
         path : :class:`pathlib.Path` or str
             path to the .edf file
         datastreams: lst, optional
-            list of datastreams to load. If None, all datastreams are loaded
+            list of datastreams (exact EDF channel names) to load. If None, all datastreams are loaded
         tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
         edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
@@ -308,7 +311,9 @@ class PSGDataset:
 
         Raises
         ------
-        Value Error: Not all datastreams are found in the .edf file
+        ValueError
+            If any requested datastream is not a channel name of the .edf file. The message names the missing
+            datastreams and lists the available ones; no partial result is returned.
 
         """
         # load raw data
@@ -322,18 +327,20 @@ class PSGDataset:
             datastreams = data_psg.ch_names
         if isinstance(datastreams, str):
             datastreams = [datastreams]
+        datastreams = list(datastreams)
+
+        # validate the full selection before extracting anything (exact channel names only)
+        missing = [datastream for datastream in datastreams if datastream not in data_psg.ch_names]
+        if missing:
+            raise ValueError(
+                f"Datastreams {missing} not found in {Path(path).name}. Available datastreams: {data_psg.ch_names}."
+            )
 
         # save extracted datastreams in dict
         result_dict = {}
         for datastream in datastreams:
-            try:
-                psg_datastream = data_psg.copy().pick([datastream]).get_data()[0, :]
-                result_dict[datastream] = pd.DataFrame(psg_datastream, index=time_idx, columns=[datastream])
-            except ValueError:
-                print(
-                    "Not all channels match the selected datastreams - Following Datastreams are available: "
-                    + str(data_psg.ch_names)
-                )
+            psg_datastream = data_psg.copy().pick([datastream]).get_data()[0, :]
+            result_dict[datastream] = pd.DataFrame(psg_datastream, index=time_idx, columns=[datastream])
 
         return result_dict, fs, start_time
 
