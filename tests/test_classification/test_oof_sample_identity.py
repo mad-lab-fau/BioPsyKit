@@ -5,6 +5,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.exceptions import DataConversionWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import KFold, RepeatedStratifiedKFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
@@ -105,14 +106,24 @@ def test_reordered_data_without_stored_labels_is_detected_where_possible(data, f
     [
         (lambda d: pd.concat([d, d.iloc[[0]]]), "duplicated labels"),
         (lambda d: d.iloc[1:], "labels missing in `data`"),
-        (lambda d: d.rename(index={"s03": "s99"}, level="subject"), "labels not used for fitting"),
-        (lambda d: d.droplevel("label"), "level"),
+        (lambda d: d.rename(index={"s03": "s99"}, level="subject"), r"labels missing in `data`: \[\('s03', 1\)\]"),
+        (lambda d: d.droplevel("label"), r"level\(s\) \['subject'\], but .* level\(s\) \['subject', 'label'\]"),
+        (lambda d: d.set_axis(pd.RangeIndex(12)), r"level\(s\) \['unnamed level'\]"),
     ],
 )
 @pytest.mark.parametrize("func", [predictions_as_df, predict_proba_from_estimator])
 def test_mismatching_sample_labels_raise(data, fitted_df, modify, match, func):
     with pytest.raises(ValueError, match=match):
         func(fitted_df, modify(data), KEY)
+
+
+@pytest.mark.parametrize("func", [predictions_as_df, predict_proba_from_estimator])
+def test_additional_samples_in_data_are_ignored(data, fitted_df, func):
+    expected = func(fitted_df, data, KEY)
+    extra = make_data(4).rename(index=lambda s: s.replace("s", "x"), level="subject")
+    superset = pd.concat([extra.iloc[:2], data.iloc[::-1], extra.iloc[2:]])
+    result = func(fitted_df, superset, KEY)
+    pd.testing.assert_frame_equal(result, expected.iloc[::-1])
 
 
 def test_feature_columns_are_matched_by_name(data, fitted_df):
@@ -131,11 +142,25 @@ def test_fit_rejects_ambiguous_sample_labels(data):
         fit(data, pd.Series(labels(data), index=data.index[::-1]))
 
 
-def test_series_labels_provide_sample_identity(data):
-    permuter = fit(data.to_numpy(), pd.Series(labels(data), index=data.index))
-    shuffled = data.iloc[::-1]
-    predictions = predictions_as_df(permuter, shuffled, KEY)
-    assert predictions["true_labels"].tolist() == labels(shuffled).tolist()
+def test_array_x_with_series_y_stores_no_identity_and_matches_by_position(data, fitted_array):
+    # the index of `y` (here a default RangeIndex) is never used as sample identity
+    permuter = fit(data.to_numpy(), pd.Series(labels(data)))
+    search = next(iter(permuter.param_searches.values()))
+    assert search["sample_index"] is None
+    assert search["feature_names"] is None
+    with pytest.warns(UserWarning, match=UNVERIFIED):
+        predictions = predictions_as_df(permuter, data, KEY)
+    with pytest.warns(UserWarning, match=UNVERIFIED):
+        pd.testing.assert_frame_equal(predictions, predictions_as_df(fitted_array, data, KEY))
+    assert predictions["true_labels"].tolist() == labels(data).tolist()
+
+
+def test_single_column_dataframe_y_is_used_as_1d_target(data, fitted_df):
+    y = pd.DataFrame({"label": labels(data)}, index=data.index)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DataConversionWarning)
+        permuter = fit(data, y)
+    pd.testing.assert_frame_equal(predictions_as_df(permuter, data, KEY), predictions_as_df(fitted_df, data, KEY))
 
 
 def test_repeated_cv_exports_identify_the_outer_fold(data):

@@ -63,7 +63,8 @@ def predictions_as_df(
         :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter` instance
     data : :class:`~pandas.DataFrame`
         input data. If the pipeline was fitted with a dataframe, its rows are matched to the fitted samples by their
-        index labels (see Notes), otherwise by position.
+        index labels and may contain additional samples, which are ignored (see Notes). Otherwise, rows are matched
+        by position.
     pipeline : tuple
         pipeline to get predictions from
     label_mapping : dict, optional
@@ -75,27 +76,32 @@ def predictions_as_df(
         Default: ``None``
     include_outer_fold : bool, optional
         ``True`` to append the outer fold of each prediction as index level ``outer_fold``, ``False`` to omit it, or
-        ``None`` to append it only if a sample was tested in more than one outer fold (e.g., repeated
-        cross-validation). Default: ``None``
+        ``None`` to append it only if at least one sample was tested in more than one outer fold (e.g., repeated
+        cross-validation). With ``None``, the output schema therefore depends on the splits: for splitters that do
+        not partition the samples (e.g., :class:`~sklearn.model_selection.ShuffleSplit`), whether the level is added
+        can depend on the random draw, so pass ``True`` explicitly there. Default: ``None``
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        predictions as dataframe, with one row per sample and outer fold in which it was tested, in the row order
-        of ``data``
+        predictions as dataframe, with one row per fitted sample and outer fold in which it was tested, in the row
+        order of ``data``
 
     Raises
     ------
     ValueError
-        if the index labels of ``data`` do not match the samples used for fitting (missing, duplicated, or
-        additional labels) or if ``data`` has a different number of rows than the fitted samples
+        if the index of ``data`` does not identify the samples used for fitting (fitted labels missing, duplicated
+        labels, or a different number of index levels) or, if no sample labels were stored, if ``data`` has a
+        different number of rows than the fitted samples
 
     Notes
     -----
     :meth:`~biopsykit.classification.model_selection.SklearnPipelinePermuter.fit` stores the index labels of a
     dataframe ``X``. Predictions are assigned to the rows of ``data`` with the same labels, so ``data`` may be in
-    any row order. If no labels were stored (``X`` was an array, or results of an earlier version), rows are matched
-    by position and a warning is emitted: ``data`` must then be in the same row order as during fitting.
+    any row order and may contain additional samples (e.g., samples excluded from fitting); rows of samples that were
+    not used for fitting are not part of the output. If no labels were stored (``X`` was an array, or results of an
+    earlier version), rows are matched by position and a warning is emitted: ``data`` must then contain exactly the
+    fitted samples in the same row order as during fitting.
 
     The outer fold is the position of the split in ``outer_cv.split()``. For repeated cross-validation (e.g.,
     :class:`~sklearn.model_selection.RepeatedStratifiedKFold`), the repetition is ``outer_fold // n_splits``.
@@ -137,9 +143,9 @@ def predict_proba_from_estimator(
         :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter` instance
     data : :class:`~pandas.DataFrame`
         input data with the features as columns and the labels in index level ``label_col``. If the pipeline was
-        fitted with a dataframe, rows are matched to the fitted samples by their index labels and columns to the
-        fitted features by their names (see :func:`~biopsykit.classification.analysis.predictions_as_df`),
-        otherwise by position.
+        fitted with a dataframe, rows are matched to the fitted samples by their index labels (additional samples
+        are ignored) and columns to the fitted features by their names (see
+        :func:`~biopsykit.classification.analysis.predictions_as_df`), otherwise by position.
     pipeline : tuple
         pipeline to get predictions from
     label_col : str, optional
@@ -151,20 +157,23 @@ def predict_proba_from_estimator(
         Default: ``None``
     include_outer_fold : bool, optional
         ``True`` to append the outer fold of each prediction as index level ``outer_fold``, ``False`` to omit it, or
-        ``None`` to append it only if a sample was tested in more than one outer fold (e.g., repeated
-        cross-validation). Default: ``None``
+        ``None`` to append it only if at least one sample was tested in more than one outer fold (e.g., repeated
+        cross-validation). With ``None``, the output schema therefore depends on the splits: for splitters that do
+        not partition the samples (e.g., :class:`~sklearn.model_selection.ShuffleSplit`), whether the level is added
+        can depend on the random draw, so pass ``True`` explicitly there. Default: ``None``
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        dataframe with predictions as probabilities, with one row per sample and outer fold in which it was tested,
-        in the row order of ``data``
+        dataframe with predictions as probabilities, with one row per fitted sample and outer fold in which it was
+        tested, in the row order of ``data``
 
     Raises
     ------
     ValueError
-        if the index labels of ``data`` do not match the samples used for fitting, if its columns do not match the
-        fitted features, or if its labels differ from the labels used for fitting
+        if the index of ``data`` does not identify the samples used for fitting (see
+        :func:`~biopsykit.classification.analysis.predictions_as_df`), if its columns do not match the fitted
+        features, or if its labels differ from the labels used for fitting
 
     """
     row = _pipeline_summary_row(pipeline_permuter.metric_summary(), pipeline)
@@ -213,7 +222,10 @@ def _fitted_search(pipeline_permuter: SklearnPipelinePermuter, pipeline: tuple[s
 
 
 def _data_rows(data: pd.DataFrame, search: dict | None, pipeline: tuple[str], stacklevel: int) -> np.ndarray:
-    """Return the row position in ``data`` of each sample used for fitting (in the order of fitting)."""
+    """Return the row position in ``data`` of each sample used for fitting (in the order of fitting).
+
+    Additional samples in ``data`` are allowed; their rows are not returned.
+    """
     sample_index = None if search is None else search.get("sample_index")
     if sample_index is None:
         n_samples = None if search is None else search.get("n_samples")
@@ -230,22 +242,25 @@ def _data_rows(data: pd.DataFrame, search: dict | None, pipeline: tuple[str], st
     index = data.index
     if index.nlevels != sample_index.nlevels:
         raise ValueError(
-            f"The index of `data` has the level(s) {list(index.names)}, but the samples of pipeline {pipeline} are "
-            f"identified by the level(s) {list(sample_index.names)}."
+            f"The index of `data` has the level(s) {_level_names(index)}, but the samples of pipeline {pipeline} "
+            f"are identified by the level(s) {_level_names(sample_index)}."
         )
     problems = {
         "duplicated labels": index[index.duplicated()].unique(),
         "labels missing in `data`": sample_index.difference(index, sort=False),
-        "labels not used for fitting": index.difference(sample_index, sort=False),
     }
     problems = {k: list(v[:5]) for k, v in problems.items() if len(v) > 0}
     if problems:
         details = "; ".join(f"{k}: {v}" for k, v in problems.items())
         raise ValueError(
-            f"The index of `data` does not match the samples used for fitting pipeline {pipeline} ({details}; "
+            f"The index of `data` does not identify the samples used for fitting pipeline {pipeline} ({details}; "
             "at most five shown each)."
         )
     return index.get_indexer(sample_index)
+
+
+def _level_names(index: pd.Index) -> list[str]:
+    return [name if name is not None else "unnamed level" for name in index.names]
 
 
 def _take_rows(rows: np.ndarray, positions: np.ndarray) -> np.ndarray:
