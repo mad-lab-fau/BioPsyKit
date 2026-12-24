@@ -640,6 +640,17 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         params : dict, optional
             dictionary with parameters provided to the different processing steps.
 
+        Raises
+        ------
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValueError
+            If ``hrv_extraction_algo`` has an invalid ``hrv_types`` value, or ``hrv_r_peak_correction_algo`` is an
+            invalid string.
+        ValidationError
+            If the R-peaks of a phase are not a valid R-peak result dataframe (columns ``r_peak_sample`` and, with
+            correction, ``rr_interval_ms``).
+
         """
         if study_part is None:
             study_part = "Study"

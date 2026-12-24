@@ -44,6 +44,35 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
             raise ValueError(f"quality_threshold must be a float between 0 and 1. Got {self.quality_threshold}.")
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
+        """Detect outliers in the R-peak data.
+
+        Parameters
+        ----------
+        ecg : :class:`~pandas.DataFrame`
+            Not used by this detector.
+        rpeaks : :class:`~pandas.DataFrame`
+            The R-peak data. Needs the column ``r_peak_quality`` (real-valued) and a unique index.
+        sampling_rate_hz : float
+            The sampling rate of the ECG signal in Hz.
+
+        Returns
+        -------
+        Self
+            The instance with ``points_`` set: a dataframe with the boolean column ``is_outlier`` and the index of
+            ``rpeaks``.
+
+        Raises
+        ------
+        ValueError
+            If ``quality_threshold`` is not between 0 and 1.
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValidationError
+            If ``rpeaks`` is not a dataframe with the column ``r_peak_quality`` or its index is not unique.
+        InsufficientRPeaksError
+            If there are fewer than 2 R-peaks.
+
+        """
         self._validate_inputs(rpeaks, sampling_rate_hz, ("r_peak_quality",))
 
         quality = rpeaks["r_peak_quality"]

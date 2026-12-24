@@ -52,6 +52,38 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
             )
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:
+        """Detect outliers in the R-peak data.
+
+        Parameters
+        ----------
+        ecg : :class:`~pandas.DataFrame`
+            ECG signal (dataframe with the column ``ecg``) of at least 4 s.
+        rpeaks : :class:`~pandas.DataFrame`
+            The R-peak data. Needs the column ``r_peak_sample`` (real-valued) and a unique index.
+        sampling_rate_hz : float
+            The sampling rate of the ECG signal in Hz.
+
+        Returns
+        -------
+        Self
+            The instance with ``points_`` set: a dataframe with the boolean column ``is_outlier`` and the index of
+            ``rpeaks``.
+
+        Raises
+        ------
+        ValueError
+            If ``correlation_threshold`` is not between 0 and 1.
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValidationError
+            If ``rpeaks`` is not a dataframe with the column ``r_peak_sample``, its index is not unique, or ``ecg``
+            is not a dataframe with the column ``ecg``.
+        InsufficientRPeaksError
+            If there are fewer than 4 R-peaks.
+        InsufficientSignalDurationError
+            If the ECG is shorter than 4 s.
+
+        """
         self._validate_inputs(rpeaks, sampling_rate_hz, ("r_peak_sample",))
 
         _validate_ecg_column(ecg)
