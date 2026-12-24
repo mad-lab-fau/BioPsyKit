@@ -76,6 +76,11 @@
 
 ### Bugfixes
 
+- `biopsykit.io`: Folder loaders (`PSGDataset.load_data_folder`, `FibionDataset.from_folder`,
+  `load_folder_nilspod`, `load_synced_session_nilspod`, `load_hr_phase_dict_folder`, `load_hr_phase_dict_csv`,
+  `load_logs_all_subjects`, `load_log_one_subject`, `load_withings_sleep_analyzer_raw_folder`) and
+  `biopsykit.utils.file_handling.get_subject_dirs` now ignore macOS AppleDouble files (names starting with `._`)
+  instead of failing or trying to parse them.
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
   default string and categorical ordering. Raise a descriptive `ValueError` for missing x or hue values before
