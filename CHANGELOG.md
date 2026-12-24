@@ -253,6 +253,32 @@
   `ValueError`s). Some inputs that NeuroKit could filter before now raise, e.g., `neurokit` at 45 Hz, `biosppy` at
   95 Hz, or `biosppy` with 4.8 s at 100 Hz. All-NaN input of any length gives all-NaN output. Results for inputs that
   meet the minimums are unchanged.
+- `biopsykit.signals.ecg`: Missing ECG samples (NaN gaps) stay missing through the whole ECG pipeline instead of being
+  filled silently. Results change only for ECG signals with missing values; signals without missing values give
+  identical results.
+  - `EcgPreprocessingNeurokit.clean` fills gaps only for filtering (forward fill, as NeuroKit did) and sets the
+    filtered values at the missing samples back to NaN. All other samples are unchanged.
+  - `RPeakExtractionNeurokit.extract` detects R-peaks on a gap-filled copy. NeuroKit itself detects no R-peak after the
+    first NaN sample: with the cleaned 60 s of `get_ecg_example()` and NaN from 20.0 to 23.0 s it found 26 instead of
+    85 R-peaks, all before the gap. R-peaks in gaps are discarded; `rr_interval_ms` and `heart_rate_bpm` of an R-peak
+    whose interval to the next R-peak spans missing samples are NaN, and `ecg_quality` and the interpolated heart rate
+    of `ecg_processed_` are NaN at missing samples. A false R-peak can be detected shortly after a gap (as before);
+    the outlier detection handles it like any other.
+  - `RPeakOutlierCorrection` imputes only outliers; missing `rr_interval_ms` (gaps) stay missing, and the heart rate of
+    `ecg_processed_` is NaN at missing ECG samples.
+  - `RPeakOutlierCorrectionHrvLipponen2019` corrects the R-peaks before and after each gap as separate segments and
+    now also returns the column `rr_interval_ms` (NaN for the last R-peak and for intervals that span a gap). Before,
+    a missing `rr_interval_ms` raised a `ValueError`.
+  - `HrvExtraction` excludes RR intervals that span gaps (missing `rr_interval_ms`, except for the last R-peak) and,
+    via NeuroKit, differences of successive RR intervals across gaps. Frequency-domain features interpolate the RR
+    series across gaps. `compute_hrv_results` of `BaseProtocol` gives NaN only for missing `r_peak_sample`, no longer
+    for missing `rr_interval_ms`.
+  - `RPeakOutlierDetectionCorrelation` no longer fails on ECG data with missing values in a nullable dtype.
+
+  Effect with `EcgProcessingPipeline.get_default_biopsykit_pipeline()` on the first 60 s of `get_ecg_example()` with
+  NaN from 20.0 to 23.0 s: before, the gap was bridged by one RR interval of 3289 ms, and `HRV_MeanNN`, `HRV_SDNN`,
+  `HRV_RMSSD` were 702.53, 49.45, 38.65 ms; now they are 699.57, 44.09, 35.36 ms (without the gap: 699.89, 42.28,
+  33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a

@@ -62,6 +62,23 @@ With ``handle_missing_events="raise"``, too few R-peaks raise
 ``"warn"`` states in its warning which results were kept; ``"ignore"`` does not warn. Invalid parameters of any step
 raise ``ValueError`` before processing in every mode.
 
+Missing ECG samples
+-------------------
+
+Missing samples (NaN gaps) in the input ECG stay missing in every stage; they are never filled silently:
+
+* ``ecg_clean_`` is NaN at the missing samples. Gaps are filled only for filtering, so samples next to a gap can
+  contain small filter transients.
+* R-peaks are detected on a gap-filled copy; R-peaks in gaps are discarded. ``rr_interval_ms`` and
+  ``heart_rate_bpm`` of the R-peak before a gap are NaN in ``rpeaks_raw_`` and ``rpeaks_`` (the outlier correction
+  imputes only outliers), and the heart rate and signal quality in ``ecg_processed_`` are NaN at missing samples.
+* ``rpeaks_hrv_`` marks RR intervals that span a gap with NaN in ``rr_interval_ms``; the HRV-specific correction runs
+  separately on each gap-free segment.
+* ``hrv_extracted_`` excludes RR intervals that span gaps and differences of successive RR intervals across gaps.
+  Frequency-domain features interpolate the RR series across gaps.
+
+A false R-peak can be detected shortly after a gap; the outlier detection handles it like any other.
+
 Repeated and failed runs
 ------------------------
 
