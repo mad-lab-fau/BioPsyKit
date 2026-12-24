@@ -227,8 +227,18 @@
   (`ecg_result`, `heart_rate`, `rpeaks`) cannot be passed to `ecg_plot`, `individual_beats_plot`, `Protocol.add_hr_data`
   and `compute_hrv_results` anymore without these conversions (and `ecg_result` has no conversion); use
   `EcgProcessingPipeline` instead.
+- `biopsykit.signals.ecg.preprocessing`: `EcgPreprocessingNeurokit.clean` requires a minimum duration and sampling rate
+  per method (`neurokit`: 0.5 s and 50 Hz, `biosppy`: 5 s and 100 Hz; #100, #127). Shorter signals raise
+  `InsufficientSignalDurationError`, and invalid or too-low sampling rates raise `EcgProcessingError` (both are
+  `ValueError`s). Some inputs that NeuroKit could filter before now raise, e.g., `neurokit` at 45 Hz, `biosppy` at
+  95 Hz, or `biosppy` with 4.8 s at 100 Hz. All-NaN input of any length gives all-NaN output. Results for inputs that
+  meet the minimums are unchanged.
 
 ### Bugfixes
+- `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
+  multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
+  input now raises a `ValueError` instead of returning a single 0.
+
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: Splitting into subphases (`split_dict_into_subphases`,
   `get_subphase_durations`, `BaseProtocol.compute_hr_results`, HR/HRV above baseline, `hr_ensemble_plot` subphase
   markers) is now time-based and shares one implementation with the R-peak splitter. The open-ended last subphase
@@ -323,6 +333,12 @@
   ambiguous (cached results without `draw_position` are rejected the same way). `merge_permuter_instances` keeps all
   raw draws and re-identifies the merged candidates (results of invalid merges lose `draw_position` and are rejected on
   reload; legacy fitted pickles are recomputed from their stored searches). Grid-search results are unchanged; means, ranking and best pipeline of randomized searches may change.
+- `biopsykit.utils.array_handling`: `sanitize_input_series` returns the single column of a one-row DataFrame as a Series
+  instead of a scalar, and raises a `ValueError` for DataFrames without exactly one column.
+- `biopsykit.signals.ecg.preprocessing`, `biopsykit.signals.icg.preprocessing`: `EcgPreprocessingNeurokit.clean` and
+  `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input (for the new ECG minimums,
+  see Breaking changes). ICG signals too short for the selected filter now give NaN output with the input index instead
+  of a filter error. Results for signals long enough to filter are unchanged.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
 

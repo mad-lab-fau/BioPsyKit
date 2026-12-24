@@ -1,9 +1,19 @@
+import numpy as np
 import pandas as pd
 from scipy import signal
 from tpcp import Algorithm, Parameter
 
 from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import is_icg_raw_dataframe
+
+_SAVGOL_WINDOW_LENGTH = 61
+
+
+def _sosfiltfilt_min_length(sos: np.ndarray) -> int:
+    """Return the minimum number of samples that :func:`scipy.signal.sosfiltfilt` accepts with its default padding."""
+    ntaps = 2 * sos.shape[0] + 1 - min(int((sos[:, 2] == 0).sum()), int((sos[:, 5] == 0).sum()))
+    # sosfiltfilt rejects inputs with length <= padlen (= 3 * ntaps)
+    return 3 * ntaps + 1
 
 
 class IcgPreprocessingBandpass(Algorithm):
@@ -62,7 +72,7 @@ class IcgPreprocessingBandpass(Algorithm):
         """
         is_icg_raw_dataframe(icg)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
-        icg = icg.squeeze()
+        icg = icg.iloc[:, 0]
 
         if icg.empty:
             self.icg_clean_ = pd.DataFrame(index=icg.index, columns=["icg_der"])
@@ -73,18 +83,26 @@ class IcgPreprocessingBandpass(Algorithm):
 
         if self.method == "butterworth":
             sos = signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=sampling_rate_hz)
-            clean_signal = signal.sosfiltfilt(sos, icg)
+            min_length = _sosfiltfilt_min_length(sos)
         elif self.method == "elliptic":
             rp = 1.0
             rs = 80.0
             sos = signal.ellip(
                 N=2, rp=rp, rs=rs, Wn=[0.75, 40], btype="bandpass", output="sos", fs=sampling_rate_hz, analog=False
             )
+            min_length = _sosfiltfilt_min_length(sos)
+        else:  # savgol (Savitzky-Golay filter, for high frequency noise?!)
+            min_length = _SAVGOL_WINDOW_LENGTH
+
+        # Signals too short for the filter (insufficient duration) get NaN output instead of a filter error.
+        if len(icg) < min_length:
+            self.icg_clean_ = pd.DataFrame(np.nan, index=icg.index, columns=["icg_der"])
+            return self
+
+        if self.method in ["butterworth", "elliptic"]:
             clean_signal = signal.sosfiltfilt(sos, icg)
-        elif self.method == "savgol":  # Savitzky-Golay filter (for high frequency noise?!)
-            clean_signal = signal.savgol_filter(icg, window_length=61, polyorder=3)
         else:
-            raise ValueError("This should not happen")
+            clean_signal = signal.savgol_filter(icg, window_length=_SAVGOL_WINDOW_LENGTH, polyorder=3)
 
         self.icg_clean_ = pd.DataFrame(clean_signal, index=icg.index, columns=["icg_der"])
         return self
