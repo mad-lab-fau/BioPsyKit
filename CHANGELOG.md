@@ -18,6 +18,25 @@
 
 ### Breaking changes
 
+- `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
+  `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows
+  Forouzanfar et al. (2018): a B-point is an outlier if its *absolute* deviation from the median exceeds 3 times the
+  *scaled* MAD (MAD x 1.4826, as MATLAB's `isoutlier`), i.e., if it occurs too early or too late (#95). Before, only
+  positive deviations (B-points too early) were flagged, the threshold used the unscaled MAD (about 1.48 times tighter
+  than published), and a single missing B-point made the MAD NaN, so no finite outlier was detected in that cycle.
+  Median and MAD are now computed from finite values only; missing B-points are still returned for imputation; infinite
+  values raise a `ValueError`. Both algorithms now emit a `UserWarning` when they stop at their maximum number of
+  correction cycles (29 and 199) while outliers are still detected (before, they stopped silently). Results change for
+  most inputs. On the PEP test data (`tests/test_data/pep/pep_test_ecg.csv`/`pep_test_icg.csv`, 1000 Hz, 15 heartbeats;
+  `HeartbeatSegmentationNeurokit`, `CPointExtractionScipyFindPeaks`, `BPointExtractionForouzanfar2018`,
+  `QPeakExtractionMartinez2004Neurokit`, `PepExtraction`, all defaults), 7 (linear interpolation) and 8 (Forouzanfar)
+  instead of 4 and 3 B-points are corrected and the mean PEP changes from 92.0 to 87.7 ms and from 91.8 to 86.9 ms;
+  both converge after 3 cycles. A B-point shifted 100 samples later is now corrected (3891 to 3788/3787; detected value
+  3791; mean PEP 110.0 to 91.5 ms and 100.7 to 91.7 ms) instead of being kept (PEP 198 ms). Known limitation (as in the
+  published method): the stationarization baseline is computed with the outliers included, so neighbors of a large
+  outlier can be over-corrected. For a B-point shifted 100 samples earlier, its neighbors move up to 52 samples
+  earlier and the mean PEP drops from 90.6 to 71.0 ms (linear interpolation) and from 89.8 to 72.7 ms (Forouzanfar).
+
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
   (first timestamp for datetime, 0 for numeric times), and a subphase starting at 0 is closed at its start (the sample
@@ -194,19 +213,6 @@
   meet the minimums are unchanged.
 
 ### Bugfixes
-- `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
-  `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now flags B-points
-  whose *absolute* deviation from the median exceeds 3 times the MAD, as described by Forouzanfar et al. (2018) (B-points
-  that occur "too early or too late"). Before, only positive deviations (B-points too early relative to the C-point)
-  were flagged, and a single missing B-point made the MAD NaN, so no finite outlier was detected in that cycle. Median
-  and MAD are now computed from finite values only; missing B-points are still returned for imputation; infinite values
-  raise a `ValueError` (#95). Results change for all inputs with B-points that deviate in the negative direction (too
-  late) or with missing B-points. On the PEP test data (`tests/test_data/pep/pep_test_ecg.csv`/`pep_test_icg.csv`,
-  15 heartbeats, `BPointExtractionForouzanfar2018` B-points), 10 instead of 3–4 B-points are corrected and the mean PEP
-  (Q-peaks: `QPeakExtractionMartinez2004Neurokit`) drops from 92.0 to 83.8 ms (linear interpolation) and from 91.8 to
-  83.9 ms (Forouzanfar). A B-point shifted 100 samples too late is now corrected (3891 to 3788; detected value 3791)
-  instead of being kept (PEP 198 ms).
-
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
