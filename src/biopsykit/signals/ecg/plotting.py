@@ -487,7 +487,7 @@ def _hr_plot_plot_outlier(heart_rate: pd.DataFrame, outlier: np.ndarray, ax: plt
     if outlier is not None:
         ax.scatter(
             x=outlier,
-            y=heart_rate.loc[outlier, "heart_rate_bpm"],
+            y=_hr_values(heart_rate).loc[outlier],
             color=colors_all.phil,
             zorder=3,
             label="ECG Outlier",
