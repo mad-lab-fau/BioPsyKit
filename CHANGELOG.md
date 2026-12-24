@@ -259,6 +259,20 @@
 - `biopsykit.io.fibion`: Fibion CSV loading works without the optional MNE backend. EDF loading imports it on demand
   and names the correct `biopsykit[mne]` extra if it is missing. EDF file and folder paths accept strings as documented.
 - Align out-of-fold predictions by stored test positions and probability columns by the fitted model's class labels.
+- `biopsykit.classification`: Out-of-fold exports can no longer be silently assigned to the wrong sample (#111).
+  `SklearnPipelinePermuter.fit` (and `fit_and_save_intermediate`) accept a DataFrame `X` (and a Series `y`) and store
+  the sample labels (index of `X`, which must be unique), the feature names, and the number of samples with the
+  results of each pipeline combination (`param_searches`, also in pickles). `predictions_as_df` and
+  `predict_proba_from_estimator` match the rows of `data` to the fitted samples by these labels, so `data` may be in any
+  row order; the output follows the row order of `data`. Missing, duplicated, or additional sample labels, a different
+  number of index levels, and (for `predict_proba_from_estimator`) different feature columns raise a `ValueError`;
+  columns in a different order are matched by name. Before, rows were matched by position only, so `data` in a
+  different row order than during fitting gave predictions and probabilities of other samples without any error. CV
+  scores and metrics are unchanged, and for correctly ordered `data` the outputs are identical to before. Results
+  without stored labels (fitted with NumPy arrays or by an earlier version) keep matching by position and emit a
+  `UserWarning`; a different number of rows than fitted raises a `ValueError`. `predict_proba_from_estimator` raises a
+  `ValueError` if the labels in `label_col` of `data` differ from the labels used for fitting (this also catches
+  misordered rows when no sample labels are stored).
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.
@@ -303,6 +317,12 @@
 
 ### Changes
 
+- `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
+  `include_outer_fold`. By default (`None`), the index level `outer_fold` (position of the split in
+  `outer_cv.split()`) is appended if a sample was tested in more than one outer fold (e.g.,
+  `RepeatedStratifiedKFold`), so that the repeated rows of a sample can be told apart; for repeated CV, the repetition
+  is `outer_fold // n_splits`. Before, these exports contained duplicate index entries per sample. Outputs of
+  non-repeated CV are unchanged unless `include_outer_fold=True` (#111).
 - `biopsykit.plotting`: `multi_feature_boxplot` returns a list of axes when creating subplots, including a one-element
   list for a single feature. Previously, a single feature raised an error and multiple features returned a NumPy array.
   This also applies to the `saliva_multi_feature_boxplot` wrappers in `biopsykit.protocols.plotting` and `BaseProtocol`.
