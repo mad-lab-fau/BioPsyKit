@@ -650,3 +650,142 @@ def test_pipeline_normal_recording_is_unaffected_by_mode(mode, example_ecg):
     assert not [w for w in caught if "R-peak" in str(w.message) or "R peak" in str(w.message)]
     assert len(pipeline.rpeaks_) > 100
     assert pipeline.hrv_extracted_[["HRV_MeanNN", "HRV_SDNN"]].notna().all(axis=None)
+
+
+# --- Protocol.compute_hrv_results ---------------------------------------------------------------------------------
+
+from biopsykit.example_data import (  # noqa: E402
+    get_ecg_processing_results_path_example,
+    get_hr_subject_data_dict_example,
+)
+from biopsykit.protocols import BaseProtocol  # noqa: E402
+from biopsykit.signals.ecg._hrv import compute_hrv_from_rpeaks, resolve_hrv_algos  # noqa: E402
+
+PROTOCOL_FS = 256.0
+
+
+@pytest.fixture(scope="module")
+def protocol_rpeaks():
+    """R-peaks of the example protocol data (subjects Vp01/Vp02, phases Baseline/Stress/Recovery...)."""
+    path = get_ecg_processing_results_path_example()
+    out = {}
+    for subject in ["Vp01", "Vp02"]:
+        phases = pd.read_excel(path / f"rpeaks_result_{subject}.xlsx", sheet_name=None, index_col=0)
+        out[subject] = {
+            phase: pd.DataFrame(
+                {
+                    "r_peak_time": df.index.to_numpy(),
+                    "r_peak_sample": df["R_Peak_Idx"].round().astype(int).to_numpy(),
+                    "rr_interval_ms": df["RR_Interval"].to_numpy() * 1000,
+                }
+            ).rename_axis("heartbeat_id")
+            for phase, df in phases.items()
+        }
+    return out
+
+
+def _protocol(data):
+    protocol = BaseProtocol(name="test")
+    protocol.add_hr_data(get_hr_subject_data_dict_example(), rpeak_data=data)
+    return protocol
+
+
+def _compute(data, **kwargs):
+    protocol = _protocol(data)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        protocol.compute_hrv_results("x", sampling_rate_hz=PROTOCOL_FS, **kwargs)
+    return protocol.hrv_results["x"], [w for w in caught if "HRV is NaN" in str(w.message)]
+
+
+@pytest.mark.parametrize("n_peaks", [1, 2, 3])
+@pytest.mark.parametrize("correction", ["default", None])
+@pytest.mark.parametrize("hrv_types", ["default", "all", "time"])
+def test_compute_hrv_results_too_few_rpeaks_give_nan_row_and_warning(n_peaks, correction, hrv_types, protocol_rpeaks):
+    kwargs = {"hrv_r_peak_correction_algo": correction, "hrv_extraction_algo": HrvExtraction(hrv_types=hrv_types)}
+    reference, ref_warnings = _compute(protocol_rpeaks, **kwargs)
+    assert not ref_warnings
+    data = {s: dict(phases) for s, phases in protocol_rpeaks.items()}
+    phase = next(iter(data["Vp01"]))
+    data["Vp01"][phase] = data["Vp01"][phase].iloc[:n_peaks]
+    result, caught = _compute(data, **kwargs)
+    minimum = HrvExtraction(hrv_types=hrv_types)._required_rpeaks()  # noqa: SLF001
+    if correction is not None:
+        minimum = max(minimum, RPeakOutlierCorrectionHrvLipponen2019._MIN_RPEAKS)  # noqa: SLF001
+    if n_peaks >= minimum:
+        assert not caught
+        assert result.loc[("Vp01", phase)].notna().any()
+    else:
+        assert len(caught) == 1
+        assert f"subject 'Vp01', phase '{phase}'" in str(caught[0].message)
+        assert "R-peaks" in str(caught[0].message)
+        assert result.loc[("Vp01", phase)].isna().all()
+        # all other phases are unchanged (the NaN row can add length-dependent columns that other phases do not have)
+        others = result.drop(index=("Vp01", phase))
+        assert set(reference.columns) <= set(others.columns)
+        pd.testing.assert_frame_equal(others[reference.columns], reference.drop(index=("Vp01", phase)))
+        assert others.drop(columns=reference.columns).isna().all(axis=None)
+        pd.testing.assert_index_equal(result.index, reference.index)
+
+
+def test_compute_hrv_results_warns_once_per_affected_phase_and_names_all_of_them(protocol_rpeaks):
+    data = {s: {p: df.iloc[:1] for p, df in phases.items()} for s, phases in protocol_rpeaks.items()}
+    result, caught = _compute(data)
+    n_phases = sum(len(phases) for phases in data.values())
+    assert len(caught) == n_phases
+    assert result.isna().all(axis=None)
+    assert len(result) == n_phases
+    names = " ".join(str(w.message) for w in caught)
+    for subject, phases in data.items():
+        for phase in phases:
+            assert f"subject '{subject}', phase '{phase}'" in names
+
+
+def test_compute_hrv_results_subphase_with_too_few_rpeaks_names_subphase(protocol_rpeaks):
+    # one second subphase gets (almost) no R-peaks: the whole subphase B of Vp01 Baseline lies outside of the data
+    base = protocol_rpeaks["Vp01"]["Baseline"]
+    start = base["r_peak_time"].iloc[0]
+    short = base[base["r_peak_time"] < start + pd.Timedelta(seconds=61)]
+    data = {"Vp01": {"Baseline": short}, "Vp02": {"Baseline": protocol_rpeaks["Vp02"]["Baseline"]}}
+    kwargs = {"split_into_subphases": True, "params": {"split_into_subphases": {"A": 60, "B": 60}}}
+    reference, _ = _compute({"Vp01": {"Baseline": base}, "Vp02": data["Vp02"]}, **kwargs)
+    result, caught = _compute(data, **kwargs)
+    assert len(caught) == 1
+    assert "subject 'Vp01', phase 'Baseline', subphase 'B'" in str(caught[0].message)
+    assert result.loc[("Vp01", "Baseline", "B")].isna().all()
+    assert result.loc[("Vp01", "Baseline", "A")].notna().any()
+    # the other subject is unchanged
+    pd.testing.assert_frame_equal(result.loc[["Vp02"]], reference.loc[["Vp02"]])
+    assert reference.loc[("Vp01", "Baseline", "B")].notna().any()
+
+
+def test_compute_hrv_from_rpeaks_too_few_rpeaks_is_nan_with_label(protocol_rpeaks):
+    correction, extraction = resolve_hrv_algos("default", None)
+    rpeaks = protocol_rpeaks["Vp01"]["Baseline"].iloc[:2]
+    with pytest.warns(UserWarning, match="for my label"):
+        result = compute_hrv_from_rpeaks(rpeaks, PROTOCOL_FS, correction, extraction, label="my label")
+    assert len(result) == 1
+    assert result.isna().all(axis=None)
+
+
+@pytest.mark.parametrize("fs", [np.nan, 0, True, None])
+def test_compute_hrv_results_invalid_sampling_rate_still_raises(fs, protocol_rpeaks):
+    with pytest.raises(EcgProcessingError):
+        _protocol(protocol_rpeaks).compute_hrv_results("x", sampling_rate_hz=fs)
+
+
+def test_compute_hrv_results_invalid_rpeaks_still_abort(protocol_rpeaks):
+    data = {s: dict(phases) for s, phases in protocol_rpeaks.items()}
+    data["Vp01"]["Baseline"] = data["Vp01"]["Baseline"].drop(columns=["r_peak_sample"])
+    with pytest.raises(ValidationError):
+        _protocol(data).compute_hrv_results("x", sampling_rate_hz=PROTOCOL_FS)
+    data["Vp01"]["Baseline"] = protocol_rpeaks["Vp01"]["Baseline"].iloc[::-1]
+    with pytest.raises(ValueError, match="increasing"):
+        _protocol(data).compute_hrv_results("x", sampling_rate_hz=PROTOCOL_FS)
+
+
+def test_compute_hrv_results_invalid_hrv_types_raise_value_error(protocol_rpeaks):
+    with pytest.raises(ValueError, match="hrv_type"):
+        _protocol(protocol_rpeaks).compute_hrv_results(
+            "x", sampling_rate_hz=PROTOCOL_FS, hrv_extraction_algo=HrvExtraction(hrv_types="foo")
+        )

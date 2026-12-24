@@ -4,6 +4,7 @@ The helpers wire R-peak correction and HRV extraction in the same way as
 :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` and are used by the protocol classes and the HRV plots.
 """
 
+import warnings
 from typing import Literal
 
 import pandas as pd
@@ -15,6 +16,7 @@ from biopsykit.signals.ecg._rpeak_validation import (
 )
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
+from biopsykit.utils.exceptions import InsufficientRPeaksError
 
 __all__ = ["HRV_ALGO_DEFAULT", "compute_hrv_from_rpeaks", "correct_rpeaks_for_hrv", "resolve_hrv_algos"]
 
@@ -130,6 +132,7 @@ def compute_hrv_from_rpeaks(
     sampling_rate_hz: float,
     correction: RPeakOutlierCorrectionHrvLipponen2019 | None,
     extraction: HrvExtraction,
+    label: str | None = None,
 ) -> pd.DataFrame:
     """Compute HRV the same way as :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` does.
 
@@ -143,28 +146,35 @@ def compute_hrv_from_rpeaks(
         correction algorithm (already resolved, see :func:`resolve_hrv_algos`) or ``None`` for no correction
     extraction : :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction`
         HRV extraction algorithm (already resolved, see :func:`resolve_hrv_algos`)
+    label : str, optional
+        description of the recording or phase (e.g., subject and phase) used in the warning for too few R-peaks.
+        Default: ``None``
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        dataframe with one row of HRV parameters. If the R-peak data are empty or contain missing values, all
-        parameters of the configured HRV types are NaN.
+        dataframe with one row of HRV parameters. If the R-peak data are empty, contain missing values, or there are
+        too few R-peaks for the correction or the requested HRV types (a warning names ``label``), all parameters of
+        the configured HRV types are NaN.
 
     Raises
     ------
     ValueError
         If the R-peak data are invalid (wrong columns, complex or infinite values, non-positive RR intervals,
         non-increasing samples) or the sampling rate is invalid.
-    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`
-        If there are too few R-peaks for the correction or the requested HRV types.
 
     """
     sampling_rate_hz = _check_sampling_rate(sampling_rate_hz)
     has_missing = _check_rpeaks(rpeaks, require_rr_interval=correction is not None)
     if has_missing or len(rpeaks) == 0:
-        # unavailable recording (no R-peaks at all) or missing values: NaN for every HRV parameter. Non-empty
-        # recordings with too few R-peaks are invalid input and raise InsufficientRPeaksError below.
+        # unavailable recording (no R-peaks at all) or missing values: NaN for every HRV parameter
         return extraction._nan_result()
-    rpeaks_hrv = _apply_correction(rpeaks, sampling_rate_hz, correction)
-    extraction.extract(rpeaks=rpeaks_hrv, sampling_rate_hz=sampling_rate_hz)
+    try:
+        rpeaks_hrv = _apply_correction(rpeaks, sampling_rate_hz, correction)
+        extraction.extract(rpeaks=rpeaks_hrv, sampling_rate_hz=sampling_rate_hz)
+    except InsufficientRPeaksError as e:
+        # one phase with too few R-peaks must not abort the computation for all other subjects and phases
+        where = f" for {label}" if label else ""
+        warnings.warn(f"HRV is NaN{where}: {e}", UserWarning, stacklevel=2)
+        return extraction._nan_result()
     return extraction.hrv_extracted_.copy(deep=True)
