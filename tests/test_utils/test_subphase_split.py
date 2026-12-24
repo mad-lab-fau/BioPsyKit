@@ -482,3 +482,112 @@ def test_ensemble_plot_validates_unsigned_and_datetime_times():
         _plot_ensemble(bad, None)
     with pytest.raises(ValueError, match="first sample"):
         _plot_ensemble(pd.DatetimeIndex([pd.NaT, START]), None)
+
+
+UNITS = ["ns", "us", "ms", "s"]
+
+
+def _unit_index(tz, unit, n=5, step=1.0):
+    start = pd.Timestamp("2020-01-01 10:00:00", tz=tz)
+    return pd.DatetimeIndex([start + pd.Timedelta(seconds=step * i) for i in range(n)], name="time").as_unit(unit)
+
+
+@pytest.mark.parametrize("unit", UNITS)
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+def test_datetime_units_get_subphase_durations_and_split(tz, unit):
+    index = _unit_index(tz, unit)  # 0 ... 4 s
+    df = pd.DataFrame({"hr": np.arange(5.0)}, index=index)
+    assert get_subphase_durations(df, {"A": 1, "B": 0})[-1] == (1, 4.0)
+    split = split_dict_into_subphases({"S": df}, {"A": 1, "B": 0})["S"]
+    assert list(split["A"]["hr"]) == [0.0, 1.0]
+    assert list(split["B"]["hr"]) == [1.0, 2.0, 3.0, 4.0]
+
+
+@pytest.mark.parametrize("unit", UNITS)
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+@pytest.mark.parametrize("subphases", [None, {"A": 2, "B": 0}])
+def test_datetime_units_ensemble_plot(tz, unit, subphases):
+    spans, vlines, annotations, xdata = _plot_ensemble(_unit_index(tz, unit), subphases)
+    assert xdata == [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert vlines == [4.0]
+    assert annotations == [4.0]
+    assert spans == ([] if subphases is None else [(0.0, 2.0), (2.0, 4.0)])
+
+
+@pytest.mark.parametrize("unit", ["ns", "us", "ms"])  # example data has ms timestamps (unit "s" would collide)
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+def test_datetime_units_ensemble_protocol_example_data(tz, unit):
+    import matplotlib  # noqa: PLC0415
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    from biopsykit.example_data import get_hr_subject_data_dict_example  # noqa: PLC0415
+    from biopsykit.protocols import BaseProtocol  # noqa: PLC0415
+
+    hr = get_hr_subject_data_dict_example()
+    data = {}
+    for subject, phases in hr.items():
+        df = phases["Preparation"]
+        df = df.tz_localize(tz) if tz else df
+        data[subject] = {"Preparation": df.set_axis(df.index.as_unit(unit))}
+    subphases = {"Preparation": {"A": 20, "B": 0}}
+    protocol = BaseProtocol(name="b", structure=subphases)
+    protocol.add_hr_data(hr_data=data)
+    protocol.compute_hr_ensemble("raw", resample_sec=False, normalize_to=False)
+    ensemble = protocol.hr_ensemble["raw"]["Preparation"]
+    end = float((ensemble.index[-1] - ensemble.index[0]) / pd.Timedelta(1, "s"))
+    assert end > 30
+    fig, ax = protocol.hr_ensemble_plot("raw", subphases=subphases)
+    spans = sorted((float(p.get_x()), float(p.get_x() + p.get_width())) for p in ax.patches if p.get_height() == 1)
+    plt.close(fig)
+    assert spans == [(0.0, 20.0), (20.0, pytest.approx(end))]
+
+
+def _group_df(index_values, time_name="time"):
+    subjects = ["Vp01", "Vp02"]
+    index = pd.MultiIndex.from_product([subjects, ["Phase"], index_values], names=["subject", "phase", time_name])
+    return pd.DataFrame({"heart_rate_bpm": np.arange(len(index), dtype=float)}, index=index)
+
+
+def _plot_df(data):
+    import matplotlib  # noqa: PLC0415
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+    from matplotlib.collections import LineCollection  # noqa: PLC0415
+
+    from biopsykit.protocols.plotting import hr_ensemble_plot_df  # noqa: PLC0415
+
+    fig, ax = plt.subplots()
+    try:
+        hr_ensemble_plot_df(data, group_level="phase", ax=ax)
+        vlines = [float(seg[0][0]) for c in ax.collections if isinstance(c, LineCollection) for seg in c.get_segments()]
+        annotations = [float(a.xy[0]) for a in ax.texts if hasattr(a, "xy")]
+        xdata = [float(v) for v in ax.lines[0].get_xdata()]
+    finally:
+        plt.close(fig)
+    return xdata, vlines, annotations
+
+
+@pytest.mark.parametrize("unit", UNITS)
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+def test_hr_ensemble_plot_df_datetime(tz, unit):
+    xdata, vlines, annotations = _plot_df(_group_df(_unit_index(tz, unit)))
+    assert xdata == [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert vlines == [4.0]
+    assert annotations == [4.0]
+
+
+@pytest.mark.parametrize("name", ["time", None])
+def test_hr_ensemble_plot_df_numeric_1hz_unchanged(name):
+    xdata, vlines, annotations = _plot_df(_group_df(pd.Index(np.arange(1, 6), name=name), time_name=name))
+    assert xdata == [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert vlines == [5.0]  # number of rows == last second at 1 Hz (as before)
+    assert annotations == [5.0]
+
+
+def test_hr_ensemble_plot_df_rejects_non_time_index():
+    with pytest.raises(ValueError, match="time in seconds"):
+        _plot_df(_group_df(pd.Index(np.arange(5) * 500, name="time_ms"), time_name="time_ms"))
+    # note: unstack() sorts the time axis, so unordered times cannot reach the plot through this function

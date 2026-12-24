@@ -401,7 +401,7 @@ def hr_ensemble_plot_df(
 
     participant_level = data.index.names[0]
     for i, (key, group_df) in enumerate(data.groupby(group_level)):
-        phase_df = group_df.xs(key, level=group_level).unstack(participant_level)
+        phase_df = _ensemble_time_data(group_df.xs(key, level=group_level).unstack(participant_level))
         x = phase_df.index
         hr_mean = phase_df.mean(axis=1)
         hr_stderr = phase_df.std(axis=1) / np.sqrt(phase_df.shape[1])
@@ -490,10 +490,8 @@ def _ensemble_time_data(df: pd.DataFrame) -> pd.DataFrame:
         if len(index) > 0 and pd.isna(index[0]):
             raise ValueError("Cannot plot ensemble data: the time of the first sample (plot origin) is missing.")
         _validate_times(pd.Series(index.to_numpy()))
-        # exact elapsed time from integer nanoseconds (no truncation to microseconds), NaT -> NaN
-        elapsed = (index - index[0]) if len(index) > 0 else index
-        elapsed_ns = elapsed.asi8.astype(float)
-        seconds = np.where(index.isna(), np.nan, elapsed_ns / 1e9) if len(index) > 0 else elapsed_ns
+        # resolution-aware (ns, us, ms, s) conversion of the elapsed time to seconds, NaT -> NaN
+        seconds = np.asarray((index - index[0]) / pd.Timedelta(1, "s"), dtype=float) if len(index) > 0 else np.array([])
     else:
         is_numeric = pd.api.types.is_numeric_dtype(index) and not pd.api.types.is_bool_dtype(index)
         if not is_numeric or isinstance(index, pd.MultiIndex) or not (index.name is None or _is_time_name(index.name)):

@@ -749,7 +749,7 @@ def get_subphase_durations(
                 "subphase times) is missing."
             )
         # exact integer nanoseconds, no truncation to microseconds
-        end = (last_valid_time - times.iloc[0]).value / 1e9
+        end = (last_valid_time - times.iloc[0]) / pd.Timedelta(1, "s")
     else:
         end = float(last_valid_time)
     # if the data end before the start of the last subphase, it has no samples: zero width at its start
