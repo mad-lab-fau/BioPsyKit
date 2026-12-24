@@ -194,6 +194,19 @@
   meet the minimums are unchanged.
 
 ### Bugfixes
+- `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
+  `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now flags B-points
+  whose *absolute* deviation from the median exceeds 3 times the MAD, as described by Forouzanfar et al. (2018) (B-points
+  that occur "too early or too late"). Before, only positive deviations (B-points too early relative to the C-point)
+  were flagged, and a single missing B-point made the MAD NaN, so no finite outlier was detected in that cycle. Median
+  and MAD are now computed from finite values only; missing B-points are still returned for imputation; infinite values
+  raise a `ValueError` (#95). Results change for all inputs with B-points that deviate in the negative direction (too
+  late) or with missing B-points. On the PEP test data (`tests/test_data/pep/pep_test_ecg.csv`/`pep_test_icg.csv`,
+  15 heartbeats, `BPointExtractionForouzanfar2018` B-points), 10 instead of 3–4 B-points are corrected and the mean PEP
+  (Q-peaks: `QPeakExtractionMartinez2004Neurokit`) drops from 92.0 to 83.8 ms (linear interpolation) and from 91.8 to
+  83.9 ms (Forouzanfar). A B-point shifted 100 samples too late is now corrected (3891 to 3788; detected value 3791)
+  instead of being kept (PEP 198 ms).
+
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
