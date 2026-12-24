@@ -717,3 +717,19 @@ def test_example_data_boundary_samples_datetime_vs_numeric():
     # no sample in two subphases
     all_index = np.concatenate([v.index.to_numpy() for v in result_datetime.values()])
     assert len(np.unique(all_index)) == len(all_index)
+
+
+@pytest.mark.parametrize("kind", ["datetime", "numeric"])
+def test_zero_duration_non_last_subphase_does_not_duplicate_time_zero(kind):
+    offsets = np.arange(0, 6.0)
+    if kind == "datetime":
+        df = _datetime_df(offsets, values=offsets)
+        col = "heart_rate_bpm"
+    else:
+        df = pd.DataFrame({"x": offsets}, index=pd.Index(offsets, name="time"))
+        col = "x"
+    split = split_dict_into_subphases({"S": df}, {"A": 0, "B": 3, "C": 0})["S"]
+    assert list(split["A"][col]) == [0.0]  # t = 0 only in the first subphase
+    assert list(split["B"][col]) == [1.0, 2.0, 3.0]
+    assert list(split["C"][col]) == [4.0, 5.0]
+    assert sum(len(v) for v in split.values()) == len(df)

@@ -28,9 +28,11 @@
   both adjacent subphases. Results change only where a sample lies exactly on a boundary of datetime HR data or
   R-peaks (e.g., 1 Hz datetime data on a grid including the boundary seconds, R-peaks at integer boundary times);
   numeric data (e.g. the default `resample_sec=True` path with index `1..N`) are unchanged. On the example data
-  (per-beat HR and R-peaks of Vp01/Vp02, MIST HR) no sample lies on a boundary, so results are unchanged; for HR
-  of the example data on a 1 Hz datetime grid with subphases `{"Start": 20, "Middle": 30, "End": 10}`, 16 duplicated
-  boundary samples (2 per phase) are removed and subphase mean HR changes by up to 1.0 bpm. Subphase plot spans and
+  (per-beat HR and R-peaks of Vp01/Vp02, MIST HR) no sample lies on a boundary, so results are unchanged. For
+  `get_hr_subject_data_dict_example()` (Vp01/Vp02, phases Preparation, Talk, Math) resampled to 1 Hz and placed on a
+  datetime grid starting at 0 s, with subphases `{"Start": 20, "Middle": 30, "End": 10}`, 12 duplicated boundary
+  samples (2 per phase, 6 phases) are removed (377 to 365 samples), 12 of 18 subphase means change (the "Start"
+  means do not), and the largest change is -1.003 bpm (Vp01 Math End, 91.193 to 90.190). Subphase plot spans and
   markers (`hr_ensemble_plot`) are unchanged. Missing-time and validation rules are unchanged.
 
 - `biopsykit.utils.data_processing`: `split_dict_into_subphases` and `get_subphase_durations` no longer interpret
@@ -40,7 +42,7 @@
   row positions; pass the times via the new `time_column` of `split_dataframe_into_subphases`. `get_subphase_durations` takes an
   optional `time_column`, never returns row counts, and raises a `ValueError` for an open-ended last subphase (duration 0) if
   `data` has no time information. Subphases are split half-open `(start, end]` relative to the origin (see the
-  boundary convention entry below, #131), reproducing the former row-based results for 1 Hz data with index `1..N`
+  boundary convention entry above, #131), reproducing the former row-based results for 1 Hz data with index `1..N`
   (as returned by `resample_sec`); for a zero-based 1 Hz index `0..N-1`, old `iloc[a:b]` was `[a, b)`, so results
   differ by one row at the boundaries (e.g., HR `[70, 80, 90, 100]` at `0..3 s` with `{"A": 2, "B": 0}`: A/B were
   75/95 bpm, now 80/100 bpm). Infinite and non-increasing
@@ -131,7 +133,7 @@
   Phases (or subphases) with empty R-peaks or missing values give NaN in all columns of the configured HRV types;
   non-empty phases with too few R-peaks raise `InsufficientRPeaksError`; non-positive RR intervals, complex or
   infinite values, and non-increasing samples raise `ValueError`. Splitting into subphases uses the datetime column
-  `r_peak_time` (half-open `(start, end]`, see the boundary convention entry below, #131; a last subphase of duration 0 lasts until the last R-peak; a missing time
+  `r_peak_time` (half-open `(start, end]`, see the boundary convention entry above, #131; a last subphase of duration 0 lasts until the last R-peak; a missing time
   makes the neighboring subphases NaN, a missing time of the first R-peak (the origin of the subphase times) makes all
   subphases of that recording NaN; non-increasing times raise `ValueError`).
 - **Breaking** `biopsykit.signals.ecg.plotting`: `hrv_plot`, `rr_distribution_plot`, `hrv_poincare_plot`, and

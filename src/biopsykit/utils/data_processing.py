@@ -669,9 +669,13 @@ def split_dataframe_into_subphases(
 
     result = {}
     windows = _subphase_windows(subphases)
-    for name, (start, end) in zip(names, windows, strict=True):
-        # one rule for all time types: (start, end], a subphase starting at 0 is closed at its start
-        in_window = times >= to_time(start) if start == 0 else times > to_time(start)
+    is_tuple = len(subphases) > 0 and np.ndim(next(iter(subphases.values()))) > 0
+    for i, (name, (start, end)) in enumerate(zip(names, windows, strict=True)):
+        # one rule for all time types: (start, end], a subphase starting at 0 is closed at its start. For consecutive
+        # subphases (durations) only the first one starts at the origin, a zero-duration subphase before another
+        # subphase must not pull t = 0 into the next subphase as well
+        closed_start = start == 0 and (is_tuple or i == 0)
+        in_window = times >= to_time(start) if closed_start else times > to_time(start)
         # an open-ended last subphase lasts until the last valid time (inclusive, no float round-trip)
         in_window &= (times <= last_valid_time) if end is None else (times <= to_time(end))
         affected = any(in_window.iloc[neighbors].any() for neighbors in invalid_neighbors)
