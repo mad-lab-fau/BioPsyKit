@@ -226,11 +226,12 @@ def test_extractor_short_but_valid_signal_keeps_peaks_with_nan_quality(mode, exa
 
 @pytest.mark.parametrize("mode", MODES)
 def test_extractor_backend_failure_on_valid_input_is_never_swallowed(mode, example_clean):
-    # manikandan2012 fails for signals of up to ~2.25 s inside NeuroKit
+    # re-pinned: manikandan2012 (short signals) is a predictable duration limit and follows the duration policy now.
+    # gamboa2008 fails inside NeuroKit for the example ECG at any duration: a genuine backend failure.
     ecg, fs = example_clean
     with pytest.raises(EcgProcessingError) as err:
-        _extract(mode, _crop(ecg, 1.5, fs), fs, method="manikandan2012")
-    assert isinstance(err.value.__cause__, ValueError)
+        _extract(mode, _crop(ecg, 20, fs), fs, method="gamboa2008")
+    assert isinstance(err.value.__cause__, Exception)
     assert not isinstance(err.value, (InsufficientRPeaksError,))
 
 
@@ -324,8 +325,6 @@ def test_consumers_validate_sampling_rate(name, run, takes_fs, fs, extracted):
 @pytest.mark.parametrize("kind", ["ndarray", "list", "none", "series", "empty_frame", "string_samples"])
 def test_consumers_validate_rpeak_schema(name, run, takes_fs, kind, extracted):
     ecg, rpeaks, fs = extracted
-    if kind == "empty_frame" and name == "_detector_chain":
-        pytest.skip("the chain only checks the type; with zero rows its children are not reached")
     bad = {
         "ndarray": rpeaks["r_peak_sample"].to_numpy(),
         "list": [1, 2, 3, 4],
@@ -474,20 +473,17 @@ def test_quality_detector_does_not_warn_without_missing_quality(extracted):
         RPeakOutlierDetectionQuality().detect_outlier(ecg=ecg, rpeaks=rpeaks, sampling_rate_hz=fs)
 
 
-def test_hrv_extraction_nan_rpeaks_give_nan_row_with_all_columns(extracted):
+@pytest.mark.parametrize("hrv_types", ["time", "default"])
+def test_hrv_extraction_nan_rpeaks_give_nan_row_with_exactly_the_columns_of_a_normal_result(hrv_types, extracted):
     _, rpeaks, fs = extracted
-    clean = _run_hrv(None, rpeaks, fs, hrv_types="all").hrv_extracted_
+    normal = HrvExtraction(hrv_types=hrv_types).extract(rpeaks=rpeaks, sampling_rate_hz=fs).hrv_extracted_
     nan_peaks = rpeaks.astype({"r_peak_sample": float})
     nan_peaks.iloc[5, nan_peaks.columns.get_loc("r_peak_sample")] = np.nan
-    result = HrvExtraction(hrv_types="time").extract(rpeaks=nan_peaks, sampling_rate_hz=fs).hrv_extracted_
+    result = HrvExtraction(hrv_types=hrv_types).extract(rpeaks=nan_peaks, sampling_rate_hz=fs).hrv_extracted_
     assert len(result) == 1
     assert result.isna().all(axis=None)
-    assert set(result.columns) <= set(clean.columns)
-    # other recordings are unchanged
-    pd.testing.assert_frame_equal(
-        HrvExtraction(hrv_types="time").extract(rpeaks=rpeaks, sampling_rate_hz=fs).hrv_extracted_,
-        HrvExtraction(hrv_types="time").extract(rpeaks=rpeaks.copy(), sampling_rate_hz=fs).hrv_extracted_,
-    )
+    assert list(result.columns) == list(normal.columns)
+    assert normal.notna().any(axis=None)
 
 
 @pytest.mark.parametrize("bad", [np.inf, -np.inf])
@@ -750,8 +746,14 @@ def test_compute_hrv_results_subphase_with_too_few_rpeaks_names_subphase(protoco
     kwargs = {"split_into_subphases": True, "params": {"split_into_subphases": {"A": 60, "B": 60}}}
     reference, _ = _compute({"Vp01": {"Baseline": base}, "Vp02": data["Vp02"]}, **kwargs)
     result, caught = _compute(data, **kwargs)
-    assert len(caught) == 1
-    assert "subject 'Vp01', phase 'Baseline', subphase 'B'" in str(caught[0].message)
+    vp01 = [w for w in caught if "subject 'Vp01'" in str(w.message)]
+    assert len(vp01) == 1
+    assert "subject 'Vp01', phase 'Baseline', subphase 'B'" in str(vp01[0].message)
+    assert "R-peaks" in str(vp01[0].message)
+    # a subphase without any R-peak (Vp02 Baseline is shorter than 120 s) is NaN with a named warning as well
+    empty = [w for w in caught if "no R-peaks" in str(w.message)]
+    assert empty
+    assert all("subject 'Vp02', phase 'Baseline'" in str(w.message) for w in empty)
     assert result.loc[("Vp01", "Baseline", "B")].isna().all()
     assert result.loc[("Vp01", "Baseline", "A")].notna().any()
     # the other subject is unchanged

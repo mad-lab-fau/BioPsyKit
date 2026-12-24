@@ -89,10 +89,30 @@
   parameters (one row) if `r_peak_sample` contains missing values (before: NeuroKit dropped the missing R-peaks
   silently); infinite or non-increasing samples raise `ValueError`. `EcgProcessingPipeline.run` raises
   `ValidationError` for an ECG that is not a dataframe (before: a raw `TypeError`) and `InsufficientSignalDurationError`
-  instead of `EcgProcessingError` for an empty ECG (`"raise"`); too few R-peaks raise `InsufficientRPeaksError` in
-  every mode of the extractor (before: the class depended on `handle_missing_events`), but with
-  `handle_missing_events="warn"` or `"ignore"` the pipeline now returns empty typed R-peaks, an `outlier_mask_` without
-  outliers and NaN HRV instead of raising (`"warn"` emits a warning); only `"raise"` raises.
+  instead of `EcgProcessingError` for an empty ECG (`"raise"`); too few R-peaks raise `InsufficientRPeaksError` with
+  `handle_missing_events="raise"`. With `"warn"` or `"ignore"` the pipeline returns instead of raising (`"warn"` emits a
+  warning, `"ignore"` is silent): if the detection yields too few R-peaks, `rpeaks_`/`rpeaks_hrv_` are empty typed
+  frames, `rpeaks_raw_` keeps the detected R-peaks and HRV is NaN; if only the HRV steps lack R-peaks, detected and
+  corrected R-peaks and the outlier mask are kept and only HRV is NaN. The extractor's quality-failure and
+  partly-missing-sample warnings are suppressed with `"ignore"`. Round-1 review additions: all step parameters of the
+  pipeline are validated before any processing in every mode (before: invalid `quality_threshold`, `imputation_type`,
+  `hrv_types` were ignored under `"warn"`/`"ignore"` when no R-peaks were found), and every invalid parameter,
+  including a wrong Python type, raises `ValueError` (before: `TypeError`/`AttributeError`, e.g. for
+  `outlier_detection_algo=[]`, `detectors=[("x", 1)]`, `imputation_params=42`, `hr_thresholds=None`, non-numeric
+  thresholds; NaN/inf thresholds are invalid, also `rr_diff_statistics_threshold=nan`). Data of a wrong type or
+  schema raises `ValidationError`: string or non-numeric ECG values, MultiIndex columns, outlier masks that are not
+  boolean or contain missing values, outlier times missing from the ECG index, and a chain called without an ECG
+  dataframe or with an empty frame (required columns are checked before the R-peak count). Infinite ECG values raise
+  `ValueError` (before: an empty result). `RPeakExtractionNeurokit` has per-method minimum durations
+  (`METHOD_MIN_DURATION_S`: `manikandan`/`manikandan2012` 3 s, `khamis`/`khamis2016`/`unsw` 4 s; default 1 s) that
+  follow the duration policy (`InsufficientSignalDurationError` or empty results) instead of an `EcgProcessingError`,
+  and counts distinct R-peak positions (a flat signal with `method="rodrigues"` returned 39 duplicate positions; at most
+  3 distinct positions are `InsufficientRPeaksError`, non-increasing or duplicate positions with enough distinct
+  peaks are an `EcgProcessingError`). Remaining NeuroKit calls (HRV extraction, correlation segmentation, Lipponen
+  correction, interpolations) raise `EcgProcessingError` with the cause chained; constant RR intervals make the
+  nonlinear HRV fail in NeuroKit and raise `EcgProcessingError` for any number of R-peaks.
+  `RPeakOutlierDetectionCorrelation` checks `ceil(4 * sampling_rate_hz)` samples (before: `int(4 * fs)`-based).
+  A phase without any R-peak in `compute_hrv_results` now also warns.
   `BaseProtocol.compute_hrv_results` and `compute_hrv_from_rpeaks` return a NaN row and a warning naming subject and
   phase (and subphase) for a phase with too few R-peaks instead of aborting the whole run with
   `InsufficientRPeaksError`; all other phases are unchanged. R-peaks, `ecg_processed_`, outlier results and HRV of

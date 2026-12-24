@@ -48,6 +48,20 @@ policy takes precedence over a configured child's policy for this execution;
 the configured child itself remains unchanged. This forwarding does not change
 the individual algorithms' behavior when no events are detected.
 
+Too few R-peaks
+---------------
+
+With ``handle_missing_events="raise"``, too few R-peaks raise
+``InsufficientRPeaksError``. With ``"warn"`` and ``"ignore"``, the result depends on the stage that lacks R-peaks:
+
+* The detection yields too few R-peaks (or the outlier detection/correction cannot run): ``rpeaks_`` and
+  ``rpeaks_hrv_`` are empty, ``rpeaks_raw_`` keeps the detected R-peaks, and ``hrv_extracted_`` is NaN.
+* Only the HRV steps lack R-peaks (e.g. the first 1024 samples of ``get_ecg_example()`` at 256 Hz: 5 detected, 3
+  corrected R-peaks): detected R-peaks, outlier mask, and corrected R-peaks are kept; only ``hrv_extracted_`` is NaN.
+
+``"warn"`` states in its warning which results were kept; ``"ignore"`` does not warn. Invalid parameters of any step
+raise ``ValueError`` before processing in every mode.
+
 Repeated and failed runs
 ------------------------
 
