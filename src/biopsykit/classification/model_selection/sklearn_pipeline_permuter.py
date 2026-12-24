@@ -220,19 +220,20 @@ def _per_candidate_fold(results: pd.DataFrame) -> pd.DataFrame:
 def _split_sample_identity(X: Any, y: Any) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:  # noqa: N803
     """Return ``X`` and ``y`` as arrays and the identity of the samples and features used for fitting.
 
-    The sample labels are taken from the index of a DataFrame ``X`` (or of a Series ``y`` if ``X`` is an array), the
-    feature names from the columns of a DataFrame ``X``. Both are ``None`` for arrays.
+    The sample labels and feature names are only taken from a DataFrame ``X`` (both are ``None`` if ``X`` is an
+    array, also if ``y`` is a Series, whose index often is a default ``RangeIndex``).
     """
     sample_index = feature_names = None
     if isinstance(X, pd.DataFrame):
         sample_index, feature_names = X.index, X.columns
         X = X.to_numpy()  # noqa: N806
     if isinstance(y, pd.Series | pd.DataFrame):
-        if sample_index is None:
-            sample_index = y.index
-        elif not y.index.equals(sample_index):
+        if sample_index is not None and not y.index.equals(sample_index):
             raise ValueError("The index of `y` must be identical to the index of `X` (same labels in the same order).")
         y = y.to_numpy()
+        if y.ndim == 2 and y.shape[1] == 1:
+            # a single-column DataFrame is a 1-D target (avoids scikit-learn's DataConversionWarning)
+            y = y.ravel()
     if sample_index is not None and not sample_index.is_unique:
         duplicated = sample_index[sample_index.duplicated()].unique()
         raise ValueError(
@@ -587,7 +588,8 @@ class SklearnPipelinePermuter:
             stored as the identity of the samples and features (see Notes).
         y : array-like or :class:`~pandas.Series` of shape (`n_samples`, `n_output`) or (`n_samples`,)
             Target (i.e., class labels) relative to X for classification or regression. If ``y`` is a
-            :class:`~pandas.Series` and ``X`` is a :class:`~pandas.DataFrame`, both must have the identical index.
+            :class:`~pandas.Series` (or :class:`~pandas.DataFrame`) and ``X`` is a :class:`~pandas.DataFrame`, both
+            must have the identical index. The index of ``y`` is never stored as sample identity.
         outer_cv :
             Cross-validation object determining the cross-validation splitting strategy of the outer cross-validation.
         inner_cv :
@@ -609,8 +611,11 @@ class SklearnPipelinePermuter:
         :func:`~biopsykit.classification.utils.prepare_df_sklearn`) to store the sample labels and feature names
         together with the outer folds. :func:`~biopsykit.classification.analysis.predictions_as_df` and
         :func:`~biopsykit.classification.analysis.predict_proba_from_estimator` then match the rows of the data passed
-        to them by these labels instead of by position. The values are converted to NumPy arrays before fitting, so
-        the results are identical to fitting the arrays.
+        to them by these labels instead of by position. Fit with the same index (including the label level) that you
+        will pass to these functions, e.g., ``fit(data, y)`` with ``data`` indexed by subject and label. If ``X`` is
+        an array, no labels are stored (also not from a :class:`~pandas.Series` ``y``), and rows are matched by
+        position with a warning. The values are converted to NumPy arrays before fitting, so the results are
+        identical to fitting the arrays.
 
         """
         return self._fit(X=X, y=y, outer_cv=outer_cv, inner_cv=inner_cv, scoring=scoring, use_cache=use_cache, **kwargs)
@@ -748,7 +753,8 @@ class SklearnPipelinePermuter:
             stored as the identity of the samples and features (see :meth:`fit`).
         y : array-like or :class:`~pandas.Series` of shape (`n_samples`, `n_output`) or (`n_samples`,)
             Target (i.e., class labels) relative to X for classification or regression. If ``y`` is a
-            :class:`~pandas.Series` and ``X`` is a :class:`~pandas.DataFrame`, both must have the identical index.
+            :class:`~pandas.Series` (or :class:`~pandas.DataFrame`) and ``X`` is a :class:`~pandas.DataFrame`, both
+            must have the identical index. The index of ``y`` is never stored as sample identity.
         outer_cv :
             Cross-validation object determining the cross-validation splitting strategy of the outer cross-validation.
         inner_cv :
