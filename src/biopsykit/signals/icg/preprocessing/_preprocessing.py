@@ -1,3 +1,9 @@
+"""ICG preprocessing algorithms."""
+
+import math
+from numbers import Real
+from typing import ClassVar
+
 import numpy as np
 import pandas as pd
 from scipy import signal
@@ -5,15 +11,23 @@ from tpcp import Algorithm, Parameter
 
 from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import is_icg_raw_dataframe
+from biopsykit.utils.exceptions import InsufficientSignalDurationError
 
 _SAVGOL_WINDOW_LENGTH = 61
 
 
-def _sosfiltfilt_min_length(sos: np.ndarray) -> int:
-    """Return the minimum number of samples that :func:`scipy.signal.sosfiltfilt` accepts with its default padding."""
-    ntaps = 2 * sos.shape[0] + 1 - min(int((sos[:, 2] == 0).sum()), int((sos[:, 5] == 0).sum()))
-    # sosfiltfilt rejects inputs with length <= padlen (= 3 * ntaps)
-    return 3 * ntaps + 1
+def _validate_icg_sampling_rate_hz(value: object) -> float:
+    """Return ``value`` as float after checking that it is a finite positive real number (booleans are invalid)."""
+    message = f"Invalid ICG sampling rate: expected a finite positive real number in Hz, got {value!r}."
+    if not isinstance(value, Real) or isinstance(value, (bool, np.bool_)):
+        raise ValueError(message)  # noqa: TRY004
+    try:
+        rate = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(message) from exc
+    if not math.isfinite(rate) or rate <= 0:
+        raise ValueError(message)
+    return rate
 
 
 class IcgPreprocessingBandpass(Algorithm):
@@ -34,6 +48,12 @@ class IcgPreprocessingBandpass(Algorithm):
     """
 
     _action_methods = "clean"
+
+    PREPROCESSING_METHODS: ClassVar[tuple[str, ...]] = ("butterworth", "elliptic", "savgol")
+
+    # Fixed minimums, identical for all methods. They cover the filter limits measured with SciPy (see ``clean``).
+    MIN_DURATION_S: ClassVar[float] = 1.0
+    MIN_SAMPLING_RATE_HZ: ClassVar[float] = 100.0
 
     method: Parameter[str]
 
@@ -58,7 +78,7 @@ class IcgPreprocessingBandpass(Algorithm):
         icg : :class:`~pandas.DataFrame`
             pandas DataFrame containing the raw ICG signal
         sampling_rate_hz : int
-            Sampling rate of the ICG signal in Hz
+            Sampling rate of the ICG signal in Hz. Must be at least ``MIN_SAMPLING_RATE_HZ`` (100 Hz).
 
         Returns
         -------
@@ -67,41 +87,67 @@ class IcgPreprocessingBandpass(Algorithm):
         Raises
         ------
         ValueError
-            If the filter type is not one of {"butterworth", "elliptic", "savgol"}
+            If ``sampling_rate_hz`` is not a finite positive real number (booleans are rejected), if it is below
+            ``MIN_SAMPLING_RATE_HZ`` (100 Hz), or if the filter type is not one of
+            {"butterworth", "elliptic", "savgol"}
+        InsufficientSignalDurationError
+            If the signal has fewer than ``ceil(MIN_DURATION_S * sampling_rate_hz)`` samples (at least 1 s).
+            :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError` is a ``ValueError``.
+
+        Notes
+        -----
+        All methods share the same fixed minimums, which are class-level constants: a signal of at least
+        ``MIN_DURATION_S = 1.0`` s and a sampling rate of at least ``MIN_SAMPLING_RATE_HZ = 100.0`` Hz. They cover the
+        limits of the individual filters, measured with SciPy (independent of the sampling rate unless noted):
+
+        * ``butterworth`` (order 4, 0.5-25 Hz): at least 28 samples and a sampling rate above 50 Hz
+        * ``elliptic`` (order 2, 0.75-40 Hz): at least 16 samples and a sampling rate above 80 Hz
+        * ``savgol`` (window 61, polyorder 3): at least 61 samples
+
+        The arguments are validated in this order: ``sampling_rate_hz``, ``method``, minimum sampling rate. Empty
+        input then returns an empty ``icg_clean_`` frame (as for ECG), and an entirely NaN signal returns all-NaN
+        output of the same length for any length, without filtering. Partly NaN signals and signals that are long
+        enough are processed as before.
 
         """
         is_icg_raw_dataframe(icg)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
         icg = icg.iloc[:, 0]
 
+        rate = _validate_icg_sampling_rate_hz(sampling_rate_hz)
+        if self.method not in self.PREPROCESSING_METHODS:
+            raise ValueError("Filter type can only be 'butterworth', 'elliptic', or 'savgol'")
+        if rate < self.MIN_SAMPLING_RATE_HZ:
+            raise ValueError(
+                f"Sampling rate {rate:g} Hz is too low for ICG preprocessing with method '{self.method}'. "
+                f"The minimum is {self.MIN_SAMPLING_RATE_HZ:g} Hz."
+            )
+
         if icg.empty:
             self.icg_clean_ = pd.DataFrame(index=icg.index, columns=["icg_der"])
             return self
+        if icg.isna().all():
+            self.icg_clean_ = pd.DataFrame(np.nan, index=icg.index, columns=["icg_der"])
+            return self
 
-        if self.method not in ["butterworth", "elliptic", "savgol"]:
-            raise ValueError("Filter type can only be 'butterworth', 'elliptic', or 'savgol'")
+        min_samples = math.ceil(self.MIN_DURATION_S * rate)
+        if len(icg) < min_samples:
+            raise InsufficientSignalDurationError(
+                f"Signal has {len(icg)} samples at {rate:g} Hz, but ICG preprocessing with method '{self.method}' "
+                f"requires at least {self.MIN_DURATION_S:g} s ({min_samples} samples)."
+            )
 
         if self.method == "butterworth":
             sos = signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=sampling_rate_hz)
-            min_length = _sosfiltfilt_min_length(sos)
+            clean_signal = signal.sosfiltfilt(sos, icg)
         elif self.method == "elliptic":
             rp = 1.0
             rs = 80.0
             sos = signal.ellip(
                 N=2, rp=rp, rs=rs, Wn=[0.75, 40], btype="bandpass", output="sos", fs=sampling_rate_hz, analog=False
             )
-            min_length = _sosfiltfilt_min_length(sos)
-        else:  # savgol (Savitzky-Golay filter, for high frequency noise?!)
-            min_length = _SAVGOL_WINDOW_LENGTH
-
-        # Signals too short for the filter (insufficient duration) get NaN output instead of a filter error.
-        if len(icg) < min_length:
-            self.icg_clean_ = pd.DataFrame(np.nan, index=icg.index, columns=["icg_der"])
-            return self
-
-        if self.method in ["butterworth", "elliptic"]:
             clean_signal = signal.sosfiltfilt(sos, icg)
-        else:
+        else:  # savgol (Savitzky-Golay filter, for high frequency noise?!)
             clean_signal = signal.savgol_filter(icg, window_length=_SAVGOL_WINDOW_LENGTH, polyorder=3)
 
         self.icg_clean_ = pd.DataFrame(clean_signal, index=icg.index, columns=["icg_der"])

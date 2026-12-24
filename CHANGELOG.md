@@ -18,6 +18,14 @@
 
 ### Breaking changes
 
+- `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` uses one fixed minimum for all methods (class constants
+  `MIN_DURATION_S = 1.0` and `MIN_SAMPLING_RATE_HZ = 100.0`), aligned with ECG (#138, #100). A signal with fewer than
+  `ceil(1 s * sampling_rate_hz)` samples raises `InsufficientSignalDurationError` (a `ValueError`) instead of returning
+  all-NaN output, and a sampling rate below 100 Hz raises a `ValueError` (before, `butterworth` needed more than
+  50 Hz and `elliptic` more than 80 Hz). `sampling_rate_hz` must be a finite positive real number (not `bool`) and is
+  validated first, also for empty and one-sample input; `method` is validated before the empty-input shortcut. Empty
+  input still returns an empty frame, entirely NaN input still gives all-NaN output, and results for signals that are
+  long enough are bit-for-bit unchanged.
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
   (first timestamp for datetime, 0 for numeric times), and a subphase starting at 0 is closed at its start (the sample
@@ -295,9 +303,8 @@
 - `biopsykit.utils.array_handling`: `sanitize_input_series` returns the single column of a one-row DataFrame as a Series
   instead of a scalar, and raises a `ValueError` for DataFrames without exactly one column.
 - `biopsykit.signals.ecg.preprocessing`, `biopsykit.signals.icg.preprocessing`: `EcgPreprocessingNeurokit.clean` and
-  `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input (for the new ECG minimums,
-  see Breaking changes). ICG signals too short for the selected filter now give NaN output with the input index instead
-  of a filter error. Results for signals long enough to filter are unchanged.
+  `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input (for the new ECG and ICG
+  minimums, see Breaking changes). Results for signals long enough to filter are unchanged.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
 
