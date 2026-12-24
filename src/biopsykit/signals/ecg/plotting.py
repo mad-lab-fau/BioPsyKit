@@ -418,7 +418,7 @@ def hrv_plot(
     The R-peaks are corrected with ``hrv_r_peak_correction_algo`` before plotting, in the same way as before HRV
     extraction in :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`.
 
-    .. versionchanged:: 0.14.0
+    .. versionchanged:: 0.15.0
         The legacy ``ecg_processor``, ``key``, and ``ecg_signal`` arguments were removed. R-peaks must be passed
         in the new R-peak format (``r_peak_sample``, ``rr_interval_ms``) and ``sampling_rate`` was renamed to
         ``sampling_rate_hz`` (required).
@@ -457,9 +457,10 @@ def hrv_plot(
     Raises
     ------
     ValueError
-        If the R-peak data are invalid or contain missing values
+        If the R-peak data are invalid, or contain missing values. Plots need complete R-peaks: missing R-peaks are
+        not dropped silently, so remove or impute them first.
     :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`
-        If there are too few R-peaks
+        If there are too few R-peaks (4 or more are needed)
 
     See Also
     --------
@@ -591,6 +592,14 @@ def rr_distribution_plot(
         figure object
     ax : :class:`~matplotlib.axes.Axes`
         axes object
+
+    Raises
+    ------
+    ValueError
+        If the R-peak data are invalid, or contain missing values. Plots need complete R-peaks: missing R-peaks are
+        not dropped silently, so remove or impute them first.
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`
+        If there are too few R-peaks (2 or more are needed)
 
     See Also
     --------
@@ -750,6 +759,14 @@ def hrv_poincare_plot(
         Figure object
     axs : list of :class:`~matplotlib.axes.Axes`
         list of subplot axes objects
+
+    Raises
+    ------
+    ValueError
+        If the R-peak data are invalid, or contain missing values. Plots need complete R-peaks: missing R-peaks are
+        not dropped silently, so remove or impute them first.
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`
+        If there are too few R-peaks (4 or more are needed)
 
     See Also
     --------
@@ -916,6 +933,14 @@ def hrv_frequency_plot(rpeaks: RPeakResultDataFrame, sampling_rate_hz: float, **
     ax : :class:`~matplotlib.axes.Axes`
         axes object
 
+
+    Raises
+    ------
+    ValueError
+        If the R-peak data are invalid, or contain missing values. Plots need complete R-peaks: missing R-peaks are
+        not dropped silently, so remove or impute them first.
+    :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`
+        If there are too few R-peaks (4 or more are needed)
 
     See Also
     --------

@@ -585,7 +585,10 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         ``hrv_r_peak_correction_algo`` (optional) and HRV parameters are then extracted with ``hrv_extraction_algo``.
         Neither algorithm instance passed to this function is modified.
 
-        Phases with missing values in the R-peak data result in NaN for this phase. Phases with too few R-peaks
+        Phases with missing values or without R-peaks in the R-peak data result in NaN for this phase. The NaN row has
+        the columns of the configured HRV types, derived from a synthetic reference recording of about 8 minutes
+        (some nonlinear columns depend on the recording length; columns are aligned across phases and NaN where a
+        phase does not provide them). Phases with too few R-peaks
         raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
         The different processing steps can be enabled or disabled by setting the function parameters to

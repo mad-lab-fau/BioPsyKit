@@ -41,6 +41,7 @@ def test_constructor_warns_future_warning_at_caller(ecg_data):
         EcgProcessor(data=ecg_data, sampling_rate=FS)
     warning = _future_warnings(record)[0]
     assert "EcgProcessingPipeline" in str(warning.message)
+    assert "0.13.1" in str(warning.message)
     # stacklevel=2: warning is attributed to the calling code, not to the library
     assert warning.filename == __file__
 
@@ -52,6 +53,7 @@ def test_ecg_process_warns_once_and_attributes_to_caller(ecg_data):
     # the internal call of correct_outlier must not warn again
     assert len(_future_warnings(record)) == 1
     assert _future_warnings(record)[0].filename == __file__
+    assert "0.15.0" in str(_future_warnings(record)[0].message)
     assert set(processor.rpeaks) == {"Data"}
 
 

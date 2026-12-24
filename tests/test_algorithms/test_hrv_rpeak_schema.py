@@ -114,12 +114,12 @@ def test_compute_hrv_results_no_legacy_calls_and_new_defaults(protocol):
         (
             "Vp01",
             "Baseline",
-            {"HRV_MeanHR": 85.571031, "HRV_MeanNN": 701.171875, "HRV_SDNN": 44.086389, "HRV_HF": 0.018638},
+            {"HRV_MeanHR": 85.571031, "HRV_MeanNN": 701.171875, "HRV_SDNN": 44.055267, "HRV_HF": 0.018693},
         ),
         (
             "Vp01",
             "Stress",
-            {"HRV_MeanHR": 88.21643, "HRV_MeanNN": 680.14541, "HRV_SDNN": 51.211148, "HRV_HF": 0.009921},
+            {"HRV_MeanHR": 88.215218, "HRV_MeanNN": 680.154755, "HRV_SDNN": 51.214994, "HRV_HF": 0.009922},
         ),
         (
             "Vp02",
@@ -129,7 +129,7 @@ def test_compute_hrv_results_no_legacy_calls_and_new_defaults(protocol):
         (
             "Vp02",
             "Recovery",
-            {"HRV_MeanHR": 96.427987, "HRV_MeanNN": 622.225996, "HRV_SDNN": 35.542445, "HRV_HF": 0.011982},
+            {"HRV_MeanHR": 96.425062, "HRV_MeanNN": 622.244867, "HRV_SDNN": 35.563712, "HRV_HF": 0.011971},
         ),
     ],
 )
@@ -148,38 +148,72 @@ def _float_sample_data(legacy_data):
     }
 
 
-@pytest.mark.parametrize("correct_rpeaks", [True, False])
-def test_new_path_matches_legacy_hrv_process_for_same_rpeaks(protocol, legacy_data, correct_rpeaks):
+def _assert_hrv_matches_legacy(new, old, label):
+    shared = list(old.columns)
+    assert set(shared) <= set(new.index)
+    np.testing.assert_allclose(
+        new[shared].to_numpy(float), old.iloc[0].to_numpy(float), rtol=1e-9, equal_nan=True, err_msg=label
+    )
+    # the only additional computed column is HRV_MeanHR. Length-dependent nonlinear columns that the old path
+    # omitted for this phase are NaN (they exist because longer phases of the same result have them)
+    extra = set(new.index) - set(shared) - {"HRV_MeanHR"}
+    assert new[list(extra)].isna().all()
+    assert np.isfinite(new["HRV_MeanHR"])
+
+
+def test_new_path_matches_legacy_hrv_process_without_correction(protocol, legacy_data):
     # all subjects and phases, including phases with fractional (outlier-imputed) legacy R-peak positions
     assert any((df["R_Peak_Idx"] % 1 != 0).any() for phases in legacy_data.values() for df in phases.values())
     protocol.rpeak_data["Study"] = _float_sample_data(legacy_data)
     protocol.compute_hrv_results(
-        "all",
-        sampling_rate_hz=FS,
-        hrv_r_peak_correction_algo="default" if correct_rpeaks else None,
-        hrv_extraction_algo=HrvExtraction(hrv_types="all"),
+        "all", sampling_rate_hz=FS, hrv_r_peak_correction_algo=None, hrv_extraction_algo=HrvExtraction(hrv_types="all")
     )
     result = protocol.hrv_results["all"]
     assert len(result) == 8
     for (subject, phase), new in result.iterrows():
         with pytest.warns(FutureWarning):
             old = EcgProcessor.hrv_process(
-                rpeaks=legacy_data[subject][phase], hrv_types="all", correct_rpeaks=correct_rpeaks, sampling_rate=FS
+                rpeaks=legacy_data[subject][phase], hrv_types="all", correct_rpeaks=False, sampling_rate=FS
             )
-        shared = list(old.columns)
-        assert set(shared) <= set(new.index)
-        np.testing.assert_allclose(
-            new[shared].to_numpy(float),
-            old.iloc[0].to_numpy(float),
-            rtol=1e-9,
-            equal_nan=True,
-            err_msg=f"{subject} {phase}",
+        _assert_hrv_matches_legacy(new, old, f"{subject} {phase}")
+
+
+def test_new_correction_differs_from_legacy_only_by_rounding_instead_of_truncation(protocol, legacy_data):
+    """The legacy correction truncates cumulative RR times, the new one rounds: peaks differ by at most one sample.
+
+    HRV agrees with the legacy ``hrv_process`` to numerical precision for exactly those phases whose corrected peaks
+    are identical (Vp02 Baseline); in the other phases the moved peaks change the variability parameters slightly.
+    """
+    new_data = _float_sample_data(legacy_data)
+    protocol.rpeak_data["Study"] = new_data
+    protocol.compute_hrv_results("all", sampling_rate_hz=FS, hrv_extraction_algo=HrvExtraction(hrv_types="all"))
+    result = protocol.hrv_results["all"]
+    identical, moved = [], []
+    for (subject, phase), new in result.iterrows():
+        legacy = legacy_data[subject][phase]
+        with pytest.warns(FutureWarning):
+            old_peaks = EcgProcessor.correct_rpeaks(rpeaks=legacy, sampling_rate=FS)["R_Peak_Idx"].to_numpy()
+        new_peaks = (
+            RPeakOutlierCorrectionHrvLipponen2019()
+            .correct_outlier(rpeaks=new_data[subject][phase], sampling_rate_hz=FS)
+            .points_["r_peak_sample"]
+            .to_numpy()
         )
-        # the only additional computed column is HRV_MeanHR. Length-dependent nonlinear columns that the old path
-        # omitted for this phase are NaN (they exist because longer phases of the same result have them)
-        extra = set(new.index) - set(shared) - {"HRV_MeanHR"}
-        assert new[list(extra)].isna().all()
-        assert np.isfinite(new["HRV_MeanHR"])
+        assert len(old_peaks) == len(new_peaks)
+        assert np.abs(old_peaks - new_peaks).max() <= 1
+        if (old_peaks == new_peaks).all():
+            identical.append((subject, phase))
+            with pytest.warns(FutureWarning):
+                old = EcgProcessor.hrv_process(rpeaks=legacy, hrv_types="all", correct_rpeaks=True, sampling_rate=FS)
+            _assert_hrv_matches_legacy(new, old, f"{subject} {phase}")
+        else:
+            moved.append((subject, phase))
+            # MeanNN is unaffected by one-sample shifts of interior peaks up to the shifted end points
+            with pytest.warns(FutureWarning):
+                old = EcgProcessor.hrv_process(rpeaks=legacy, hrv_types="all", correct_rpeaks=True, sampling_rate=FS)
+            assert new["HRV_MeanNN"] == pytest.approx(old["HRV_MeanNN"].iloc[0], abs=2 * 1000 / FS / len(old_peaks))
+    assert identical == [("Vp02", "Baseline")]
+    assert len(moved) == 7
 
 
 def test_no_correction_uses_samples_as_given(protocol, rpeak_data):

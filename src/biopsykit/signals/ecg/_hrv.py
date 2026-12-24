@@ -100,6 +100,9 @@ def _hrv_column_schema(hrv_types: tuple[str, ...], sampling_rate_hz: float) -> t
 
     The columns are derived by running the extraction on a deterministic, regular reference series of R-peaks.
     Some nonlinear columns depend on the recording length, so the schema reflects a recording of about 8 minutes.
+    NeuroKit offers no static list of the columns, and other phases of the same call may not exist (e.g., a single
+    subject with one missing phase), hence the reference series. Columns that exist for other (longer or shorter)
+    recordings are aligned by ``pandas.concat`` and are NaN where a recording does not provide them.
     """
     rng = np.random.default_rng(0)
     rr_samples = np.round(sampling_rate_hz * (0.8 + 0.05 * rng.standard_normal(600))).astype(int)
@@ -145,7 +148,10 @@ def correct_rpeaks_for_hrv(
     """
     sampling_rate_hz = _check_sampling_rate(sampling_rate_hz)
     if _check_rpeaks(rpeaks, require_rr_interval=correction is not None):
-        raise ValueError("R-peak data must not contain missing values.")
+        raise ValueError(
+            "R-peak data contain missing values. Plots and R-peak correction need complete R-peaks; "
+            "remove or impute missing R-peaks first."
+        )
     return _apply_correction(rpeaks, sampling_rate_hz, correction)
 
 
