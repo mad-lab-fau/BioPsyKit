@@ -219,3 +219,25 @@ def test_results_of_earlier_versions_warn_and_match_by_position(data, fitted_df)
 def test_array_fit_rejects_data_with_a_different_number_of_rows(data, fitted_array):
     with pytest.raises(ValueError, match="has 11 rows, but pipeline .* was fitted on 12 samples"):
         predictions_as_df(fitted_array, data.iloc[1:], KEY)
+
+
+def test_predictions_label_check_detects_misordered_rows_without_stored_labels(data, fitted_array):
+    swapped = data.iloc[[1, 0, *range(2, 12)]]
+    with pytest.warns(UserWarning, match=UNVERIFIED), pytest.raises(ValueError, match="'label' of `data` differ"):
+        predictions_as_df(fitted_array, swapped, KEY, label_col="label")
+    with pytest.warns(UserWarning, match=UNVERIFIED):
+        checked = predictions_as_df(fitted_array, data, KEY, label_col="label")
+    with pytest.warns(UserWarning, match=UNVERIFIED):
+        pd.testing.assert_frame_equal(checked, predictions_as_df(fitted_array, data, KEY))
+    # the labels may also be a column of `data`
+    with pytest.warns(UserWarning, match=UNVERIFIED), pytest.raises(ValueError, match="'group' of `data` differ"):
+        predictions_as_df(fitted_array, swapped.assign(group=labels(swapped)), KEY, label_col="group")
+
+
+def test_predictions_label_check_passes_for_reordered_data_with_stored_labels(data, fitted_df):
+    shuffled = data.iloc[np.random.default_rng(3).permutation(12)]
+    pd.testing.assert_frame_equal(
+        predictions_as_df(fitted_df, shuffled, KEY, label_col="label"), predictions_as_df(fitted_df, shuffled, KEY)
+    )
+    with pytest.raises(ValueError, match="no index level or column 'condition'"):
+        predictions_as_df(fitted_df, shuffled, KEY, label_col="condition")

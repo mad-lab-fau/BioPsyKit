@@ -23,6 +23,10 @@
   (any row order, additional samples are ignored, the output follows the row order of `data`) and the columns to the
   fitted features by name. Missing fitted labels, duplicated labels, a different number of index levels, or different
   feature columns raise a `ValueError` (#111).
+- `biopsykit.classification`: `predictions_as_df` has a new optional parameter `label_col` (index level or column of
+  `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
+  `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
+  without sample labels. The default (`None`) skips the check (#111).
 
 ### Breaking changes
 

@@ -54,6 +54,7 @@ def predictions_as_df(
     label_mapping: dict[str, str] | None = None,
     index_col: str | None = None,
     include_outer_fold: bool | None = None,
+    label_col: str | None = None,
 ) -> pd.DataFrame:
     """Get predictions from a specified pipeline and merge them with the index of the input dataframe.
 
@@ -80,6 +81,11 @@ def predictions_as_df(
         cross-validation). With ``None``, the output schema therefore depends on the splits: for splitters that do
         not partition the samples (e.g., :class:`~sklearn.model_selection.ShuffleSplit`), whether the level is added
         can depend on the random draw, so pass ``True`` explicitly there. Default: ``None``
+    label_col : str, optional
+        name of the index level (or column) of ``data`` with the class labels, or ``None`` to skip the label check.
+        If specified, the labels of the matched rows must equal the labels used for fitting (``true_labels``). This
+        detects misordered rows of pipelines fitted without sample labels, where rows are matched by position.
+        Default: ``None``
 
     Returns
     -------
@@ -91,8 +97,9 @@ def predictions_as_df(
     ------
     ValueError
         if the index of ``data`` does not identify the samples used for fitting (fitted labels missing, duplicated
-        labels, or a different number of index levels) or, if no sample labels were stored, if ``data`` has a
-        different number of rows than the fitted samples
+        labels, or a different number of index levels), if no sample labels were stored and ``data`` has a
+        different number of rows than the fitted samples, or if ``label_col`` is specified and the labels of ``data``
+        differ from the labels used for fitting
 
     Notes
     -----
@@ -114,6 +121,8 @@ def predictions_as_df(
         raise ValueError("Prediction rows do not match stored test indices.")
     rows = _data_rows(data, _fitted_search(pipeline_permuter, pipeline), pipeline, stacklevel=3)
     rows = _take_rows(rows, positions)
+    if label_col is not None:
+        _check_labels(_labels_of(data, label_col), rows, row["true_labels"], label_col)
     if isinstance(data.index, pd.MultiIndex):
         index_vals = data.index.get_level_values(index_col or data.index.names[0])
     else:
@@ -288,13 +297,22 @@ def _align_features(data: pd.DataFrame, search: dict | None) -> pd.DataFrame:
     return data.loc[:, feature_names]
 
 
+def _labels_of(data: pd.DataFrame, label_col: str) -> np.ndarray:
+    """Return the labels of ``data`` from the index level (or column) ``label_col``."""
+    if label_col in data.index.names:
+        return data.index.get_level_values(label_col).to_numpy()
+    if label_col in data.columns:
+        return data[label_col].to_numpy()
+    raise ValueError(f"`data` has no index level or column '{label_col}' with the class labels.")
+
+
 def _check_labels(y: np.ndarray, positions: np.ndarray, true_labels: Sequence, label_col: str | None) -> None:
     """Raise if the labels of ``data`` at the stored fold positions differ from the labels used for fitting."""
     labels = np.asarray(y, dtype=object)[positions]
     true_labels = np.asarray(true_labels, dtype=object)
     if len(labels) != len(true_labels) or not np.array_equal(labels, true_labels):
         raise ValueError(
-            f"The labels in index level '{label_col}' of `data` differ from the labels used for fitting. Check that "
+            f"The labels in '{label_col}' of `data` differ from the labels used for fitting. Check that "
             "`data` contains the fitted samples (in the same row order if no sample labels were stored) and uses "
             "the same label encoding."
         )
