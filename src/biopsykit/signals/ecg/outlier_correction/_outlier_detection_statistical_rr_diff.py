@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from typing_extensions import Self
 
+from biopsykit.signals.ecg._rpeak_validation import _check_real_parameter
 from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
 
 __all__ = ["RPeakOutlierDetectionRRDiffIntervalStatistics"]
@@ -24,6 +25,7 @@ class RPeakOutlierDetectionRRDiffIntervalStatistics(BaseRPeakOutlierDetection):
     rr_diff_statistics_threshold: float
 
     _MIN_RPEAKS: ClassVar[int] = 2
+    _REQUIRED_COLUMNS: ClassVar[tuple[str, ...]] = ("rr_interval_ms",)
 
     def __init__(self, rr_diff_statistics_threshold: float = 1.96) -> None:
         """Initialize new ``RPeakOutlierDetectionRRDiffIntervalStatistics`` algorithm instance.
@@ -39,10 +41,7 @@ class RPeakOutlierDetectionRRDiffIntervalStatistics(BaseRPeakOutlierDetection):
         super().__init__()
 
     def _assert_params(self):
-        if self.rr_diff_statistics_threshold < 0:
-            raise ValueError(
-                f"rr_diff_statistics_threshold must be a float greater than 0. Got {self.rr_diff_statistics_threshold}."
-            )
+        _check_real_parameter("rr_diff_statistics_threshold", self.rr_diff_statistics_threshold, minimum=0)
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
         """Detect outliers in the R-peak data.

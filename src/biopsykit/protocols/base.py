@@ -587,8 +587,9 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         Neither algorithm instance passed to this function is modified.
 
         Phases with missing values, without R-peaks, or with too few R-peaks for the correction or the configured HRV
-        types (see :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`) result in NaN for this phase. For too
-        few R-peaks a warning names the subject and phase (the other subjects and phases are computed as usual). The NaN
+        types (see :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`) result in NaN for this phase. For no
+        or too few R-peaks a warning names the subject and phase (the other subjects and phases are computed as
+        usual); missing values give NaN without a warning. The NaN
         row has the columns of the configured HRV types, derived from a synthetic reference recording of about 8
         minutes (some nonlinear columns depend on the recording length; columns are aligned across phases and NaN where
         a phase does not provide them). Invalid R-peak data (wrong columns, infinite values, non-increasing samples)

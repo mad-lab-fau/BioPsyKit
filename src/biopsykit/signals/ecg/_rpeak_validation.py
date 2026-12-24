@@ -1,7 +1,9 @@
 """Shared validation of the number of R-peaks consumed by ECG processing steps."""
 
 import math
+from collections.abc import Callable
 from numbers import Real
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -11,6 +13,8 @@ from biopsykit.utils.exceptions import EcgProcessingError, InsufficientRPeaksErr
 
 __all__ = [
     "_assert_min_rpeaks",
+    "_call_backend",
+    "_check_real_parameter",
     "_check_rpeak_values",
     "_validate_rpeak_columns",
     "_validate_rpeaks_schema",
@@ -78,6 +82,8 @@ def _validate_rpeaks_schema(rpeaks: object, *, require_rr_interval: bool = True)
         ``ValidationError`` is a ``ValueError``.
 
     """
+    if isinstance(rpeaks, pd.DataFrame) and isinstance(rpeaks.columns, pd.MultiIndex):
+        raise ValidationError("The R-peak data must have simple (not MultiIndex) columns.")
     is_r_peak_result_dataframe(rpeaks, require_rr_interval=require_rr_interval)
 
 
@@ -95,6 +101,8 @@ def _validate_rpeak_columns(rpeaks: object, columns: tuple[str, ...] = (), *, un
     """
     if not isinstance(rpeaks, pd.DataFrame):
         raise ValidationError(f"The R-peak data must be a dataframe, got {type(rpeaks).__name__}.")
+    if isinstance(rpeaks.columns, pd.MultiIndex):
+        raise ValidationError("The R-peak data must have simple (not MultiIndex) columns.")
     for col in columns:
         if col not in rpeaks.columns:
             raise ValidationError(f"The R-peak data are missing the required column '{col}'.")
@@ -133,3 +141,53 @@ def _check_rpeak_values(rpeaks: pd.DataFrame, require_rr_interval: bool) -> bool
     if not has_missing and (np.diff(values[:, 0]) <= 0).any():
         raise ValueError("'r_peak_sample' must be strictly increasing.")
     return has_missing
+
+
+def _check_real_parameter(
+    name: str,
+    value: object,
+    *,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    allow_equal_minimum: bool = True,
+) -> float:
+    """Return ``value`` as float after checking that it is a finite real number (not a bool) within the bounds.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a finite real number or lies outside of ``[minimum, maximum]`` (the minimum is excluded if
+        ``allow_equal_minimum`` is False). Wrong types are invalid parameter values as well.
+
+    """
+    bounds = ""
+    if minimum is not None or maximum is not None:
+        bounds = (
+            f" between {minimum if minimum is not None else '-inf'} and {maximum if maximum is not None else 'inf'}"
+        )
+    message = f"'{name}' must be a finite real number{bounds}. Got {value!r}."
+    if not isinstance(value, Real) or isinstance(value, (bool, np.bool_)):
+        raise ValueError(message)  # noqa: TRY004
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(message)
+    if minimum is not None and (number < minimum or (number == minimum and not allow_equal_minimum)):
+        raise ValueError(message)
+    if maximum is not None and number > maximum:
+        raise ValueError(message)
+    return number
+
+
+def _call_backend(description: str, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Call a backend (e.g., NeuroKit) function; any failure on already validated input is an ``EcgProcessingError``.
+
+    Raises
+    ------
+    EcgProcessingError
+        If ``func`` raises. The original error is chained as ``__cause__``.
+
+    """
+    try:
+        return func(*args, **kwargs)
+    except Exception as e:
+        raise EcgProcessingError(f"{description} failed: {e}") from e

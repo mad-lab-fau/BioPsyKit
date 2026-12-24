@@ -28,6 +28,9 @@ class BaseRPeakOutlierDetection(Algorithm):
     # Minimum number of R-peaks required by ``detect_outlier``. Subclasses override this value.
     _MIN_RPEAKS: ClassVar[int] = 0
 
+    # R-peak columns ``detect_outlier`` uses. Subclasses override this value.
+    _REQUIRED_COLUMNS: ClassVar[tuple[str, ...]] = ()
+
     points_: pd.DataFrame
 
     def __init__(self) -> None:
@@ -36,6 +39,9 @@ class BaseRPeakOutlierDetection(Algorithm):
 
     def _required_rpeaks(self) -> int:
         return self._MIN_RPEAKS
+
+    def _required_columns(self) -> tuple[str, ...]:
+        return self._REQUIRED_COLUMNS
 
     def _assert_enough_rpeaks(self, rpeaks: pd.DataFrame) -> None:
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
@@ -47,7 +53,7 @@ class BaseRPeakOutlierDetection(Algorithm):
         self,
         rpeaks: pd.DataFrame,
         sampling_rate_hz: float,
-        columns: tuple[str, ...] = ("rr_interval_ms",),
+        columns: tuple[str, ...] | None = None,
     ) -> None:
         """Validate parameters, sampling rate, the used R-peak columns (incl. unique index), and the R-peak count.
 
@@ -65,7 +71,7 @@ class BaseRPeakOutlierDetection(Algorithm):
         """
         self._assert_params()
         _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
-        _validate_rpeak_columns(rpeaks, columns, unique_index=True)
+        _validate_rpeak_columns(rpeaks, self._required_columns() if columns is None else columns, unique_index=True)
         self._assert_enough_rpeaks(rpeaks)
 
     def detect_outlier(

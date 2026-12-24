@@ -21,6 +21,7 @@ class RPeakOutlierDetectionBerntson1990(BaseRPeakOutlierDetection):
     """
 
     _MIN_RPEAKS: ClassVar[int] = 2
+    _REQUIRED_COLUMNS: ClassVar[tuple[str, ...]] = ("rr_interval_ms",)
 
     def __init__(self) -> None:
         """Initialize new ``RPeakOutlierDetectionBerntson1990`` algorithm instance."""

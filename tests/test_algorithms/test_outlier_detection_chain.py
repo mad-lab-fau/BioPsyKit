@@ -304,7 +304,8 @@ def test_pipeline_without_detectors_uses_a_false_mask(datapoint, detector):
 def test_pipeline_rejects_implicit_lists_and_invalid_single_masks(datapoint):
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False)
     pipeline.set_params(outlier_detection_algo=[RPeakOutlierDetectionPhysiological()])
-    with pytest.raises(TypeError, match="explicit RPeakOutlierDetectionChain"):
+    # re-pinned: TypeError -> ValueError (invalid parameters are ValueErrors)
+    with pytest.raises(ValueError, match="explicit RPeakOutlierDetectionChain"):
         pipeline.run(datapoint)
     pipeline.set_params(outlier_detection_algo=FlagDetector(invalid="order"))
     with pytest.raises(ValueError, match="index"):

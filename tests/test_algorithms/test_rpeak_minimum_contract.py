@@ -266,11 +266,12 @@ def test_pipeline_with_detector_flagging_everything_raises_uniform_error(compute
     assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
 
 
-def test_invalid_detector_in_chain_keeps_type_error_in_detector_and_pipeline(extracted, datapoint):
+def test_invalid_detector_in_chain_raises_value_error_in_detector_and_pipeline(extracted, datapoint):
     ecg, peaks = extracted
     chain = RPeakOutlierDetectionChain(detectors=[("a", object())])
-    with pytest.raises(TypeError, match="must inherit BaseRPeakOutlierDetection"):
+    # re-pinned: TypeError -> ValueError
+    with pytest.raises(ValueError, match="must inherit BaseRPeakOutlierDetection"):
         chain.detect_outlier(ecg=ecg, rpeaks=peaks, sampling_rate_hz=FS)
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline().set_params(outlier_detection_algo=chain)
-    with pytest.raises(TypeError, match="must inherit BaseRPeakOutlierDetection"):
+    with pytest.raises(ValueError, match="must inherit BaseRPeakOutlierDetection"):
         pipeline.run(datapoint)
