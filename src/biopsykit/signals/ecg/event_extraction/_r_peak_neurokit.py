@@ -8,14 +8,13 @@ import pandas as pd
 from typing_extensions import Self
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, CanHandleMissingEventsMixin
-from biopsykit.signals.ecg._rpeak_validation import _call_backend, _validate_sampling_rate_hz
+from biopsykit.signals.ecg._rpeak_validation import _call_backend, _validate_ecg_input, _validate_sampling_rate_hz
 from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction
-from biopsykit.utils.dtypes import EcgRawDataFrame, is_ecg_raw_dataframe
+from biopsykit.utils.dtypes import EcgRawDataFrame
 from biopsykit.utils.exceptions import (
     EcgProcessingError,
     InsufficientRPeaksError,
     InsufficientSignalDurationError,
-    ValidationError,
 )
 
 __all__ = ["RPeakExtractionNeurokit"]
@@ -235,11 +234,8 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         self.__dict__.pop("ecg_processed_", None)
         self._assert_params()
         sampling_rate_hz = _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
-        is_ecg_raw_dataframe(ecg)
-        if len(ecg.columns) > 1:
-            raise ValidationError("Dataframe must have only one column to be converted to a Series!")
+        _validate_ecg_input(ecg, single_column=True)
         ecg = ecg["ecg"]
-        self._validate_signal_values(ecg)
 
         min_duration_s = self._min_duration_s()
         min_samples = math.ceil(min_duration_s * sampling_rate_hz)
@@ -278,7 +274,6 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         positions = self._validate_positions(rpeak_idx, len(ecg))
         rpeak_idx = pd.DataFrame(positions, columns=["r_peak_sample"])
         rpeak_idx.index.name = "heartbeat_id"
-        instant_peaks = np.squeeze(instant_peaks.to_numpy())
 
         n_distinct = len(np.unique(positions))
         if n_distinct <= self._MAX_TOO_FEW_RPEAKS:
@@ -294,7 +289,9 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
                 f"R-peak detection with method '{self.method}' returned non-unique or non-increasing R-peak positions."
             )
 
-        ecg_processed = self._build_ecg_processed(ecg, instant_peaks, rpeak_idx, sampling_rate_hz)
+        indicator = self._validate_indicator(instant_peaks, positions, len(ecg))
+
+        ecg_processed = self._build_ecg_processed(ecg, indicator, rpeak_idx, sampling_rate_hz)
         rpeaks = self._extract_r_peaks(ecg_processed, rpeak_idx, sampling_rate_hz=sampling_rate_hz)
 
         rpeaks = rpeaks.assign(heart_rate_bpm=(60 / rpeaks["rr_interval_ms"]) * 1000)
@@ -312,19 +309,6 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
 
         return self
 
-    @staticmethod
-    def _validate_signal_values(ecg: pd.Series) -> None:
-        """Check that the ECG is real-valued numeric (ValidationError) and finite or missing (ValueError)."""
-        dtype = ecg.dtype
-        if len(ecg) > 0 and (
-            not pd.api.types.is_numeric_dtype(dtype)
-            or pd.api.types.is_bool_dtype(dtype)
-            or pd.api.types.is_complex_dtype(dtype)
-        ):
-            raise ValidationError("The column 'ecg' must be real-valued numeric.")
-        if np.isinf(ecg.to_numpy(dtype=float, na_value=np.nan)).any():
-            raise ValueError("The ECG signal must not contain infinite values.")
-
     def _validate_positions(self, rpeak_idx: object, n_samples: int) -> np.ndarray:
         """Return the detected positions as integer array or raise ``EcgProcessingError`` for malformed output."""
         try:
@@ -335,6 +319,26 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         if not valid or (len(positions) > 0 and (positions.min() < 0 or positions.max() >= n_samples)):
             raise EcgProcessingError(f"R-peak detection with method '{self.method}' returned malformed output.")
         return positions.astype(int)
+
+    def _validate_indicator(self, instant_peaks: object, positions: np.ndarray, n_samples: int) -> np.ndarray:
+        """Return the R-peak indicator array after checking that it marks exactly the detected positions.
+
+        The R-peak times and samples both derive from the positions. An indicator array that disagrees with them
+        (shifted, all zero, wrong length) is malformed backend output and raises ``EcgProcessingError``.
+        """
+        message = f"R-peak detection with method '{self.method}' returned inconsistent R-peak indicators and positions."
+        try:
+            indicator = np.asarray(instant_peaks["ECG_R_Peaks"])
+            consistent = (
+                indicator.shape == (n_samples,)
+                and np.isin(indicator, (0, 1)).all()
+                and np.array_equal(np.flatnonzero(indicator == 1), positions)
+            )
+        except Exception as e:
+            raise EcgProcessingError(message) from e
+        if not consistent:
+            raise EcgProcessingError(message)
+        return indicator
 
     def _handle_unavailable(self, error: ValueError, ecg: pd.Series) -> Self:
         """Apply ``handle_missing_events`` to an unavailable-R-peaks error: raise, or warn and return empty results."""
@@ -401,10 +405,11 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
 
     @staticmethod
     def _extract_r_peaks(ecg_result: pd.DataFrame, rpeak_idx: pd.DataFrame, sampling_rate_hz: float) -> pd.DataFrame:
-        # copy new dataframe consisting of R peaks indices (and their respective quality indicator)
-        rpeaks = ecg_result.loc[ecg_result["r_peak_indicator"] == 1.0, ["ecg_quality"]]
+        # R-peak times and samples both derive from the validated detected positions
+        positions = rpeak_idx["r_peak_sample"].to_numpy()
+        rpeaks = ecg_result.iloc[positions][["ecg_quality"]]
         rpeaks = rpeaks.rename(columns={"ecg_quality": "r_peak_quality"})
-        rpeaks = rpeaks.assign(r_peak_sample=rpeak_idx.squeeze().to_numpy())
+        rpeaks = rpeaks.assign(r_peak_sample=positions)
         # compute RR interval
         rpeaks = rpeaks.assign(rr_interval_ms=(rpeaks["r_peak_sample"].diff().shift(-1) / sampling_rate_hz) * 1000)
         # Estimate only the unobserved terminal interval from measured intervals, excluding the missing value.

@@ -6,6 +6,7 @@ import pandas as pd
 from tpcp import Parameter
 from typing_extensions import Self
 
+from biopsykit.signals.ecg._rpeak_validation import _validate_ecg_input
 from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
 from biopsykit.utils.exceptions import ValidationError
 
@@ -77,8 +78,7 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
         for name in ("points_", "outlier_masks_", "detectors_"):
             self.__dict__.pop(name, None)
         self._validate_detectors()
-        if not isinstance(ecg, pd.DataFrame):
-            raise ValidationError(f"The ECG data must be a dataframe, got {type(ecg).__name__}.")
+        _validate_ecg_input(ecg)
         self._validate_inputs(rpeaks, sampling_rate_hz)
 
         masks = {}

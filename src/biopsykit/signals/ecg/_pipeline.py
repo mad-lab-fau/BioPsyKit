@@ -1,13 +1,18 @@
 import warnings
-from typing import ClassVar, Protocol, get_args
+from typing import ClassVar, Protocol
 
 import numpy as np
 import pandas as pd
 from tpcp import Parameter, Pipeline
 from typing_extensions import Self
 
-from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks, _validate_sampling_rate_hz
+from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, _check_handle_missing_events
+from biopsykit.signals.ecg._rpeak_validation import (
+    _assert_min_rpeaks,
+    _validate_ecg_input,
+    _validate_sampling_rate_hz,
+    _validate_step,
+)
 from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction, RPeakExtractionNeurokit
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import (
@@ -245,14 +250,8 @@ class EcgProcessingPipeline(Pipeline):
         # A failed rerun must not expose outputs from the previous recording.
         for name in self._RESULT_ATTRS:
             self.__dict__.pop(name, None)
-        if self.handle_missing_events not in get_args(HANDLE_MISSING_EVENTS):
-            raise ValueError("handle_missing_events must be 'raise', 'warn', or 'ignore'.")
-        if self.outlier_detection_algo is not None and not isinstance(
-            self.outlier_detection_algo, BaseRPeakOutlierDetection
-        ):
-            raise ValueError(
-                "outlier_detection_algo must be a detector, an explicit RPeakOutlierDetectionChain, or None."
-            )
+        _check_handle_missing_events(self.handle_missing_events)
+        self._validate_steps()
         sampling_rate = self._get_sampling_rate(datapoint)
 
         # Preprocess the ECG data
@@ -263,6 +262,7 @@ class EcgProcessingPipeline(Pipeline):
 
         if not isinstance(ecg, pd.DataFrame):
             raise ValidationError(f"The ECG of the datapoint must be a dataframe, got {type(ecg).__name__}.")
+        _validate_ecg_input(ecg, single_column=True)
         if len(ecg) == 0 and self.handle_missing_events == "raise":
             raise InsufficientSignalDurationError("The given ECG data is empty.")
 
@@ -385,22 +385,62 @@ class EcgProcessingPipeline(Pipeline):
             raise EcgProcessingError(f"Conflicting ECG sampling rate attributes: {rates}.")
         return sampling_rate
 
-    def _clone_and_validate_steps(self) -> tuple:
-        """Clone all steps and validate the parameters of every step (invalid parameters are errors in every mode)."""
-        steps = tuple(
-            self._clone_step(step)
-            for step in (
-                self.preprocessing_algo,
-                self.r_peak_algo,
+    def _step_specs(self) -> tuple:
+        """Name, step, expected base class, action method, optional flag and rejected classes of every step."""
+        return (
+            ("preprocessing_algo", self.preprocessing_algo, BaseEcgPreprocessing, "clean", False, ()),
+            ("r_peak_algo", self.r_peak_algo, BaseEcgExtraction, "extract", False, (HrvExtraction,)),
+            (
+                "outlier_detection_algo",
                 self.outlier_detection_algo,
+                BaseRPeakOutlierDetection,
+                "detect_outlier",
+                True,
+                (),
+            ),
+            (
+                "outlier_correction_algo",
                 self.outlier_correction_algo,
+                RPeakOutlierCorrection,
+                "correct_outlier",
+                False,
+                (RPeakOutlierCorrectionHrvLipponen2019,),
+            ),
+            (
+                "hrv_r_peak_correction_algo",
                 self.hrv_r_peak_correction_algo,
+                RPeakOutlierCorrectionHrvLipponen2019,
+                "correct_outlier",
+                True,
+                (RPeakOutlierCorrection,),
+            ),
+            (
+                "hrv_extraction_algo",
                 self.hrv_extraction_algo,
-            )
+                HrvExtraction,
+                "extract",
+                True,
+                (BaseEcgExtraction,),
+            ),
         )
-        for step in steps:
-            getattr(step, "_assert_params", lambda: None)()
-        return steps
+
+    def _validate_steps(self) -> None:
+        """Validate the type and the parameters of every configured step before any cloning or processing.
+
+        Every invalid configuration is a ``ValueError`` in every ``handle_missing_events`` mode: a missing or wrongly
+        typed step, or an invalid parameter value or type (also in nested detectors).
+        """
+        specs = self._step_specs()
+        for name, step, expected, action, optional, reject in specs:
+            hint = " Wrap several detectors in an explicit RPeakOutlierDetectionChain." if "detection" in name else ""
+            _validate_step(name, step, expected, action, optional=optional, reject=reject, hint=hint)
+        for _, step, *_ in specs:
+            if step is not None:
+                getattr(step, "_assert_params", lambda: None)()
+
+    def _clone_and_validate_steps(self) -> tuple:
+        """Clone all (already validated) steps and forward the pipeline policy."""
+        return tuple(self._clone_step(step) for _, step, *_ in self._step_specs())
 
     def _handle_too_few_rpeaks(self, error: InsufficientRPeaksError, consequence: str) -> None:
         """Apply ``handle_missing_events``: raise the error, or warn (``"warn"``); the caller continues as described."""
@@ -481,7 +521,10 @@ class EcgProcessingPipeline(Pipeline):
         """Apply the pipeline policy only to cloned steps that expose a corresponding tpcp parameter."""
         if algorithm is None:
             return None
-        executed = algorithm.clone()
+        try:
+            executed = algorithm.clone()
+        except Exception as e:
+            raise ValueError(f"A step of the pipeline cannot be configured: {e}") from e
         policies = {
             name: self.handle_missing_events
             for name in executed.get_params(deep=True)

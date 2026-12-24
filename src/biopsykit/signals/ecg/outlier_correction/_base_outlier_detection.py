@@ -8,7 +8,6 @@ from biopsykit.signals.ecg._rpeak_validation import (
     _validate_rpeak_columns,
     _validate_sampling_rate_hz,
 )
-from biopsykit.utils.exceptions import ValidationError
 
 
 class BaseRPeakOutlierDetection(Algorithm):
@@ -83,8 +82,3 @@ class BaseRPeakOutlierDetection(Algorithm):
     ):
         raise NotImplementedError("Method 'detect_outlier' must be implemented in a subclass!")
 
-
-def _validate_ecg_column(ecg: object) -> None:
-    """Raise :class:`~biopsykit.utils.exceptions.ValidationError` if ``ecg`` is not a dataframe with column ``ecg``."""
-    if not isinstance(ecg, pd.DataFrame) or "ecg" not in ecg.columns:
-        raise ValidationError("The ECG data must be a dataframe with the column 'ecg'.")

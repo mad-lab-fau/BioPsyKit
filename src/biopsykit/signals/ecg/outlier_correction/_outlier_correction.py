@@ -7,7 +7,12 @@ import pandas as pd
 from tpcp import Algorithm
 from typing_extensions import Self
 
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks, _call_backend, _validate_rpeak_columns
+from biopsykit.signals.ecg._rpeak_validation import (
+    _assert_min_rpeaks,
+    _call_backend,
+    _validate_ecg_input,
+    _validate_rpeak_columns,
+)
 from biopsykit.utils.exceptions import ValidationError
 
 __all__ = ["RPeakOutlierCorrection"]
@@ -133,9 +138,10 @@ class RPeakOutlierCorrection(Algorithm):
         Raises
         ------
         ValueError
-            If ``imputation_type`` or ``imputation_params`` is invalid.
+            If ``imputation_type`` or ``imputation_params`` is invalid, or ``ecg`` contains infinite values.
         ValidationError
-            If ``ecg`` is not a dataframe, ``rpeaks`` is not a valid R-peak result dataframe (columns
+            If ``ecg`` is not a dataframe with a real-valued numeric column ``ecg`` (no MultiIndex columns),
+            ``rpeaks`` is not a valid R-peak result dataframe (columns
             ``r_peak_time``, ``r_peak_sample``, ``rr_interval_ms``, and ``r_peak_quality``; unique index),
             ``outlier_detection_results`` are not boolean dataframes without missing values and with the index of
             ``rpeaks``, or the ``r_peak_time`` of an outlier is not in the index of ``ecg``.
@@ -143,11 +149,13 @@ class RPeakOutlierCorrection(Algorithm):
             If there are fewer than 3 R-peaks (before or after outlier removal).
 
         """
-        if not isinstance(ecg, pd.DataFrame):
-            raise ValidationError("The ECG data must be a dataframe.")
-        _validate_rpeak_columns(rpeaks, ("r_peak_sample", "rr_interval_ms", "r_peak_quality"), unique_index=True)
-        if "r_peak_time" not in rpeaks.columns:
-            raise ValidationError("The R-peak data are missing the required column 'r_peak_time'.")
+        _validate_ecg_input(ecg)
+        _validate_rpeak_columns(
+            rpeaks,
+            ("r_peak_sample", "rr_interval_ms", "r_peak_quality"),
+            unique_index=True,
+            other_columns=("r_peak_time",),
+        )
         self._assert_params()
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
         outlier_detection_results = self._combine_detection_results(rpeaks, outlier_detection_results)
