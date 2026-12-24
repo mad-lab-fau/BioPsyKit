@@ -192,7 +192,7 @@ def test_extractor_flat_signal_has_too_few_rpeaks(mode, example_clean):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_extractor_partly_nan_warns_with_count_and_keeps_detection(mode, example_clean):
+def test_extractor_partly_nan_warns_with_count_and_detects_after_gap(mode, example_clean):
     ecg, fs = example_clean
     full = _crop(ecg, 20, fs)
     nan_ecg = full.copy()
@@ -203,9 +203,12 @@ def test_extractor_partly_nan_warns_with_count_and_keeps_detection(mode, example
     assert len(missing) == (0 if mode == "ignore" else 1)
     if missing:
         assert "10 missing samples" in missing[0]
-    # the detection itself equals the one of the plain NeuroKit call (same peaks as without the warning)
-    _, peaks = nk.ecg_peaks(nan_ecg["ecg"], sampling_rate=int(fs))
-    np.testing.assert_array_equal(algo.points_["r_peak_sample"], peaks["ECG_R_Peaks"])
+    # NeuroKit finds no R-peaks after the first NaN, so the detection runs on a gap-filled copy and drops peaks in the
+    # gap; the warning mode does not change the result
+    _, peaks = nk.ecg_peaks(nan_ecg["ecg"].ffill().bfill(), sampling_rate=int(fs))
+    expected_peaks = [p for p in peaks["ECG_R_Peaks"] if not 1000 <= p < 1010]
+    np.testing.assert_array_equal(algo.points_["r_peak_sample"], expected_peaks)
+    assert (algo.points_["r_peak_sample"] >= 1010).sum() > 10
     pd.testing.assert_frame_equal(algo.points_, expected.points_)
 
 

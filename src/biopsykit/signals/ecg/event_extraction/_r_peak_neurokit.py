@@ -55,8 +55,12 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
     a warning is emitted (unless ``handle_missing_events`` is ``"ignore"``).
 
     If the signal contains some missing values, a warning names the number of missing samples (unless
-    ``handle_missing_events`` is ``"ignore"``): the NeuroKit detection can miss R-peaks around missing values. The
-    detection itself is not changed.
+    ``handle_missing_events`` is ``"ignore"``). NeuroKit detects no R-peaks after the first missing sample, so the
+    detection runs on a copy in which each gap is filled with the last valid value before it (leading gaps with the
+    first valid value). R-peaks within gaps are discarded, ``rr_interval_ms`` and ``heart_rate_bpm`` of an R-peak whose
+    interval to the next R-peak spans missing samples are NaN, and ``ecg_quality`` and the interpolated
+    ``heart_rate_bpm`` of ``ecg_processed_`` are NaN at missing samples. Signals without missing values are processed
+    as before.
 
     Parameters
     ----------
@@ -232,22 +236,22 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
                 InsufficientRPeaksError("No R-peaks can be detected: the ECG signal contains only missing values."),
                 ecg,
             )
-        if n_missing > 0 and self.handle_missing_events != "ignore":
-            warnings.warn(
-                f"The ECG signal contains {n_missing} missing samples (of {len(ecg)}). R-peaks around missing "
-                "samples can be missed by the detection. Impute or remove missing samples first if this is not "
-                "intended.",
-                UserWarning,
-                stacklevel=2,
-            )
+        missing = ecg.isna().to_numpy()
+        if n_missing > 0:
+            if self.handle_missing_events != "ignore":
+                warnings.warn(
+                    f"The ECG signal contains {n_missing} missing samples (of {len(ecg)}). No R-peaks are detected "
+                    "in missing segments, and RR intervals and heart rate that span missing samples are NaN.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            # NeuroKit detects no R-peaks after the first NaN sample, so detect on a gap-filled copy and discard
+            # everything that falls into the gaps afterwards.
+            ecg_detect = ecg.astype("float64").ffill().bfill()
+        else:
+            ecg_detect = ecg
 
-        try:
-            instant_peaks, rpeak_idx = nk.ecg_peaks(ecg, sampling_rate=int(sampling_rate_hz), method=self.method)
-            rpeak_idx = pd.DataFrame(rpeak_idx["ECG_R_Peaks"], columns=["r_peak_sample"])
-        except Exception as e:
-            raise EcgProcessingError(f"R-peak detection with method '{self.method}' failed: {e}") from e
-        rpeak_idx.index.name = "heartbeat_id"
-        instant_peaks = np.squeeze(instant_peaks.to_numpy())
+        instant_peaks, rpeak_idx = self._detect_r_peaks(ecg_detect, sampling_rate_hz, missing)
 
         if len(rpeak_idx) <= self._MAX_TOO_FEW_RPEAKS:
             return self._handle_unavailable(
@@ -258,21 +262,57 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
                 ecg,
             )
 
-        ecg_processed = self._build_ecg_processed(ecg, instant_peaks, rpeak_idx, sampling_rate_hz)
-        rpeaks = self._extract_r_peaks(ecg_processed, rpeak_idx, sampling_rate_hz=sampling_rate_hz)
+        ecg_processed = self._build_ecg_processed(ecg, ecg_detect, instant_peaks, rpeak_idx, sampling_rate_hz, missing)
+        rpeaks = self._extract_r_peaks(ecg_processed, rpeak_idx, sampling_rate_hz=sampling_rate_hz, missing=missing)
 
         rpeaks = rpeaks.assign(heart_rate_bpm=(60 / rpeaks["rr_interval_ms"]) * 1000)
-        heart_rate_interpolated = nk.signal_interpolate(
-            x_values=np.squeeze(rpeaks["r_peak_sample"].values),
-            y_values=np.squeeze(rpeaks["heart_rate_bpm"].values),
-            x_new=np.arange(0, len(ecg_processed)),
-        )
-        ecg_processed = ecg_processed.assign(heart_rate_bpm=heart_rate_interpolated)
+        ecg_processed = ecg_processed.assign(heart_rate_bpm=self._interpolate_heart_rate(rpeaks, missing))
 
         self.ecg_processed_ = ecg_processed
         self.points_ = rpeaks
 
         return self
+
+    def _detect_r_peaks(
+        self, ecg_detect: pd.Series, sampling_rate_hz: float, missing: np.ndarray
+    ) -> tuple[np.ndarray, pd.DataFrame]:
+        """Run the NeuroKit R-peak detection and discard R-peaks at missing samples."""
+        try:
+            instant_peaks, rpeak_idx = nk.ecg_peaks(ecg_detect, sampling_rate=int(sampling_rate_hz), method=self.method)
+            rpeak_idx = pd.DataFrame(rpeak_idx["ECG_R_Peaks"], columns=["r_peak_sample"])
+        except Exception as e:
+            raise EcgProcessingError(f"R-peak detection with method '{self.method}' failed: {e}") from e
+        rpeak_idx.index.name = "heartbeat_id"
+        instant_peaks = np.squeeze(instant_peaks.to_numpy())
+        if missing.any():
+            instant_peaks = np.where(missing, 0, instant_peaks)
+            rpeak_idx = rpeak_idx.loc[~missing[rpeak_idx["r_peak_sample"].to_numpy()]].reset_index(drop=True)
+            rpeak_idx.index.name = "heartbeat_id"
+        return instant_peaks, rpeak_idx
+
+    @staticmethod
+    def _interpolate_heart_rate(rpeaks: pd.DataFrame, missing: np.ndarray) -> np.ndarray:
+        """Interpolate the heart rate of the R-peaks to all samples; NaN at missing samples."""
+        x_new = np.arange(0, len(missing))
+        if not missing.any():
+            return nk.signal_interpolate(
+                x_values=np.squeeze(rpeaks["r_peak_sample"].values),
+                y_values=np.squeeze(rpeaks["heart_rate_bpm"].values),
+                x_new=x_new,
+            )
+        hr_valid = rpeaks.dropna(subset=["heart_rate_bpm"])
+        if len(hr_valid) < 2:
+            return np.full(len(missing), np.nan)
+        heart_rate = np.asarray(
+            nk.signal_interpolate(
+                x_values=hr_valid["r_peak_sample"].to_numpy(),
+                y_values=hr_valid["heart_rate_bpm"].to_numpy(),
+                x_new=x_new,
+            ),
+            dtype=float,
+        )
+        heart_rate[missing] = np.nan
+        return heart_rate
 
     def _handle_unavailable(self, error: ValueError, ecg: pd.Series) -> Self:
         """Apply ``handle_missing_events`` to an unavailable-R-peaks error: raise, or warn and return empty results."""
@@ -307,12 +347,22 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         )
 
     def _build_ecg_processed(
-        self, ecg: pd.Series, instant_peaks: np.ndarray, rpeak_idx: pd.DataFrame, sampling_rate_hz: float
+        self,
+        ecg: pd.Series,
+        ecg_detect: pd.Series,
+        instant_peaks: np.ndarray,
+        rpeak_idx: pd.DataFrame,
+        sampling_rate_hz: float,
+        missing: np.ndarray,
     ) -> pd.DataFrame:
         # compute quality indicator. The quality estimation needs a minimum signal length (about 4 s); if it fails, the
         # detected R-peaks are still valid and are kept with missing quality.
         try:
-            quality = nk.ecg_quality(ecg, rpeaks=rpeak_idx.squeeze().to_numpy(), sampling_rate=int(sampling_rate_hz))
+            quality = nk.ecg_quality(
+                ecg_detect, rpeaks=rpeak_idx.squeeze().to_numpy(), sampling_rate=int(sampling_rate_hz)
+            )
+            if missing.any():
+                quality = np.where(missing, np.nan, np.asarray(quality, dtype=float))
         except Exception as e:  # noqa: BLE001
             if self.handle_missing_events != "ignore":
                 warnings.warn(
@@ -338,13 +388,25 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         )
 
     @staticmethod
-    def _extract_r_peaks(ecg_result: pd.DataFrame, rpeak_idx: pd.DataFrame, sampling_rate_hz: float) -> pd.DataFrame:
+    def _extract_r_peaks(
+        ecg_result: pd.DataFrame,
+        rpeak_idx: pd.DataFrame,
+        sampling_rate_hz: float,
+        missing: np.ndarray | None = None,
+    ) -> pd.DataFrame:
         # copy new dataframe consisting of R peaks indices (and their respective quality indicator)
         rpeaks = ecg_result.loc[ecg_result["r_peak_indicator"] == 1.0, ["ecg_quality"]]
         rpeaks = rpeaks.rename(columns={"ecg_quality": "r_peak_quality"})
         rpeaks = rpeaks.assign(r_peak_sample=rpeak_idx.squeeze().to_numpy())
         # compute RR interval
         rpeaks = rpeaks.assign(rr_interval_ms=(rpeaks["r_peak_sample"].diff().shift(-1) / sampling_rate_hz) * 1000)
+        if missing is not None and missing.any():
+            # an RR interval (from this R-peak to the next) that spans missing samples is unknown
+            n_missing_before = np.concatenate([[0], np.cumsum(missing)])
+            samples = rpeaks["r_peak_sample"].to_numpy()
+            spans_gap = np.zeros(len(samples), dtype=bool)
+            spans_gap[:-1] = n_missing_before[samples[1:]] > n_missing_before[samples[:-1] + 1]
+            rpeaks.loc[spans_gap, "rr_interval_ms"] = np.nan
         # Estimate only the unobserved terminal interval from measured intervals, excluding the missing value.
         rpeaks.iloc[-1, rpeaks.columns.get_loc("rr_interval_ms")] = rpeaks["rr_interval_ms"].mean()
         rpeaks = rpeaks[["r_peak_sample", "rr_interval_ms", "r_peak_quality"]]

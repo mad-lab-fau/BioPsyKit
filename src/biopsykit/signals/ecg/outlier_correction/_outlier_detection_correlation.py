@@ -1,6 +1,7 @@
 from typing import ClassVar
 
 import neurokit2 as nk
+import numpy as np
 import pandas as pd
 from typing_extensions import Self
 
@@ -97,7 +98,9 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
         # signal outlier
         # segment individual heart beats
         rpeaks_arr = rpeaks["r_peak_sample"].to_numpy()
-        heartbeats = nk.ecg_segment(ecg["ecg"], rpeaks_arr, int(sampling_rate_hz))
+        # plain float array: NeuroKit cannot handle pd.NA of nullable dtypes (missing samples)
+        ecg_arr = ecg["ecg"].to_numpy(dtype=float, na_value=np.nan)
+        heartbeats = nk.ecg_segment(ecg_arr, rpeaks_arr, int(sampling_rate_hz))
         heartbeats = nk.epochs_to_df(heartbeats)
         heartbeats_pivoted = heartbeats.pivot(index="Time", columns="Label", values="Signal")
         heartbeats = heartbeats.set_index("Index")
