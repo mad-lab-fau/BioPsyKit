@@ -17,8 +17,8 @@ from biopsykit.utils.exceptions import InsufficientSignalDurationError
 _SAVGOL_WINDOW_LENGTH = 61
 
 
+def _validate_icg_sampling_rate_hz(value: object) -> float:
     """Return ``value`` as float if it is a finite positive real number (booleans and date/time values are invalid)."""
-    """Return ``value`` as float after checking that it is a finite positive real number (booleans and date/time values are invalid)."""
     message = f"Invalid ICG sampling rate: expected a finite positive real number in Hz, got {value!r}."
     if not isinstance(value, Real) or isinstance(
         value, (bool, np.bool_, np.datetime64, np.timedelta64, datetime.date, datetime.timedelta)
