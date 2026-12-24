@@ -472,8 +472,13 @@ def split_dict_into_subphases(
     * relative to the first timestamp for a :class:`~pandas.DatetimeIndex`, and
     * relative to 0 for a numeric index, i.e., the index values are the seconds since the start of the phase.
 
-    Subphases are inclusive at both ends, i.e., a sample exactly on a boundary belongs to both adjacent subphases.
-    Samples with missing values (NaN) stay in their subphase. For the handling of missing and invalid times see
+    Boundary convention (differs between time types, kept for backward compatibility): for a
+    :class:`~pandas.DatetimeIndex` subphases are inclusive at both ends, i.e., a sample exactly on a boundary belongs
+    to both adjacent subphases. For a numeric index subphases are half-open ``(start, end]`` (a sample exactly on a
+    boundary belongs to the earlier subphase only; a subphase starting at 0 includes time 0), which reproduces the
+    former row-based slicing of 1 Hz data with index ``1..N`` as returned by
+    :func:`~biopsykit.utils.data_processing.resample_sec`. Samples with missing values (NaN) stay in their subphase.
+    For the handling of missing and invalid times see
     :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`.
 
     .. note::
@@ -533,6 +538,13 @@ def _subphase_windows(subphases: dict[str, Any]) -> list[tuple[float, float | No
     return [(start, end) for start, end in values]
 
 
+_TIME_INDEX_NAMES = frozenset({"time", "time_s", "time_sec", "seconds", "sec", "t"})
+
+
+def _is_time_name(name: Any) -> bool:
+    return isinstance(name, str) and name.lower() in _TIME_INDEX_NAMES
+
+
 def _get_time_values(data: pd.DataFrame | pd.Series, time_column: str | None = None) -> pd.Series:
     """Get time of each sample (datetime or numeric seconds) as Series aligned positionally with ``data``."""
     if time_column is not None:
@@ -544,16 +556,15 @@ def _get_time_values(data: pd.DataFrame | pd.Series, time_column: str | None = N
             raise ValueError(f"Time column '{time_column}' must be datetime or numeric (seconds).")
         return pd.Series(times.to_numpy(), index=range(len(times)))
     index = data.index
-    if isinstance(index, pd.DatetimeIndex) or (
-        pd.api.types.is_numeric_dtype(index) and not isinstance(index, (pd.RangeIndex, pd.MultiIndex))
-    ):
-        if pd.api.types.is_bool_dtype(index):
-            raise ValueError("Splitting into subphases requires a time index.")
+    if isinstance(index, pd.DatetimeIndex):
+        return pd.Series(index.to_numpy(), index=range(len(index)))
+    is_numeric = pd.api.types.is_numeric_dtype(index) and not pd.api.types.is_bool_dtype(index)
+    if is_numeric and not isinstance(index, (pd.RangeIndex, pd.MultiIndex)) and _is_time_name(index.name):
         return pd.Series(index.to_numpy(), index=range(len(index)))
     raise ValueError(
-        "Splitting into subphases requires time information: a DatetimeIndex or a numeric index with time in seconds "
-        f"(or a time column), got index of type {type(index).__name__}. Subphase boundaries are times in seconds, "
-        "not row positions."
+        "Splitting into subphases requires time information: a DatetimeIndex, a numeric index named after time in "
+        f"seconds ({sorted(_TIME_INDEX_NAMES)}) or a time column, got index of type {type(index).__name__} with name "
+        f"{index.name!r}. Subphase boundaries are times in seconds, not row positions."
     )
 
 
@@ -563,13 +574,19 @@ def split_dataframe_into_subphases(
     """Split a dataframe into subphases based on its time information.
 
     Time information is taken from the ``time_column`` or, if ``None``, from the index, which must be a
-    :class:`~pandas.DatetimeIndex` or a numeric index with time in seconds (:class:`~pandas.RangeIndex` is not
-    accepted since it carries no time information). The subphase boundaries (in seconds, see
+    :class:`~pandas.DatetimeIndex` or a numeric (float or integer) index with time in seconds. To make sure row
+    positions are never mistaken for seconds, a numeric index is only accepted if its *name* marks it as time
+    (``time``, ``time_s``, ``time_sec``, ``seconds``, ``sec`` or ``t``, case-insensitive, as set by
+    :func:`~biopsykit.utils.data_processing.resample_sec`) and it is not a :class:`~pandas.RangeIndex`. Otherwise (e.g.,
+    unnamed integer indices resulting from ``reset_index()`` or filtering) pass the times via ``time_column``.
+    The subphase boundaries (in seconds, see
     :func:`~biopsykit.utils.data_processing.get_subphase_durations`) are relative to the first timestamp for
     datetime times and relative to 0 for numeric times.
 
-    Subphases are inclusive at both ends. If the duration of the last subphase is 0, it lasts until (and includes) the
-    last valid timestamp. Samples are never dropped because of missing *values* (NaN). Rules for invalid and missing
+    Boundary convention: datetime times are inclusive at both ends (a boundary sample belongs to both adjacent
+    subphases), numeric times are half-open ``(start, end]`` (a boundary sample belongs to the earlier subphase; a
+    subphase starting at 0 includes time 0). If the duration of the last subphase is 0, it lasts until (and includes)
+    the last valid timestamp. Samples are never dropped because of missing *values* (NaN). Rules for invalid and missing
     *times*:
 
     * non-increasing (including duplicate) times raise a ``ValueError``
@@ -631,7 +648,8 @@ def split_dataframe_into_subphases(
     result = {}
     windows = _subphase_windows(subphases)
     for name, (start, end) in zip(names, windows, strict=True):
-        in_window = times >= to_time(start)
+        # numeric seconds: half-open (start, end] (reproduces the former row slicing of 1 Hz data with index 1..N)
+        in_window = times >= to_time(start) if is_datetime or start == 0 else times > to_time(start)
         # an open-ended last subphase lasts until the last valid time (inclusive, no float round-trip)
         in_window &= (times <= last_valid_time) if end is None else (times <= to_time(end))
         affected = any(in_window.iloc[neighbors].any() for neighbors in invalid_neighbors)
@@ -656,8 +674,11 @@ def get_subphase_durations(
         If the duration of the last subphase is unknown (e.g., because it has variable length) this can be
         indicated by setting the duration of this subphase to 0.
         The end of this subphase is then the time (in seconds, see below) of the last valid sample of ``data``.
-        For this, ``data`` needs time information (:class:`~pandas.DatetimeIndex` or numeric index with time in
+        For this, ``data`` needs time information (:class:`~pandas.DatetimeIndex` or numeric index named as time in
         seconds, or ``time_column``), otherwise a ``ValueError`` is raised. Row counts are never used.
+        The returned boundaries are the same for datetime and numeric times; only the splitting convention at the
+        boundaries differs (datetime: inclusive at both ends, numeric: half-open ``(start, end]``, see
+        :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`).
 
     Parameters
     ----------

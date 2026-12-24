@@ -18,13 +18,14 @@
 
 - `biopsykit.utils.data_processing`: `split_dict_into_subphases` and `get_subphase_durations` no longer interpret
   subphase boundaries as row positions (#129). Data without time information (neither `DatetimeIndex` nor numeric index
-  with time in seconds; a `RangeIndex` does not count) now raise a `ValueError` instead of being sliced by rows.
-  `get_subphase_durations` takes an optional `time_column`, never returns row counts, and raises a `ValueError` for an
-  open-ended last subphase (duration 0) if `data` has no time information. Numeric indices are read as seconds since the
-  start of the phase and split inclusively at both ends like `DatetimeIndex` data, so for data resampled to 1 Hz
-  (`resample_sec`, default of `compute_hr_results`) a sample exactly on a boundary now belongs to both adjacent
-  subphases (previously half-open `iloc` slices). This changes subphase means by a fraction of a bpm; the open-ended
-  last subphase now includes the last sample.
+  named `time`/`time_s`/`time_sec`/`seconds`/`sec`/`t`) now raise a `ValueError` instead of being sliced by rows.
+  Unnamed or differently named numeric indices (incl. `RangeIndex`) are rejected because they cannot be told apart from
+  row positions; pass the times via the new `time_column` of `split_dataframe_into_subphases`. `get_subphase_durations` takes an optional
+  `time_column`, never returns row counts, and raises a `ValueError` for an open-ended last subphase (duration 0) if
+  `data` has no time information. Boundary conventions are unchanged and differ between time types: numeric indices
+  (seconds since the start of the phase, e.g. `resample_sec` output) are split half-open `(start, end]`, reproducing
+  the former results for 1 Hz data; `DatetimeIndex` and R-peak data are inclusive at both ends (a boundary sample
+  belongs to both subphases).
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
   `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
   also catch it.

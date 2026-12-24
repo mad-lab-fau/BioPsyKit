@@ -56,23 +56,45 @@ def test_tuple_subphases_by_time_not_rows():
     assert _offsets(split["B"]) == [20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40]
 
 
-def test_numeric_seconds_index_values_are_seconds():
-    df = resample_sec(_datetime_df(np.arange(0, 100, 1.2)))  # index 1..N seconds since phase start
+def test_numeric_seconds_index_is_half_open_like_old_row_slicing():
+    df = resample_sec(_datetime_df(np.arange(0, 100, 1.2)))  # float index 1..N seconds since phase start
     assert df.index[0] == 1
     split = split_dict_into_subphases({"S": df}, {"A": 20, "B": 30, "C": 0})["S"]
     assert list(split["A"].index) == list(np.arange(1, 21))
-    assert list(split["B"].index) == list(np.arange(20, 51))  # boundary 20 s in both subphases
-    assert list(split["C"].index) == list(np.arange(50, df.index[-1] + 1))
+    assert list(split["B"].index) == list(np.arange(21, 51))  # boundary 20 s only in A
+    assert list(split["C"].index) == list(np.arange(51, df.index[-1] + 1))  # open end includes the last sample
+    # identical to the former iloc[start:end] slicing of 1 Hz data with index 1..N
+    for name, (start, end) in {"A": (0, 20), "B": (20, 50)}.items():
+        pd.testing.assert_frame_equal(split[name], df.iloc[start:end])
+    pd.testing.assert_frame_equal(split["C"], df.iloc[50:])
+
+
+def test_numeric_index_starting_at_zero_keeps_time_zero():
+    # 0-based float seconds cannot reproduce iloc[start:end] ([start, end)) with a time rule: documented difference
+    df = pd.DataFrame({"x": range(100)}, index=pd.Index(np.arange(100.0), name="time"))
+    split = split_dict_into_subphases({"S": df}, {"A": 20, "B": 0})["S"]
+    assert list(split["A"].index) == list(np.arange(0, 21))  # time 0 is included, nothing is lost
+    assert list(split["B"].index) == list(np.arange(21, 100))
 
 
 def test_numeric_non_1hz_index():
     df = pd.DataFrame({"x": range(100)}, index=pd.Index(np.arange(100) * 0.5, name="time"))  # 2 Hz
     split = split_dict_into_subphases({"S": df}, {"A": 10, "B": 0})["S"]
     assert len(split["A"]) == 21
+    assert split["B"].index[0] == 10.5
     assert split["B"].index[-1] == 49.5
 
 
-@pytest.mark.parametrize("index", [pd.RangeIndex(10), pd.Index(list("abcdefghij")), pd.Index(["x"] * 10)])
+@pytest.mark.parametrize(
+    "index",
+    [
+        pd.RangeIndex(10),
+        pd.Index(list("abcdefghij")),
+        pd.Index(["x"] * 10),
+        pd.Index(range(10, 20)),
+        pd.Index(np.arange(10, dtype="int64")),
+    ],
+)
 def test_no_time_index_raises(index):
     df = pd.DataFrame({"x": range(10)}, index=index)
     with pytest.raises(ValueError, match="time information"):
@@ -86,7 +108,7 @@ def test_get_subphase_durations_no_row_counts():
     assert get_subphase_durations(df, {"A": 60, "B": 0}) == [(0, 60), (60, pytest.approx(118.8))]
     assert get_subphase_durations(df, {"A": 60, "B": 30}) == [(0, 60), (60, 90)]
     assert get_subphase_durations(df, {"A": (0, 10), "B": (20, 30)}) == [(0, 10), (20, 30)]
-    numeric = pd.DataFrame({"x": range(5)}, index=pd.Index([1.0, 2.0, 3.0, 4.0, 200.0]))
+    numeric = pd.DataFrame({"x": range(5)}, index=pd.Index([1.0, 2.0, 3.0, 4.0, 200.0], name="time"))
     assert get_subphase_durations(numeric, {"A": 60, "B": 0}) == [(0, 60), (60, 200.0)]
     # a fixed-duration call does not need time information
     no_time = pd.DataFrame({"x": range(5)})
@@ -147,7 +169,7 @@ def test_numeric_nan_time_neighbours_empty():
 def test_non_increasing_times_raise(offsets):
     with pytest.raises(ValueError, match="strictly increasing"):
         split_dict_into_subphases({"S": _datetime_df(offsets)}, {"A": 5, "B": 0})
-    numeric = pd.DataFrame({"x": range(4)}, index=pd.Index(offsets, dtype=float))
+    numeric = pd.DataFrame({"x": range(4)}, index=pd.Index(offsets, dtype=float, name="time"))
     with pytest.raises(ValueError, match="strictly increasing"):
         split_dict_into_subphases({"S": numeric}, {"A": 5, "B": 0})
 
@@ -173,9 +195,7 @@ def test_nested_dict():
 def test_example_data_compute_hr_results_pinned():
     """Pin ``compute_hr_results`` with subphases on example data (resampled to 1 Hz => numeric seconds index).
 
-    Since numeric seconds are now treated like datetime times (boundary sample in both adjacent subphases, open-ended
-    last subphase until the last sample), the values of the subphases ``Middle`` and ``End`` differ slightly from the
-    former row-based results (old: Middle 88.854, End 82.598 for ``Vp01``/``Preparation`` with fixed subphases).
+    The values are identical to the former row-based results.
     """
     from biopsykit.example_data import get_hr_subject_data_dict_example  # noqa: PLC0415
     from biopsykit.protocols import BaseProtocol  # noqa: PLC0415
@@ -186,9 +206,9 @@ def test_example_data_compute_hr_results_pinned():
     protocol.compute_hr_results("r", split_into_subphases=True, params={"split_into_subphases": subphases})
     result = protocol.hr_results["r"]["heart_rate_bpm"]
     assert result.loc[("Vp01", "Preparation", "Start")] == pytest.approx(82.388, abs=1e-3)
-    assert result.loc[("Vp01", "Preparation", "Middle")] == pytest.approx(88.654, abs=1e-3)
-    assert result.loc[("Vp01", "Preparation", "End")] == pytest.approx(82.047, abs=1e-3)
-    assert result.loc[("Vp01", "Math", "Middle")] == pytest.approx(92.315, abs=1e-3)
+    assert result.loc[("Vp01", "Preparation", "Middle")] == pytest.approx(88.854, abs=1e-3)
+    assert result.loc[("Vp01", "Preparation", "End")] == pytest.approx(82.598, abs=1e-3)
+    assert result.loc[("Vp01", "Math", "Middle")] == pytest.approx(91.798, abs=1e-3)
 
 
 def test_plot_markers_match_splitting():
@@ -200,3 +220,21 @@ def test_plot_markers_match_splitting():
     assert [(float(s), float(e)) for s, e in windows] == [(0.0, 20.0), (20.0, 50.0), (50.0, 109.0)]
     split = split_dataframe_into_subphases(df, subphases)
     assert split["End"].index[-1] == windows[-1][1]
+
+
+def test_per_beat_numeric_float_index_open_ended_keeps_trailing_beats():
+    df = pd.DataFrame({"x": range(100)}, index=pd.Index(np.arange(100) * 1.2, name="time"))
+    split = split_dict_into_subphases({"S": df}, {"A": 60, "B": 0})["S"]
+    assert split["B"].index[-1] == df.index[-1]
+    assert len(split["A"]) + len(split["B"]) == 100
+
+
+def test_integer_seconds_index_named_time_is_accepted():
+    # e.g. the HR ensemble example data: int64 index 1..N named "time"
+    df = pd.DataFrame({"x": range(100)}, index=pd.Index(np.arange(1, 101), name="time"))
+    split = split_dict_into_subphases({"S": df}, {"A": 20, "B": 0})["S"]
+    pd.testing.assert_frame_equal(split["A"], df.iloc[0:20])
+    pd.testing.assert_frame_equal(split["B"], df.iloc[20:])
+    filtered = pd.DataFrame({"x": range(100)}).query("x > 10")  # unnamed integer row index
+    with pytest.raises(ValueError, match="time information"):
+        split_dict_into_subphases({"S": filtered}, {"A": 20, "B": 0})
