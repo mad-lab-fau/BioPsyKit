@@ -74,10 +74,11 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
   attributes with a trailing underscore, and must not modify constructor parameters.
 - Do not change numerical behavior of published algorithms without being asked. If a change alters results, say so
   explicitly and add or update a test that pins the expected values.
-- Missing data propagates as NaN and never raises: NaN values or NaN time points give NaN for the affected
-  outputs (e.g., per subject or feature) and leave all other results unchanged. Never drop missing samples
-  silently. Raise `ValueError` only for invalid input, e.g., infinite values, non-increasing times, or
-  impossible parameter combinations.
+- Missing data propagates as NaN and never raises for results that have one value per subject, phase, or feature:
+  NaN values or NaN time points give NaN for the affected outputs and leave all other results unchanged. Exception:
+  operations that cannot produce a defined output from incomplete input (e.g., plots) raise `ValueError` with a
+  message that names the missing data. Never drop missing samples silently. Otherwise, raise `ValueError` only for
+  invalid input, e.g., infinite values, non-increasing times, or impossible parameter combinations.
 - Prefer pandas/NumPy vectorized code; use label-based indexing (`.loc`) instead of positional assumptions on
   DataFrame indices.
 
