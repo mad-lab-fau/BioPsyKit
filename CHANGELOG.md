@@ -110,9 +110,15 @@
   correction) rounds the R-peak positions rebuilt from the cumulative `rr_interval_ms` to the nearest sample instead of
   truncating them. Truncation moved peaks by one sample wherever floating-point error left the sum slightly below an
   integer, e.g., perfectly regular rhythms got RR intervals of N-1, N, and N+1 samples and a non-zero RMSSD/SDNN.
-  Corrected R-peaks, and HRV parameters computed from them, change: on the example ECG data, about 10-33 % of the
-  corrected peaks of a phase move by exactly one sample, `HRV_MeanNN` is unchanged, and `HRV_SDNN`/`HRV_RMSSD` change
-  by up to about 0.13 ms and 0.36 ms. Results saved with earlier versions need recomputation for exact agreement.
+  Corrected R-peaks, and HRV parameters computed from them (including frequency-domain measures), change. The
+  reconstruction step moves a peak by at most one sample, but NeuroKit's subsequent artifact classification can amplify
+  this (e.g., a beat is classified differently and its final position moves by several samples). On the example ECG
+  data, about 10-33 % of the corrected peaks of a phase move; the largest observed changes were 0.023 ms for
+  `HRV_MeanNN`, 0.132 ms for `HRV_SDNN`, and 0.360 ms for `HRV_RMSSD`. Results saved with earlier versions need
+  recomputation for exact agreement. The correction now raises a `ValueError` if reconstructed or corrected R-peak
+  positions are not strictly increasing (e.g., two peaks fall on the same sample, or RR intervals are not positive)
+  and if the first `r_peak_sample` or any used `rr_interval_ms` is missing or infinite (the unused last interval may be
+  missing); previously this gave duplicate peaks or a pandas `IntCastingNaNError`.
   The legacy `EcgProcessor.correct_rpeaks` is unchanged.
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve

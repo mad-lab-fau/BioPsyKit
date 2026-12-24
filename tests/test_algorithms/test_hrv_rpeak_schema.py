@@ -347,7 +347,7 @@ def test_split_into_subphases_is_inclusive_at_both_ends():
 
     rpeaks = _synthetic_rpeaks()
     start = rpeaks["r_peak_time"].iloc[0]
-    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES)["S"]
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES, 250)["S"]
     a, b = split["A"], split["B"]
     pd.testing.assert_frame_equal(
         a,
@@ -384,7 +384,7 @@ def test_split_without_duplicate_removal_of_last_duration_zero():
     from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
 
     rpeaks = _synthetic_rpeaks(n=100, pattern=(300,))  # 1.2 s spacing
-    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0})["S"]
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0}, 250)["S"]
     assert len(split["A"]) == 51
     # B lasts until the last R-peak (and is not cut after len(data) = 100 seconds)
     assert split["B"]["r_peak_sample"].iloc[-1] == rpeaks["r_peak_sample"].iloc[-1]
@@ -576,3 +576,136 @@ def test_complex_values_are_rejected(protocol, rpeak_data):
             protocol.compute_hrv_results("x", sampling_rate_hz=FS)
     with pytest.raises(ValidationError):
         is_r_peak_result_dataframe(base.assign(r_peak_sample=base["r_peak_sample"] + 1j))
+
+
+# --- review round 2 ----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def real_pipeline_rpeaks():
+    """R-peaks of the first 120 s of both example ECGs (non-periodic, real rhythm) from the pipeline."""
+    from biopsykit.example_data import get_ecg_example, get_ecg_example_02  # noqa: PLC0415
+    from biopsykit.signals.ecg import EcgProcessingPipeline  # noqa: PLC0415
+
+    result = {}
+    for subject, getter in (("Vp01", get_ecg_example), ("Vp02", get_ecg_example_02)):
+        ecg, fs = getter()
+
+        class Recording:
+            pass
+
+        recording = Recording()
+        recording.ecg = ecg.iloc[: int(fs * 120)]
+        recording.sampling_rate_hz = fs
+        pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False).run(recording)
+        result[subject] = (pipeline.rpeaks_.copy(), fs)
+    return result
+
+
+@pytest.mark.parametrize("subject", SUBJECTS)
+@pytest.mark.parametrize("nat_rows", [[0], [0, 1], [0, 1, 2]])
+def test_leading_nat_does_not_shift_subphase_boundaries(real_pipeline_rpeaks, subject, nat_rows):
+    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
+
+    rpeaks, fs = real_pipeline_rpeaks[subject]
+    broken = rpeaks.copy()
+    broken.loc[nat_rows, "r_peak_time"] = pd.NaT
+    complete = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES, fs)["S"]
+    split = _split_rpeak_dict_into_subphases({"S": broken}, SUBPHASES, fs)["S"]
+    assert len(split["A"]) == 0  # the subphase with the missing time is NaN
+    # subphase B is bit-identical to the complete case (same boundaries, same beats)
+    pd.testing.assert_frame_equal(split["B"], complete["B"], check_exact=True)
+
+    # same for the resulting HRV values
+    def hrv(data):
+        protocol = _subphase_protocol({subject: data})
+        protocol.compute_hrv_results(
+            "x",
+            split_into_subphases=True,
+            sampling_rate_hz=fs,
+            hrv_extraction_algo=TIME_ONLY,
+            params={"split_into_subphases": SUBPHASES},
+        )
+        return protocol.hrv_results["x"]
+
+    reference, result = hrv(rpeaks), hrv(broken)
+    assert result.loc[(subject, "P", "A")].isna().all()
+    pd.testing.assert_series_equal(
+        result.loc[(subject, "P", "B")], reference.loc[(subject, "P", "B")], check_exact=True
+    )
+
+
+def test_leading_nat_with_irregular_rhythm_keeps_boundaries():
+    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
+
+    rng = np.random.default_rng(3)
+    steps = np.round(250 * (0.8 + 0.08 * rng.random(220))).astype(int)
+    rpeaks = _synthetic_rpeaks(n=len(steps), pattern=steps)
+    broken = rpeaks.copy()
+    broken.loc[0, "r_peak_time"] = pd.NaT
+    complete = _split_rpeak_dict_into_subphases({"S": rpeaks}, SUBPHASES, 250)["S"]
+    split = _split_rpeak_dict_into_subphases({"S": broken}, SUBPHASES, 250)["S"]
+    assert len(split["A"]) == 0
+    pd.testing.assert_frame_equal(split["B"], complete["B"], check_exact=True)
+
+
+def test_leading_nat_without_valid_sample_makes_all_subphases_empty():
+    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
+
+    rpeaks = _synthetic_rpeaks().astype({"r_peak_sample": float})
+    broken = rpeaks.copy()
+    broken.loc[0, ["r_peak_time", "r_peak_sample"]] = [pd.NaT, np.nan]
+    split = _split_rpeak_dict_into_subphases({"S": broken}, SUBPHASES, 250)["S"]
+    assert [len(v) for v in split.values()] == [0, 0]  # windows are never shifted
+    # also through the protocol: NaN for every subphase, nothing shifted or raised
+    result = _compute_subphases(_subphase_protocol({"S1": broken.astype({"r_peak_sample": float})}))
+    assert result.isna().all(axis=None)
+
+
+def test_open_ended_last_subphase_includes_the_final_beat():
+    from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
+
+    rpeaks = _synthetic_rpeaks(n=100, fs=256, pattern=(211,))
+    assert rpeaks["r_peak_sample"].iloc[-1] == 20889  # 81.597656250 s
+    split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0}, 256)["S"]
+    assert split["B"]["r_peak_sample"].iloc[-1] == 20889
+    assert len(split["B"]) == 27
+    assert len(split["A"]) == 73
+    # a missing last time makes the open-ended subphase NaN but never drops other beats silently
+    broken = rpeaks.copy()
+    broken.loc[99, "r_peak_time"] = pd.NaT
+    split = _split_rpeak_dict_into_subphases({"S": broken}, {"A": 60, "B": 0}, 256)["S"]
+    assert len(split["B"]) == 0
+    assert len(split["A"]) == 73
+
+
+def test_duplicate_required_columns_are_invalid_not_attribute_errors(rpeak_data):
+    base = rpeak_data["Vp01"]["Baseline"]
+    for column in ("r_peak_sample", "rr_interval_ms"):
+        duplicated = pd.concat([base, base[[column]]], axis=1)
+        with pytest.raises(ValidationError, match="duplicated"):
+            is_r_peak_result_dataframe(duplicated, require_rr_interval=True)
+        assert is_r_peak_result_dataframe(duplicated, require_rr_interval=True, raise_exception=False) is False
+        with pytest.raises(ValueError, match="duplicated"):
+            hrv_plot(duplicated, FS)
+        protocol = BaseProtocol(name="dup")
+        protocol.rpeak_data["Study"] = {"S": {"P": duplicated}}
+        with pytest.raises(ValueError, match="duplicated"):
+            protocol.compute_hrv_results("x", sampling_rate_hz=FS)
+
+
+@pytest.mark.parametrize("fs", [0.5, 1, 4, 1000])
+def test_nan_schema_is_independent_of_the_sampling_rate(fs):
+    rpeaks = pd.DataFrame({"r_peak_sample": [0.0, np.nan, 20.0, 30.0], "rr_interval_ms": [1.0, 1.0, 1.0, 1.0]})
+    reference = None
+    for hrv_types in ("time", "default", "all"):
+        correction, extraction = resolve_hrv_algos("default", HrvExtraction(hrv_types))
+        row = compute_hrv_from_rpeaks(rpeaks, fs, correction, extraction)
+        assert row.shape[0] == 1
+        assert row.isna().all(axis=None)
+        if hrv_types == "all":
+            reference = row
+    correction, extraction = resolve_hrv_algos("default", HrvExtraction("all"))
+    expected = compute_hrv_from_rpeaks(rpeaks, 256, correction, extraction)
+    assert list(reference.columns) == list(expected.columns)
+    assert expected.shape[1] > 90

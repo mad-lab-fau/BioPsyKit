@@ -94,28 +94,34 @@ def _check_rpeaks(rpeaks: pd.DataFrame, require_rr_interval: bool) -> bool:
     return has_missing
 
 
+_SCHEMA_REFERENCE_RATE_HZ = 1000
+
+
 @lru_cache(maxsize=32)
-def _hrv_column_schema(hrv_types: tuple[str, ...], sampling_rate_hz: float) -> tuple[str, ...]:
+def _hrv_column_schema(hrv_types: tuple[str, ...]) -> tuple[str, ...]:
     """Return the output columns of ``HrvExtraction`` for the given HRV types.
 
     The columns are derived by running the extraction on a deterministic, regular reference series of R-peaks.
-    Some nonlinear columns depend on the recording length, so the schema reflects a recording of about 8 minutes.
-    NeuroKit offers no static list of the columns, and other phases of the same call may not exist (e.g., a single
-    subject with one missing phase), hence the reference series. Columns that exist for other (longer or shorter)
-    recordings are aligned by ``pandas.concat`` and are NaN where a recording does not provide them.
+    The column set does not depend on the sampling rate, so the reference series always uses 1000 Hz (and thus also
+    works for the user's very low sampling rates). Some nonlinear columns depend on the recording length, so the
+    schema reflects a recording of about 8 minutes. NeuroKit offers no static list of the columns, and other phases
+    of the same call may not exist (e.g., a single subject with one missing phase), hence the reference series.
+    Columns that exist for other (longer or shorter) recordings are aligned by ``pandas.concat`` and are NaN where a
+    recording does not provide them.
     """
+    fs = _SCHEMA_REFERENCE_RATE_HZ
     rng = np.random.default_rng(0)
-    rr_samples = np.round(sampling_rate_hz * (0.8 + 0.05 * rng.standard_normal(600))).astype(int)
+    rr_samples = np.round(fs * (0.8 + 0.05 * rng.standard_normal(600))).astype(int)
     reference = pd.DataFrame({"r_peak_sample": np.cumsum(rr_samples)})
     extraction = HrvExtraction(hrv_types=list(hrv_types))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        extraction.extract(rpeaks=reference, sampling_rate_hz=sampling_rate_hz)
+        extraction.extract(rpeaks=reference, sampling_rate_hz=fs)
     return tuple(extraction.hrv_extracted_.columns)
 
 
-def _nan_hrv(extraction: HrvExtraction, sampling_rate_hz: float) -> pd.DataFrame:
-    columns = _hrv_column_schema(tuple(extraction._sanitize_hrv_types()), float(sampling_rate_hz))
+def _nan_hrv(extraction: HrvExtraction) -> pd.DataFrame:
+    columns = _hrv_column_schema(tuple(extraction._sanitize_hrv_types()))
     return pd.DataFrame(np.nan, index=pd.RangeIndex(1), columns=list(columns))
 
 
@@ -203,7 +209,7 @@ def compute_hrv_from_rpeaks(
     if has_missing or len(rpeaks) == 0:
         # unavailable recording (no R-peaks at all) or missing values: NaN for every HRV parameter. Non-empty
         # recordings with too few R-peaks are invalid input and raise InsufficientRPeaksError below.
-        return _nan_hrv(extraction, sampling_rate_hz)
+        return _nan_hrv(extraction)
     rpeaks_hrv = _apply_correction(rpeaks, sampling_rate_hz, correction)
     extraction.extract(rpeaks=rpeaks_hrv, sampling_rate_hz=sampling_rate_hz)
     return extraction.hrv_extracted_.copy(deep=True)

@@ -1660,6 +1660,8 @@ def is_r_peak_result_dataframe(
         columns = ["r_peak_sample", "rr_interval_ms"] if require_rr_interval else ["r_peak_sample"]
         _assert_has_columns(data, column_sets=[columns])
         for col in columns:
+            if list(data.columns).count(col) > 1:
+                raise ValidationError(f"Column '{col}' is duplicated!")
             dtype = data[col].dtype
             if (
                 not pd.api.types.is_numeric_dtype(dtype)
