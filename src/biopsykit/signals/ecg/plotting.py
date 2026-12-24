@@ -136,12 +136,16 @@ def ecg_plot(
 
     plt.subplots_adjust(hspace=0.3, wspace=0.1)
 
-    outlier = peak_samples[outlier_mask]
+    # corrected R-peaks (rpeaks_): used for the heart rate and the individual beats
     peaks = peak_samples[~outlier_mask]
-    has_outlier_info = outlier_mask is not None and "r_peak_outlier" in rpeaks.columns
+    # ECG panel: the signal-level indicators mark the originally detected R-peaks and outliers (the corrected
+    # R-peaks in rpeaks_ can have different, interpolated positions)
+    ecg_peaks, ecg_outlier, has_outlier_info = _get_ecg_signal_markers(
+        ecg_processed, peaks, peak_samples[outlier_mask], "r_peak_outlier" in rpeaks.columns
+    )
 
     if plot_ecg_signal:
-        _ecg_plot(axs, ecg_processed, peaks, outlier, has_outlier_info, **kwargs)
+        _ecg_plot(axs, ecg_processed, ecg_peaks, ecg_outlier, has_outlier_info, **kwargs)
 
     # Plot heart rate: plot outlier only if no ECG signal is plotted
     hr_plot(heart_rate, plot_outlier=not plot_ecg_signal, outlier=heart_rate.index[outlier_mask], ax=axs["hr"])
@@ -157,6 +161,25 @@ def ecg_plot(
 
     fig.tight_layout()
     return fig, list(axs.values())
+
+
+def _get_ecg_signal_markers(
+    ecg_processed: pd.DataFrame, peaks: np.ndarray, outlier: np.ndarray, rpeaks_have_outlier_info: bool
+) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Return R-peak and outlier positions for the ECG panel and whether outlier information is available.
+
+    ``ecg_processed_`` of the pipeline contains the originally detected R-peaks (``r_peak_indicator``) and outliers
+    (``r_peak_outlier``) as signal-level indicators. Without these columns, the (corrected) R-peaks are used.
+    """
+    if "r_peak_outlier" not in ecg_processed.columns:
+        return peaks, outlier, rpeaks_have_outlier_info
+    ecg_outlier = np.flatnonzero(
+        _to_float_array(ecg_processed["r_peak_outlier"], "ecg_processed['r_peak_outlier']", "ecg_plot") == 1
+    )
+    if "r_peak_indicator" in ecg_processed.columns:
+        indicator = _to_float_array(ecg_processed["r_peak_indicator"], "ecg_processed['r_peak_indicator']", "ecg_plot")
+        peaks = np.setdiff1d(np.flatnonzero(indicator == 1), ecg_outlier)
+    return peaks, ecg_outlier, True
 
 
 _REMOVED_ECG_PLOT_KWARGS = ("ecg_processor", "key", "ecg_signal", "heart_rate", "sampling_rate")
@@ -208,13 +231,7 @@ def _prepare_ecg_plot_data(
     ecg_processed = ecg_processed.copy()
     for col in columns:
         ecg_processed[col] = _to_float_array(ecg_processed[col], f"ecg_processed['{col}']", func_name)
-    samples = _to_float_array(rpeaks["r_peak_sample"], "rpeaks['r_peak_sample']", func_name)
-    if (samples % 1 != 0).any() or (samples < 0).any() or (samples >= len(ecg_processed)).any():
-        raise ValueError(
-            f"{func_name}(): 'rpeaks['r_peak_sample']' must contain integer positions within the ECG signal "
-            f"(0 to {len(ecg_processed) - 1})."
-        )
-    samples = samples.astype(int)
+    samples = _to_sample_positions(rpeaks["r_peak_sample"], "rpeaks['r_peak_sample']", len(ecg_processed), func_name)
     hr = _to_float_array(rpeaks["heart_rate_bpm"], "rpeaks['heart_rate_bpm']", func_name)
     heart_rate = pd.DataFrame({"heart_rate_bpm": hr}, index=ecg_processed.index[samples].rename("time"))
     if "r_peak_outlier" in rpeaks.columns:
@@ -222,6 +239,16 @@ def _prepare_ecg_plot_data(
     else:
         outlier_mask = np.zeros(len(samples), dtype=bool)
     return ecg_processed, samples, heart_rate, outlier_mask
+
+
+def _to_sample_positions(values: pd.Series | np.ndarray, name: str, n_samples: int, func_name: str) -> np.ndarray:
+    """Validate R-peak sample positions (complete, integer-valued, within the signal) and return them as ``int``."""
+    samples = _to_float_array(values, name, func_name)
+    if (samples % 1 != 0).any() or (samples < 0).any() or (samples >= n_samples).any():
+        raise ValueError(
+            f"{func_name}(): '{name}' must contain integer positions within the ECG signal (0 to {n_samples - 1})."
+        )
+    return samples.astype(int)
 
 
 def _assert_columns(data: object, columns: Sequence[str], name: str, func_name: str) -> None:
@@ -392,8 +419,9 @@ def hr_plot(
     ------
     ValueError
         if ``heart_rate`` has no column ``heart_rate_bpm`` (the legacy column ``Heart_Rate`` was renamed in 0.15.0,
-        see :func:`~biopsykit.utils.legacy_helper.legacy_convert_hr_data`) or if it contains missing values.
-        Plots need complete data: missing values are not dropped silently, so remove or impute them first.
+        see :func:`~biopsykit.utils.legacy_helper.legacy_convert_hr_data`) or if all values are
+        missing. Partially missing values are shown as gaps (``hr_plot``) or reported as ``n``
+        (``hr_distribution_plot``); statistics are computed over the available values.
 
     See Also
     --------
@@ -401,7 +429,7 @@ def hr_plot(
         plot ECG overview
 
     """
-    _assert_heart_rate_input("hr_plot", heart_rate)
+    n_missing = _assert_heart_rate_input("hr_plot", heart_rate)
     ax: plt.Axes = kwargs.pop("ax", None)
     title: str = kwargs.get("title")
     legend_loc = kwargs.get("legend_loc", "upper right")
@@ -421,7 +449,9 @@ def hr_plot(
     if title:
         ax.set_title(f"Heart Rate - {title}")
 
-    ax.plot(heart_rate["heart_rate_bpm"], color=color, label="Heart Rate", linewidth=1.5, **kwargs)
+    hr_label = "Heart Rate" if n_missing == 0 else f"Heart Rate ({n_missing} of {len(heart_rate)} missing)"
+    # missing values are shown as gaps in the trace
+    ax.plot(_hr_values(heart_rate), color=color, label=hr_label, linewidth=1.5, **kwargs)
 
     if plot_mean:
         _hr_plot_plot_mean(heart_rate, mean_color, ax)
@@ -433,7 +463,7 @@ def hr_plot(
 
     _hr_plot_style_axis(heart_rate, ax)
 
-    if plot_mean or plot_outlier:
+    if plot_mean or plot_outlier or n_missing > 0:
         ax.legend(loc=legend_loc, fontsize=legend_fontsize)
 
     fig.tight_layout()
@@ -442,7 +472,7 @@ def hr_plot(
 
 
 def _hr_plot_plot_mean(heart_rate: pd.DataFrame, mean_color: str, ax: plt.Axes):
-    rate_mean = heart_rate["heart_rate_bpm"].mean()
+    rate_mean = _hr_values(heart_rate).mean()  # over the available values
     ax.axhline(
         y=rate_mean,
         label=f"Mean: {rate_mean:.1f} bpm",
@@ -457,7 +487,7 @@ def _hr_plot_plot_outlier(heart_rate: pd.DataFrame, outlier: np.ndarray, ax: plt
     if outlier is not None:
         ax.scatter(
             x=outlier,
-            y=heart_rate.loc[outlier, "heart_rate_bpm"],
+            y=_hr_values(heart_rate).loc[outlier],
             color=colors_all.phil,
             zorder=3,
             label="ECG Outlier",
@@ -479,10 +509,28 @@ def _hr_plot_style_axis(heart_rate: pd.DataFrame, ax: plt.Axes):
     ax.set_ylabel("Heart Rate [bpm]")
 
 
-def _assert_heart_rate_input(func_name: str, heart_rate: HeartRateDataFrame) -> None:
-    """Validate a heart rate dataframe for plotting (column ``heart_rate_bpm``, no missing values)."""
+def _hr_values(heart_rate: pd.DataFrame) -> pd.Series:
+    """Return the heart rate as float series (same index); nullable or object-backed missing values become NaN."""
+    return pd.Series(
+        heart_rate["heart_rate_bpm"].to_numpy(dtype=float, na_value=np.nan),
+        index=heart_rate.index,
+        name="heart_rate_bpm",
+    )
+
+
+def _assert_heart_rate_input(func_name: str, heart_rate: HeartRateDataFrame) -> int:
+    """Validate a heart rate dataframe for plotting and return the number of missing values.
+
+    Partially missing heart rate values are allowed (gaps, statistics over the available values), but at least one
+    value must be available.
+    """
     if not isinstance(heart_rate, pd.DataFrame):
         raise TypeError(f"{func_name}(): 'heart_rate' must be a dataframe, got {type(heart_rate).__name__}.")
+    if "heart_rate_bpm" in heart_rate.columns and LEGACY_HEART_RATE_COLUMN in heart_rate.columns:
+        raise ValueError(
+            f"{func_name}(): ambiguous heart rate columns, found both '{LEGACY_HEART_RATE_COLUMN}' and "
+            "'heart_rate_bpm'. Remove one of them."
+        )
     if "heart_rate_bpm" not in heart_rate.columns:
         if LEGACY_HEART_RATE_COLUMN in heart_rate.columns:
             raise ValueError(
@@ -491,7 +539,14 @@ def _assert_heart_rate_input(func_name: str, heart_rate: HeartRateDataFrame) -> 
                 "biopsykit.utils.legacy_helper.legacy_convert_hr_data()."
             )
         raise ValueError(f"{func_name}(): 'heart_rate' is missing the required column 'heart_rate_bpm'.")
-    _to_float_array(heart_rate["heart_rate_bpm"], "heart_rate['heart_rate_bpm']", func_name)
+    values = _hr_values(heart_rate).to_numpy()
+    n_missing = int(np.isnan(values).sum())
+    if n_missing == len(values):
+        raise ValueError(
+            f"{func_name}(): all values of heart_rate['heart_rate_bpm'] are missing (or the dataframe is empty), "
+            "there is nothing to plot."
+        )
+    return n_missing
 
 
 def hrv_plot(
@@ -635,8 +690,9 @@ def hr_distribution_plot(heart_rate: pd.DataFrame, **kwargs) -> tuple[plt.Figure
     ------
     ValueError
         if ``heart_rate`` has no column ``heart_rate_bpm`` (the legacy column ``Heart_Rate`` was renamed in 0.15.0,
-        see :func:`~biopsykit.utils.legacy_helper.legacy_convert_hr_data`) or if it contains missing values.
-        Plots need complete data: missing values are not dropped silently, so remove or impute them first.
+        see :func:`~biopsykit.utils.legacy_helper.legacy_convert_hr_data`) or if all values are
+        missing. Partially missing values are shown as gaps (``hr_plot``) or reported as ``n``
+        (``hr_distribution_plot``); statistics are computed over the available values.
 
     See Also
     --------
@@ -644,7 +700,7 @@ def hr_distribution_plot(heart_rate: pd.DataFrame, **kwargs) -> tuple[plt.Figure
         plot ECG overview
 
     """
-    _assert_heart_rate_input("hr_distribution_plot", heart_rate)
+    n_missing = _assert_heart_rate_input("hr_distribution_plot", heart_rate)
     ax: plt.Axes = kwargs.get("ax")
     plt.rcParams["mathtext.default"] = "regular"
 
@@ -653,7 +709,8 @@ def hr_distribution_plot(heart_rate: pd.DataFrame, **kwargs) -> tuple[plt.Figure
     else:
         fig = ax.get_figure()
 
-    hr = heart_rate["heart_rate_bpm"]
+    # statistics over the available observations; missing observations are reported in the plot
+    hr = _hr_values(heart_rate).dropna()
     ax = sns.histplot(hr, color=colors_all.tech, ax=ax, kde=True, legend=False)
 
     ax.set_title("Heart Rate Distribution")
@@ -663,6 +720,16 @@ def hr_distribution_plot(heart_rate: pd.DataFrame, **kwargs) -> tuple[plt.Figure
 
     ax.set_yticks([])
     ax.set_ylabel("")
+    if n_missing > 0:
+        ax.text(
+            0.98,
+            0.98,
+            f"n = {len(hr)} of {len(hr) + n_missing}\n({n_missing} missing)",
+            transform=ax.transAxes,
+            ha="right",
+            va="top",
+            fontsize="small",
+        )
 
     fig.tight_layout()
     return fig, ax
@@ -824,7 +891,7 @@ def individual_beats_plot(
         _assert_columns(rpeaks, ["r_peak_sample"], "rpeaks", "individual_beats_plot")
         rpeaks = rpeaks["r_peak_sample"]
         rpeaks_name = "rpeaks['r_peak_sample']"
-    samples = _to_float_array(rpeaks, rpeaks_name, "individual_beats_plot")
+    samples = _to_sample_positions(rpeaks, rpeaks_name, len(ecg_processed), "individual_beats_plot")
     ecg_clean = pd.Series(
         _to_float_array(ecg_processed["ecg"], "ecg_processed['ecg']", "individual_beats_plot"),
         index=ecg_processed.index,
@@ -838,7 +905,7 @@ def individual_beats_plot(
     else:
         fig = ax.get_figure()
 
-    heartbeats = nk.ecg_segment(ecg_clean, samples.astype(int), sampling_rate_hz)
+    heartbeats = nk.ecg_segment(ecg_clean, samples, sampling_rate_hz)
     heartbeats = nk.epochs_to_df(heartbeats)
     heartbeats_pivoted = heartbeats.pivot(index="Time", columns="Label", values="Signal")
 

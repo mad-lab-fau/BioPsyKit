@@ -13,10 +13,17 @@ import pandas as pd
 import pytest
 
 import biopsykit as bp
-from biopsykit.protocols import BaseProtocol
+from biopsykit.io.ecg import (
+    load_hr_phase_dict,
+    load_hr_phase_dict_csv,
+    write_hr_phase_dict,
+    write_hr_phase_dict_csv,
+)
+from biopsykit.protocols import CFT, BaseProtocol
 from biopsykit.signals.ecg import EcgProcessingPipeline, EcgProcessor
 from biopsykit.signals.ecg.plotting import ecg_plot, hr_distribution_plot, hr_plot, individual_beats_plot
-from biopsykit.utils.dtypes import is_hr_phase_dict, is_hr_subject_data_dict
+from biopsykit.utils.dtypes import is_heart_rate_dataframe, is_hr_phase_dict, is_hr_subject_data_dict
+from biopsykit.utils.exceptions import ValidationError
 from biopsykit.utils.legacy_helper import legacy_convert_hr_data
 
 SUBPHASES = {"Start": 20, "Middle": 30, "End": 10}
@@ -253,11 +260,155 @@ class TestEcgPlots:
         assert fig is not None
 
     @pytest.mark.parametrize("func", [hr_plot, hr_distribution_plot])
-    def test_hr_plots_reject_legacy_column_and_missing_values(self, func):
+    def test_hr_plots_reject_legacy_ambiguous_and_all_missing(self, func):
         index = pd.Index(np.arange(5.0), name="time")
         with pytest.raises(ValueError, match="legacy heart rate column 'Heart_Rate'.*legacy_convert_hr_data"):
             func(pd.DataFrame({"Heart_Rate": np.arange(5.0)}, index=index))
+        with pytest.raises(ValueError, match="ambiguous heart rate columns"):
+            func(pd.DataFrame({"Heart_Rate": np.arange(5.0), "heart_rate_bpm": np.arange(5.0)}, index=index))
         with pytest.raises(ValueError, match="missing the required column 'heart_rate_bpm'"):
             func(pd.DataFrame({"x": np.arange(5.0)}, index=index))
-        with pytest.raises(ValueError, match=r"heart_rate\['heart_rate_bpm'\].*1 missing"):
-            func(pd.DataFrame({"heart_rate_bpm": [60.0, np.nan, 62.0, 63.0, 64.0]}, index=index))
+        with pytest.raises(ValueError, match="all values .* are missing"):
+            func(pd.DataFrame({"heart_rate_bpm": np.full(5, np.nan)}, index=index))
+        with pytest.raises(ValueError, match="all values .* are missing"):
+            func(pd.DataFrame({"heart_rate_bpm": []}, dtype=float))
+
+    def test_hr_plot_partial_missing_values_gap_and_nan_aware_mean(self):
+        hr = pd.DataFrame(
+            {"heart_rate_bpm": [60.0, np.nan, 62.0, 63.0, 64.0]}, index=pd.Index(np.arange(5.0), name="time")
+        )
+        _, ax = hr_plot(hr)
+        y = ax.get_lines()[0].get_ydata()
+        assert np.isnan(y[1]) and len(y) == 5
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        assert "Mean: 62.2 bpm" in labels or "Mean: 62.3 bpm" in labels  # mean 62.25 over the 4 available values
+        assert any("1 of 5 missing" in label for label in labels)
+
+    def test_hr_distribution_plot_partial_missing_values(self):
+        hr = pd.DataFrame(
+            {"heart_rate_bpm": [60.0, np.nan, 62.0, 63.0, 64.0]}, index=pd.Index(np.arange(5.0), name="time")
+        )
+        _, ax = hr_distribution_plot(hr)
+        assert ax.get_xlim() == (59.0, 65.0)
+        assert sum(patch.get_height() for patch in ax.patches) == 4  # 4 observations
+        assert any("n = 4 of 5" in text.get_text() for text in ax.texts)
+        # no annotation without missing values
+        _, ax = hr_distribution_plot(hr.dropna())
+        assert len(ax.texts) == 0
+
+    def test_hr_plots_accept_object_backed_pd_na(self):
+        hr = pd.DataFrame(
+            {"heart_rate_bpm": [60.0, pd.NA, 62.0]},
+            index=pd.date_range("2020-01-01", periods=3, freq="s", name="time"),
+        )
+        assert hr["heart_rate_bpm"].dtype == object
+        fig, ax = hr_plot(hr)
+        np.testing.assert_allclose(ax.lines[0].get_ydata(orig=False), [60.0, np.nan, 62.0])
+        np.testing.assert_allclose(ax.lines[1].get_ydata()[0], 61.0)
+        plt.close(fig)
+        fig, ax = hr_plot(hr.reset_index(drop=True), plot_outlier=True, outlier=np.array([0, 2]))
+        np.testing.assert_allclose(ax.collections[-1].get_offsets()[:, 1], [60.0, 62.0])
+        plt.close(fig)
+        fig, ax = hr_distribution_plot(hr)
+        assert "missing" in " ".join(t.get_text() for t in ax.texts)
+        plt.close(fig)
+
+    def test_cft_plot_with_missing_heart_rate_value(self):
+        data = bp.example_data.get_mist_hr_example()["MIST3"].copy()
+        data.iloc[len(data) // 2, 0] = np.nan
+        fig, ax = plt.subplots()
+        CFT().cft_plot(data=data, ax=ax)
+        assert fig is not None
+
+    def test_ecg_plot_marks_original_outlier_detections(self, pipeline_result):
+        pipeline, fs = pipeline_result
+        ecg = pipeline.ecg_processed_
+        original = np.flatnonzero(ecg["r_peak_outlier"].to_numpy(dtype=float) == 1)
+        assert len(original) > 0
+        _, axs = ecg_plot(ecg, pipeline.rpeaks_, fs, plot_individual_beats=False, plot_distribution=False)
+        collections = {c.get_label(): c for c in axs[0].collections}
+        displayed = np.sort(mpl.dates.date2num(ecg.index[original]))
+        offsets = np.sort(collections["Outlier"].get_offsets()[:, 0])
+        half_sample_days = 0.5 / fs / 86400
+        np.testing.assert_allclose(offsets, displayed, rtol=0, atol=half_sample_days)
+        # R-peaks are the original detections without the outliers
+        indicator = np.flatnonzero(ecg["r_peak_indicator"].to_numpy(dtype=float) == 1)
+        expected_peaks = np.setdiff1d(indicator, original)
+        np.testing.assert_allclose(
+            np.sort(collections["R Peaks"].get_offsets()[:, 0]),
+            np.sort(mpl.dates.date2num(ecg.index[expected_peaks])),
+            rtol=0,
+            atol=half_sample_days,
+        )
+
+    def test_individual_beats_plot_rejects_fractional_and_out_of_bounds_positions(self, pipeline_result):
+        pipeline, fs = pipeline_result
+        with pytest.raises(ValueError, match="integer positions"):
+            individual_beats_plot(pipeline.ecg_processed_, [100.5, 400.0, 700.0], fs)
+        with pytest.raises(ValueError, match="integer positions"):
+            individual_beats_plot(pipeline.ecg_processed_, [100, 400, len(pipeline.ecg_processed_)], fs)
+        with pytest.raises(ValueError, match="integer positions"):
+            ecg_plot(pipeline.ecg_processed_, pipeline.rpeaks_.assign(r_peak_sample=100.5), fs)
+
+
+class TestHeartRateAmbiguity:
+    @pytest.fixture
+    def ambiguous(self):
+        index = pd.date_range("2020-01-01", periods=3, freq="s", name="time")
+        return pd.DataFrame({"Heart_Rate": [60.0, 62.0, 64.0], "heart_rate_bpm": [90.0, 92.0, 94.0]}, index=index)
+
+    def test_validators_reject_ambiguous_columns(self, ambiguous):
+        assert is_heart_rate_dataframe(ambiguous, raise_exception=False) is False
+        with pytest.raises(ValidationError, match="Ambiguous heart rate columns"):
+            is_hr_phase_dict({"p": ambiguous})
+        with pytest.raises(ValidationError, match="Ambiguous heart rate columns"):
+            BaseProtocol(name="Base", structure=STRUCTURE).add_hr_data({"Vp01": {"p": ambiguous}})
+
+    def test_writers_reject_ambiguous_columns(self, ambiguous, tmp_path):
+        with pytest.raises(ValidationError, match="Ambiguous"):
+            write_hr_phase_dict({"p": ambiguous}, tmp_path / "hr.xlsx")
+        with pytest.raises(ValidationError, match="Ambiguous"):
+            write_hr_phase_dict_csv({"p": ambiguous}, tmp_path, "hr_{}.csv")
+
+    def test_loaders_reject_ambiguous_columns_but_allow_mixed_sheets(self, ambiguous, tmp_path):
+        legacy = ambiguous[["Heart_Rate"]]
+        migrated = ambiguous[["heart_rate_bpm"]]
+        mixed = tmp_path / "mixed.xlsx"
+        with pd.ExcelWriter(mixed) as writer:
+            legacy.to_excel(writer, sheet_name="old")
+            migrated.to_excel(writer, sheet_name="new")
+        with pytest.warns(FutureWarning):
+            loaded = load_hr_phase_dict(mixed, assert_format=False)
+        assert all(list(df.columns) == ["heart_rate_bpm"] for df in loaded.values())
+        np.testing.assert_array_equal(loaded["old"]["heart_rate_bpm"], [60.0, 62.0, 64.0])
+        np.testing.assert_array_equal(loaded["new"]["heart_rate_bpm"], [90.0, 92.0, 94.0])
+
+        both = tmp_path / "both.xlsx"
+        with pd.ExcelWriter(both) as writer:
+            ambiguous.to_excel(writer, sheet_name="p")
+        with pytest.raises(ValueError, match="Ambiguous heart rate columns in 'p'"):
+            load_hr_phase_dict(both)
+        ambiguous.to_csv(tmp_path / "hr_p.csv")
+        with pytest.raises(ValueError, match="Ambiguous heart rate columns"):
+            load_hr_phase_dict_csv(tmp_path, r"hr_(\w+).csv")
+
+    def test_converter_rejects_ambiguous_columns(self, ambiguous):
+        with pytest.raises(ValueError, match="Ambiguous heart rate columns"):
+            legacy_convert_hr_data(ambiguous)
+        with pytest.raises(ValueError, match="Ambiguous heart rate columns"):
+            legacy_convert_hr_data(ambiguous.rename(columns={"heart_rate_bpm": "ECG_Rate"}))
+
+
+class TestEcgProcessorLegacySchema:
+    def test_failed_phase_keeps_legacy_heart_rate_column(self):
+        ecg, fs = bp.example_data.get_ecg_example()
+        good = ecg.iloc[: 256 * 60]
+        bad = pd.DataFrame({"ecg": np.zeros(256 * 20)}, index=good.index[: 256 * 20] + pd.Timedelta("1h"))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            ep = EcgProcessor(data={"good": good, "bad": bad}, sampling_rate=fs)
+            ep.ecg_process(errors="ignore")
+        assert list(ep.heart_rate["good"].columns) == ["Heart_Rate"]
+        assert list(ep.heart_rate["bad"].columns) == ["Heart_Rate"]
+        assert len(ep.heart_rate["bad"]) == 0
+        assert ep.heart_rate["bad"]["Heart_Rate"].empty

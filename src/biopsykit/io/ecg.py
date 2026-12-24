@@ -44,7 +44,12 @@ def _rename_legacy_hr_columns(dict_hr: dict[str, pd.DataFrame]) -> tuple[dict[st
     renamed = {}
     converted = False
     for key, df in dict_hr.items():
-        if LEGACY_HEART_RATE_COLUMN in df.columns and HEART_RATE_DATAFRAME_COLUMNS[0] not in df.columns:
+        if LEGACY_HEART_RATE_COLUMN in df.columns and HEART_RATE_DATAFRAME_COLUMNS[0] in df.columns:
+            raise ValueError(
+                f"Ambiguous heart rate columns in '{key}': found both the legacy column '{LEGACY_HEART_RATE_COLUMN}' "
+                f"and '{HEART_RATE_DATAFRAME_COLUMNS[0]}'. Remove one of them."
+            )
+        if LEGACY_HEART_RATE_COLUMN in df.columns:
             df = df.rename(columns={LEGACY_HEART_RATE_COLUMN: HEART_RATE_DATAFRAME_COLUMNS[0]})  # noqa: PLW2901
             converted = True
         renamed[key] = df

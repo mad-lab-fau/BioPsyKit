@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from biopsykit.example_data import get_ecg_processing_results_path_example
+from biopsykit.protocols import BaseProtocol
 from biopsykit.io.ecg import load_hr_phase_dict, write_hr_phase_dict
 from biopsykit.utils.dtypes import is_hr_phase_dict, is_r_peak_result_dataframe
 from biopsykit.utils.legacy_helper import (
@@ -135,14 +136,72 @@ class TestLegacyConvertRPeakData:
         assert list(converted["Vp01"]) == ["Baseline", "Intervention", "Stress", "Recovery"]
         assert all(is_r_peak_result_dataframe(df) for df in converted["Vp01"].values())
 
-    def test_invalid_input(self):
-        with pytest.raises(ValueError, match="missing the columns"):
-            legacy_convert_rpeak_data(pd.DataFrame({"r_peak_sample": [1]}))
-        bad = pd.DataFrame(
-            {"R_Peak_Idx": [1.0, np.nan], "RR_Interval": [1.0, 1.0]},
-            index=pd.DatetimeIndex(["2020-01-01 00:00:00", "2020-01-01 00:00:01"], name="time"),
-        )
+    @staticmethod
+    def _legacy(index, idx=(100.0, 356.0, 612.0, 868.0), rr=(1.0, 1.0, 1.0, np.nan), **extra):
+        return pd.DataFrame({"R_Peak_Idx": idx, "RR_Interval": rr, **extra}, index=index)
+
+    def test_numeric_index_is_not_interpreted_as_time(self):
+        index = pd.Index([0.0, 1.0, 2.0, 3.0], name="time")
+        converted = legacy_convert_rpeak_data(self._legacy(index))
+        assert "r_peak_time" not in converted.columns
+        pd.testing.assert_index_equal(converted.index, index)
+        np.testing.assert_array_equal(converted["r_peak_sample"], [100, 356, 612, 868])
+
+    def test_numeric_index_not_split_by_protocol_into_wrong_subphases(self):
+        index = pd.Index(np.linspace(0, 31.03, 43), name="time")
+        legacy = self._legacy(index, idx=np.arange(43) * 180.0, rr=np.full(43, 0.7))
+        protocol = BaseProtocol(name="Base", structure={"P": {"A": 10, "B": 0}})
+        protocol.rpeak_data["Study"] = {"Vp01": {"P": legacy_convert_rpeak_data(legacy)}}
+        with pytest.raises(ValueError, match="r_peak_time"):
+            protocol.compute_hrv_results(
+                "x", split_into_subphases=True, params={"split_into_subphases": {"A": 10, "B": 0}}, sampling_rate_hz=256
+            )
+
+    def test_partially_migrated_frame_preserves_columns(self):
+        index = pd.DatetimeIndex(pd.date_range("2020-01-01", periods=4, freq="s"), name="time")
+        legacy = self._legacy(index, heart_rate_bpm=[60.0, 61.0, 62.0, 63.0], my_annotation=list("abcd"))
+        converted = legacy_convert_rpeak_data(legacy)
+        assert list(converted.columns) == [
+            "r_peak_time",
+            "r_peak_sample",
+            "rr_interval_ms",
+            "heart_rate_bpm",
+            "my_annotation",
+        ]
+        np.testing.assert_array_equal(converted["heart_rate_bpm"], [60.0, 61.0, 62.0, 63.0])
+        assert list(converted["my_annotation"]) == list("abcd")
+        assert np.isnan(converted["rr_interval_ms"].iloc[-1])  # missing RR stays missing
+        np.testing.assert_array_equal(converted["rr_interval_ms"].iloc[:3], [1000.0] * 3)
+
+    def test_ambiguous_columns_raise(self):
+        index = pd.DatetimeIndex(pd.date_range("2020-01-01", periods=4, freq="s"), name="time")
+        with pytest.raises(ValueError, match="Ambiguous R-peak columns.*Heart_Rate.*heart_rate_bpm"):
+            legacy_convert_rpeak_data(self._legacy(index, Heart_Rate=[60.0] * 4, heart_rate_bpm=[61.0] * 4))
+        with pytest.raises(ValueError, match="Ambiguous R-peak columns.*R_Peak_Idx.*r_peak_sample"):
+            legacy_convert_rpeak_data(self._legacy(index, r_peak_sample=[1, 2, 3, 4]))
+        with pytest.raises(ValueError, match="Ambiguous R-peak time"):
+            legacy_convert_rpeak_data(self._legacy(index, r_peak_time=index))
+
+    def test_rounding_ties_to_even_and_collisions(self):
+        index = pd.Index(range(3))
+        converted = legacy_convert_rpeak_data(self._legacy(index, idx=[0.5, 1.5, 4.5], rr=[1.0, 1.0, 1.0]))
+        np.testing.assert_array_equal(converted["r_peak_sample"], [0, 2, 4])  # ties to even
+        with pytest.raises(ValueError, match="collide"):
+            legacy_convert_rpeak_data(self._legacy(pd.Index(range(3)), idx=[1.5, 2.5, 3.5], rr=[1.0] * 3))
+
+    def test_missing_sample_positions_raise_missing_rr_allowed(self):
+        index = pd.Index(range(3))
         with pytest.raises(ValueError, match="R_Peak_Idx"):
-            legacy_convert_rpeak_data(bad)
+            legacy_convert_rpeak_data(self._legacy(index, idx=[1.0, np.nan, 3.0], rr=[1.0] * 3))
+        converted = legacy_convert_rpeak_data(self._legacy(index, idx=[1.0, 2.0, 3.0], rr=[np.nan, 1.0, 1.0]))
+        assert np.isnan(converted["rr_interval_ms"].iloc[0])
+        with pytest.raises(ValueError, match="infinite"):
+            legacy_convert_rpeak_data(self._legacy(index, idx=[1.0, 2.0, 3.0], rr=[np.inf, 1.0, 1.0]))
+
+    def test_invalid_input(self):
+        with pytest.raises(ValueError, match="missing the column 'R_Peak_Idx'"):
+            legacy_convert_rpeak_data(pd.DataFrame({"r_peak_sample": [1]}))
+        with pytest.raises(ValueError, match="missing the column 'RR_Interval'"):
+            legacy_convert_rpeak_data(pd.DataFrame({"R_Peak_Idx": [1]}))
         with pytest.raises(TypeError):
             legacy_convert_rpeak_data("x")

@@ -1566,7 +1566,12 @@ def is_heart_rate_dataframe(data: HeartRateDataFrame, raise_exception: bool | No
     """
     try:
         _assert_is_dtype(data, pd.DataFrame)
-        if LEGACY_HEART_RATE_COLUMN in data.columns and HEART_RATE_DATAFRAME_COLUMNS[0] not in data.columns:
+        if LEGACY_HEART_RATE_COLUMN in data.columns and HEART_RATE_DATAFRAME_COLUMNS[0] in data.columns:
+            raise ValidationError(
+                f"Ambiguous heart rate columns: found both the legacy column '{LEGACY_HEART_RATE_COLUMN}' and "
+                f"'{HEART_RATE_DATAFRAME_COLUMNS[0]}'. Remove one of them."
+            )
+        if LEGACY_HEART_RATE_COLUMN in data.columns:
             raise ValidationError(
                 f"Found the legacy heart rate column '{LEGACY_HEART_RATE_COLUMN}'. The heart rate column is now "
                 f"named '{HEART_RATE_DATAFRAME_COLUMNS[0]}' (beats per minute). Rename the column or convert the "
