@@ -1,5 +1,6 @@
 """I/O functions for files related to ECG processing."""
 
+import contextlib
 import re
 import warnings
 from collections.abc import Sequence
@@ -415,11 +416,9 @@ def load_hr_phase_dict_csv(
             raise ValueError(f"Too many strings matching the pattern {file_pattern} found in {file}!")
         phase_name = phase_name[0]
         df = pd.read_csv(file, index_col="time")
-        try:
+        # if the index cannot be interpreted as time stamps (e.g., arbitrary strings) keep it as it is
+        with contextlib.suppress(ValueError, TypeError):
             df.index = pd.to_datetime(df.index)
-        except (ValueError, TypeError):
-            # index cannot be interpreted as time stamps (e.g., arbitrary strings): keep it as it is
-            pass
         dict_hr[phase_name] = df
 
     dict_hr, legacy = _rename_legacy_hr_columns(dict_hr)
