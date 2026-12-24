@@ -73,9 +73,54 @@
   error (`RPeakOutlierCorrection` appends "(after outlier removal)" to the count) if too few peaks remain. No
   partial results are published. Inputs with enough R-peaks are unchanged.
   `RPeakExtractionNeurokit` still returns typed empty results.
+- **Breaking** `biopsykit.signals.ecg.EcgProcessor`: Deprecated (the class since 0.13.1, the public
+  methods since 0.15.0). Creating an instance and calling its public methods (`ecg_process`, `outlier_corrections`, `outlier_params_default`, `correct_outlier`,
+  `correct_rpeaks`, `hrv_process`, `hrv_batch_process`, `ecg_estimate_rsp`, `rsa_process`) now emits a
+  `FutureWarning` since 0.15.0 (previously a `DeprecationWarning` on construction only) attributed to the calling code.
+  Migration: use `EcgProcessingPipeline`, `RPeakExtractionNeurokit`, the `outlier_correction` algorithms, and
+  `HrvExtraction`. No internal code calls `EcgProcessor` anymore.
+- **Breaking** `biopsykit.protocols.BaseProtocol.compute_hrv_results`: Computes HRV from the new R-peak schema
+  with `RPeakOutlierCorrectionHrvLipponen2019` and `HrvExtraction`, like `EcgProcessingPipeline`. `rpeak_data`
+  (`add_hr_data`) must contain the columns `r_peak_sample` (was `R_Peak_Idx`) and `rr_interval_ms` (was
+  `RR_Interval`, in seconds); `rpeaks_` of `EcgProcessingPipeline` can be passed as is. The parameter `hrv_params`
+  is removed; all parameters after `dict_levels` are keyword-only. New required `sampling_rate_hz` (previously
+  hidden default 256 Hz). Replace `hrv_params={"hrv_types": ...}` by `hrv_extraction_algo=HrvExtraction(hrv_types=...)`
+  and `hrv_params={"correct_rpeaks": False}` by `hrv_r_peak_correction_algo=None`. The default HRV types change
+  from time + nonlinear to time + frequency and the result gains `HRV_MeanHR`. Time-domain columns are unchanged,
+  nonlinear columns (their number depends on the recording length) now need `HrvExtraction("all")`, and
+  `HRV_MeanHR` plus the frequency-domain columns are added. Without R-peak correction the new and the old computation agree to numerical
+  precision for identical R-peaks;
+  with correction they differ slightly because of the rounding fix of `RPeakOutlierCorrectionHrvLipponen2019` (see
+  Bugfixes).
+  Phases (or subphases) with empty R-peaks or missing values give NaN in all columns of the configured HRV types;
+  non-empty phases with too few R-peaks raise `InsufficientRPeaksError`; non-positive RR intervals, complex or
+  infinite values, and non-increasing samples raise `ValueError`. Splitting into subphases uses the datetime column
+  `r_peak_time` (inclusive at both ends; a last subphase of duration 0 lasts until the last R-peak; a missing time
+  makes the neighboring subphases NaN, a missing time of the first R-peak (the origin of the subphase times) makes all
+  subphases of that recording NaN; non-increasing times raise `ValueError`).
+- **Breaking** `biopsykit.signals.ecg.plotting`: `hrv_plot`, `rr_distribution_plot`, `hrv_poincare_plot`, and
+  `hrv_frequency_plot` take R-peaks in the new schema (`r_peak_sample`; `hrv_plot` also `rr_interval_ms`) and the
+  required `sampling_rate_hz` (was `sampling_rate`, default 256). `hrv_plot` no longer accepts `ecg_processor`,
+  `key`, and `ecg_signal`; it has the new parameter `hrv_r_peak_correction_algo`. Replace
+  `hrv_plot(ecg_processor=ep, key=k)` by `hrv_plot(rpeaks, sampling_rate_hz)`. Invalid or missing R-peak values
+  raise `ValueError`, too few R-peaks `InsufficientRPeaksError`. `ecg_plot` and the heart rate plots are unchanged.
 
 ### Bugfixes
 
+- `biopsykit.signals.ecg`: `RPeakOutlierCorrectionHrvLipponen2019` (and therefore `EcgProcessingPipeline` with HRV
+  correction) rounds the R-peak positions rebuilt from the cumulative `rr_interval_ms` to the nearest sample instead of
+  truncating them. Truncation moved peaks by one sample wherever floating-point error left the sum slightly below an
+  integer, e.g., perfectly regular rhythms got RR intervals of N-1, N, and N+1 samples and a non-zero RMSSD/SDNN.
+  Corrected R-peaks, and HRV parameters computed from them (including frequency-domain measures), change. The
+  reconstruction step moves a peak by at most one sample, but NeuroKit's subsequent artifact classification can amplify
+  this (e.g., a beat is classified differently and its final position moves by several samples). On the example ECG
+  data, about 6-34 % of the corrected peaks of a phase move; the largest observed changes were 0.023 ms for
+  `HRV_MeanNN`, 0.132 ms for `HRV_SDNN`, and 0.360 ms for `HRV_RMSSD`. Results saved with earlier versions need
+  recomputation for exact agreement. The correction now raises a `ValueError` if reconstructed or corrected R-peak
+  positions are not strictly increasing (e.g., two peaks fall on the same sample, or RR intervals are not positive)
+  and if the first `r_peak_sample` or any used `rr_interval_ms` is missing or infinite (the unused last interval may be
+  missing); previously this gave duplicate peaks or a pandas `IntCastingNaNError`.
+  The legacy `EcgProcessor.correct_rpeaks` is unchanged.
 - `biopsykit.io`: Folder loaders (`PSGDataset.load_data_folder`, `FibionDataset.from_folder`,
   `load_folder_nilspod`, `load_synced_session_nilspod`, `load_hr_phase_dict_folder`, `load_hr_phase_dict_csv`,
   `load_logs_all_subjects`, `load_log_one_subject`, `load_withings_sleep_analyzer_raw_folder`) and
@@ -179,6 +224,9 @@
 - `biopsykit` (optional `mne` extra): Raise the minimum MNE version to 1.10.0 (`mne>=1.10.0,<2`). Older releases
   do not work with the required NumPy 2 (MNE 1.2.1 calls the removed `np.in1d`), and MNE 1.8 and 1.9 cannot import
   `mne.io` (and thus read EDF files) with SciPy >= 1.17, which removed `scipy.special.sph_harm`.
+
+- `biopsykit.utils.dtypes`: Added `RPeakResultDataFrame` and `is_r_peak_result_dataframe` for the R-peak schema of the
+  ECG pipeline algorithms.
 
 ### Internal Changes
 
