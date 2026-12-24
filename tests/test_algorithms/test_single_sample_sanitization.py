@@ -85,9 +85,10 @@ def test_ecg_invalid_sampling_rate_raises(method, invalid_rate):
 
 
 @pytest.mark.parametrize("method", ["neurokit", "biosppy"])
-def test_ecg_all_nan_gives_all_nan(method):
-    """All-NaN input (of any length) gives all-NaN output without calling NeuroKit."""
-    ecg = _ecg_frame(np.full(1000, np.nan))
+@pytest.mark.parametrize("n_samples", [1, 5, 1000])
+def test_ecg_all_nan_gives_all_nan(method, n_samples):
+    """All-NaN input of any length, also below the minimum duration, gives all-NaN output without calling NeuroKit."""
+    ecg = _ecg_frame(np.full(n_samples, np.nan))
     out = EcgPreprocessingNeurokit(method=method).clean(ecg=ecg, sampling_rate_hz=100).ecg_clean_
     assert out["ecg"].isna().all()
     pd.testing.assert_index_equal(out.index, ecg.index)
