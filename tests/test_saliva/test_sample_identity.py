@@ -296,3 +296,106 @@ class TestExampleData:
         pd.testing.assert_frame_equal(
             result, auc(data[["cortisol"]], sample_times=TIMES, remove_s0=True, compute_auc_post=True)
         )
+
+
+def pre_post_data(labels=("pre", "post", "followup"), n_subjects=2):
+    """Cortisol 1, 4, 9 at times 0, 30, 60 (in collection order); auc_g = 270, auc_i = 210."""
+    subjects = [f"s{i}" for i in range(n_subjects)]
+    index = pd.MultiIndex.from_product([subjects, list(labels)], names=["subject", "sample"])
+    return pd.DataFrame({"cortisol": [1.0, 4.0, 9.0] * n_subjects, "time": [0, 30, 60] * n_subjects}, index=index)
+
+
+class TestOrder:
+    order = ["pre", "post", "followup"]
+
+    def assert_auc(self, result):
+        np.testing.assert_array_equal(result.to_numpy(), [[270.0, 210.0]] * len(result))
+
+    def test_explicit_order_with_list_and_labeled_times(self):
+        data = pre_post_data()[["cortisol"]]
+        self.assert_auc(auc(data, sample_times=[0, 30, 60], order=self.order))
+        labeled = pd.Series({"followup": 60, "pre": 0, "post": 30})
+        self.assert_auc(auc(data, sample_times=labeled, order=self.order))
+        self.assert_auc(auc(data, sample_times=labeled, order=np.array(self.order)))
+        self.assert_auc(auc(data, sample_times=labeled, order=pd.Index([*self.order, "extra"])))
+        # without 'order', the labels are sorted alphabetically (followup, post, pre)
+        with pytest.raises(ValueError, match="increasing"):
+            auc(data, sample_times=labeled)
+
+    def test_pseudonym_labels(self):
+        data = pre_post_data(labels=("K7", "B12", "X3"))
+        result = auc(data[["cortisol"]], sample_times=[0, 30, 60], order=["K7", "B12", "X3"])
+        self.assert_auc(result)
+        # the default order (B12, K7, X3) assigns the times to the wrong samples
+        assert auc(data[["cortisol"]], sample_times=[0, 30, 60]).iloc[0, 0] != 270.0
+
+    def test_order_by_time_column(self):
+        data = pre_post_data()
+        self.assert_auc(auc(data, order="time"))
+        self.assert_auc(auc(data, order="time", saliva_type=["cortisol"])["cortisol"])
+        pd.testing.assert_frame_equal(auc(data, order="time"), auc(data, order=self.order))
+
+    def test_order_by_index_level(self):
+        data = pre_post_data()[["cortisol"]].assign(sample_no=[1, 2, 3] * 2).set_index("sample_no", append=True)
+        result = auc(data, order="sample_no", sample_times=[0, 30, 60])
+        self.assert_auc(result)
+        assert result.index.names == ["subject"]
+        data = pre_post_data().set_index("time", append=True)
+        self.assert_auc(auc(data, order="time"))
+
+    def test_slope_with_sample_idx_and_order(self):
+        data = pre_post_data()
+        result = slope(data, sample_idx=(0, 2), order=self.order)
+        assert list(result.columns) == ["cortisol_slopeprefollowup"]
+        np.testing.assert_allclose(result.to_numpy().ravel(), [8 / 60] * 2)
+        pd.testing.assert_frame_equal(slope(data, sample_idx=(0, 2), order="time"), result)
+        pd.testing.assert_frame_equal(slope(data, sample_labels=("pre", "followup"), order=self.order), result)
+
+    def test_remove_s0_with_order(self):
+        data = pre_post_data(labels=("S0", "post", "followup"))
+        result = auc(data[["cortisol"]], sample_times=[0, 30, 60], order=["S0", "post", "followup"], remove_s0=True)
+        np.testing.assert_array_equal(result.to_numpy(), [[(4 + 9) / 2 * 30, (9 - 4) / 2 * 30]] * 2)
+
+    @pytest.mark.parametrize(
+        ("order", "match"),
+        [
+            (["pre", "post"], r"does not contain the sample labels \['followup'\]"),
+            (["pre", "post", "post", "followup"], r"duplicate sample labels: \['post'\]"),
+            ("unknown", "neither an index level nor a column"),
+            ("subject", "does not define a unique sample order"),
+        ],
+    )
+    def test_invalid_order_raises(self, order, match):
+        with pytest.raises(ValueError, match=match):
+            auc(pre_post_data(), order=order)
+        with pytest.raises(ValueError, match=match):
+            slope(pre_post_data(), sample_idx=(0, 1), order=order)
+
+    def test_participant_level_of_single_participant_raises(self):
+        with pytest.raises(ValueError, match="does not define a unique sample order"):
+            auc(pre_post_data(n_subjects=1), order="subject")
+
+    def test_name_that_is_level_and_column_raises(self):
+        data = pre_post_data().assign(sample_no=[1, 2, 3] * 2).set_index("sample_no", append=True)
+        data["sample_no"] = 0
+        with pytest.raises(ValueError, match="both an index level and a column"):
+            auc(data, order="sample_no", sample_times=[0, 30, 60])
+
+    def test_order_differs_between_participants_raises(self):
+        data = pre_post_data()
+        data.loc[("s1", "post"), "time"] = 70
+        with pytest.raises(ValueError, match=r"same for every participant: participant s1"):
+            auc(data, order="time")
+
+    def test_order_with_missing_value_per_participant(self):
+        data = pre_post_data()
+        data.loc[("s1", "post"), "time"] = np.nan
+        result = auc(data, order="time")
+        np.testing.assert_array_equal(result.to_numpy(), [[270.0, 210.0], [np.nan, np.nan]])
+
+    def test_order_none_is_default(self):
+        data = get_saliva_example(sample_times=TIMES)
+        pd.testing.assert_frame_equal(auc(data, order=None), auc(data))
+        default = [str(i) for i in range(7)]
+        pd.testing.assert_frame_equal(auc(data, order=default), auc(data))
+        pd.testing.assert_frame_equal(auc(data, order="time"), auc(data))

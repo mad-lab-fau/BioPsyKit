@@ -12,6 +12,7 @@ from biopsykit.saliva.utils import (
     _get_group_cols,
     _get_saliva_idx_labels,
     _get_sample_times,
+    _prepare_sample_order,
     _remove_s0,
     _unstack_samples,
 )
@@ -254,6 +255,8 @@ def auc(
     remove_s0: bool | None = False,
     compute_auc_post: bool | None = False,
     sample_times: np.ndarray | Sequence[int] | pd.Series | pd.DataFrame | None = None,
+    *,
+    order: str | Sequence | None = None,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     r"""Compute area-under-the-curve (AUC) for saliva samples.
 
@@ -291,8 +294,9 @@ def auc(
     .. note::
         Saliva samples are matched to their sample times by label (`time` column, or pandas ``sample_times``) or by
         sample order (list or array ``sample_times``), see ``sample_times``. The AUC is computed over the samples in
-        sample order, i.e., sorted by sample label, with numbers in string labels compared by value
-        (``"S2"`` before ``"S10"``).
+        sample order (see ``order``). By default, samples are sorted by label, with numbers in string labels compared
+        by value (``"S2"`` before ``"S10"``). For other labels (e.g., ``"pre"``, ``"post"``, ``"followup"``, or
+        pseudonyms), pass ``order``.
 
     Parameters
     ----------
@@ -313,10 +317,8 @@ def auc(
 
         * list or :any:`numpy.ndarray` (matched by **position**): shape (n_samples,) if saliva times are the same
           for all participants, or (n_participants, n_samples) if saliva times are individual for all participants.
-          Samples (columns) are in *sample order*, i.e., the sorted sample labels of ``data``, where numbers in
-          string labels are compared by value (``"S2"`` before ``"S10"``) and categorical labels keep their category
-          order. Participants (rows) are in the sorted order of the other index levels of ``data`` (as returned by
-          ``data.unstack("sample")``).
+          Samples (columns) are in sample order (see ``order``). Participants (rows) are in the sorted order of the
+          other index levels of ``data`` (as returned by ``data.unstack("sample")``).
         * :class:`~pandas.Series` or :class:`~pandas.DataFrame` (matched by **label**): a Series indexed by sample
           labels (same times for all participants), a Series with participant and `sample` index levels (long format,
           e.g., the output of :func:`~biopsykit.saliva.utils.sample_times_datetime_to_minute`), or a DataFrame with
@@ -327,6 +329,20 @@ def auc(
         List or array sample times always include the first sample, also if ``remove_s0`` is ``True`` (pandas sample
         times need no entry for the removed sample). Missing sample times (NaN) give NaN for the affected features.
         Per-participant sample times of a single participant are treated as shared sample times.
+    order : str or list-like, optional
+        Order of the saliva samples, similar to the ``order`` parameter of seaborn functions. The order defines which
+        sample a list or array ``sample_times`` entry (and a ``sample_idx``) refers to, and sample times must
+        increase in this order.
+
+        * ``None`` (default): sample labels sorted by value, where numbers in string labels are compared by value
+          (``"S2"`` before ``"S10"``); categorical labels keep their category order. This only gives the order of
+          collection for labels such as ``"S1"``, ..., ``"S10"`` or ``0``, ..., ``6``, not for labels such as
+          ``"pre"``/``"post"`` or pseudonyms.
+        * list-like of sample labels: explicit order, e.g., ``order=["pre", "post", "followup"]``. Every sample
+          label of ``data`` must be included (otherwise a ``ValueError`` is raised); additional labels are ignored.
+        * str: name of an index level or a column of ``data`` whose values define the order, e.g., ``order="time"``
+          (order by the `time` column) or ``order="sample_no"`` (order by an index level ``sample_no``). The values
+          must give the same order of the samples for every participant.
 
     Returns
     -------
@@ -340,7 +356,8 @@ def auc(
     ValueError
         if ``sample_times`` contain infinite values, if ``compute_auc_post`` is ``True`` and no sample time is
         ``>= 0``, if ``sample_times`` do not match the samples of ``data`` (shape, or missing or duplicate labels),
-        or if ``data`` contains duplicate samples
+        if ``data`` contains duplicate samples, or if ``order`` does not define the order of all samples (missing or
+        duplicate labels, unknown name, or an order that differs between participants)
 
     References
     ----------
@@ -352,6 +369,8 @@ def auc(
     """
     # check input
     is_saliva_raw_dataframe(data, saliva_type)
+    # sample labels in sample order (resolved on the full data, since 'order' may name a column)
+    data, order = _prepare_sample_order(data, order)
 
     if isinstance(saliva_type, list):
         dict_result = {}
@@ -365,10 +384,11 @@ def auc(
                 remove_s0=remove_s0,
                 compute_auc_post=compute_auc_post,
                 sample_times=sample_times,
+                order=order,
             )
         return dict_result
 
-    sample_times = _get_sample_times(data, saliva_type, sample_times, remove_s0)
+    sample_times = _get_sample_times(data, saliva_type, sample_times, remove_s0, order=order)
     _check_sample_times(sample_times)
 
     if remove_s0:
@@ -376,7 +396,7 @@ def auc(
         data = _remove_s0(data)
 
     # one row per participant, one column per sample (in sample order, matching ``sample_times``)
-    data = _unstack_samples(data[saliva_type])
+    data = _unstack_samples(data[saliva_type], order)
 
     auc_data = {
         "auc_g": _trapezoid(data, sample_times),
@@ -424,6 +444,8 @@ def slope(
     sample_idx: tuple[int, int] | Sequence[int] | None = None,
     saliva_type: str | Sequence[str] | None = "cortisol",
     sample_times: np.ndarray | Sequence[int] | pd.Series | pd.DataFrame | None = None,
+    *,
+    order: str | Sequence | None = None,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     """Compute the slope between two saliva samples.
 
@@ -446,7 +468,7 @@ def slope(
         An error will the raised if not exactly 2 samples are specified.
     sample_idx : list or tuple
         pair of saliva sample indices to compute slope between. Indices refer to the sample order (see
-        ``sample_times``). An error will the raised if not exactly 2 sample are specified
+        ``order``). An error will the raised if not exactly 2 sample are specified
     sample_times: :any:`numpy.ndarray`, list, :class:`~pandas.Series`, or :class:`~pandas.DataFrame`, optional
         Saliva sampling times (corresponding to x-axis values for computing slope). By default (``None``),
         sample times are taken from the `time` column of ``data`` (matched by participant and sample).
@@ -454,10 +476,8 @@ def slope(
 
         * list or :any:`numpy.ndarray` (matched by **position**): shape (n_samples,) if saliva times are the same
           for all participants, or (n_participants, n_samples) if saliva times are individual for all participants.
-          Samples (columns) are in *sample order*, i.e., the sorted sample labels of ``data``, where numbers in
-          string labels are compared by value (``"S2"`` before ``"S10"``) and categorical labels keep their category
-          order. Participants (rows) are in the sorted order of the other index levels of ``data`` (as returned by
-          ``data.unstack("sample")``).
+          Samples (columns) are in sample order (see ``order``). Participants (rows) are in the sorted order of the
+          other index levels of ``data`` (as returned by ``data.unstack("sample")``).
         * :class:`~pandas.Series` or :class:`~pandas.DataFrame` (matched by **label**): a Series indexed by sample
           labels (same times for all participants), a Series with participant and `sample` index levels (long format,
           e.g., the output of :func:`~biopsykit.saliva.utils.sample_times_datetime_to_minute`), or a DataFrame with
@@ -466,6 +486,20 @@ def slope(
           ignored.
 
         Missing sample times (NaN) give NaN for the affected features.
+    order : str or list-like, optional
+        Order of the saliva samples, similar to the ``order`` parameter of seaborn functions. The order defines which
+        sample a list or array ``sample_times`` entry (and a ``sample_idx`` index) refers to, and sample times must
+        increase in this order.
+
+        * ``None`` (default): sample labels sorted by value, where numbers in string labels are compared by value
+          (``"S2"`` before ``"S10"``); categorical labels keep their category order. This only gives the order of
+          collection for labels such as ``"S1"``, ..., ``"S10"`` or ``0``, ..., ``6``, not for labels such as
+          ``"pre"``/``"post"`` or pseudonyms.
+        * list-like of sample labels: explicit order, e.g., ``order=["pre", "post", "followup"]``. Every sample
+          label of ``data`` must be included (otherwise a ``ValueError`` is raised); additional labels are ignored.
+        * str: name of an index level or a column of ``data`` whose values define the order, e.g., ``order="time"``
+          (order by the `time` column) or ``order="sample_no"`` (order by an index level ``sample_no``). The values
+          must give the same order of the samples for every participant.
 
     Returns
     -------
@@ -478,7 +512,8 @@ def slope(
         if invalid `sample_labels` or `sample_idx` is provided
     ValueError
         if ``sample_times`` contain infinite values, if ``sample_times`` do not match the samples of ``data`` (shape,
-        or missing or duplicate labels), or if ``data`` contains duplicate samples
+        or missing or duplicate labels), if ``data`` contains duplicate samples, or if ``order`` does not define the
+        order of all samples (missing or duplicate labels, unknown name, or an order that differs between participants)
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
 
@@ -492,6 +527,9 @@ def slope(
     if sample_idx is not None and sample_labels is not None:
         raise IndexError("Either `sample_labels` or `sample_idx` must be supplied as parameter, not both!")
 
+    # sample labels in sample order (resolved on the full data, since 'order' may name a column)
+    data, order = _prepare_sample_order(data, order)
+
     if isinstance(saliva_type, list):
         dict_result = {}
         for saliva in saliva_type:
@@ -504,14 +542,15 @@ def slope(
                 sample_idx=sample_idx,
                 saliva_type=saliva,
                 sample_times=sample_times,
+                order=order,
             )
         return dict_result
 
-    sample_times = _get_sample_times(data, saliva_type, sample_times)
+    sample_times = _get_sample_times(data, saliva_type, sample_times, order=order)
     _check_sample_times(sample_times)
 
     # one row per participant, one column per sample (in sample order, matching ``sample_times``)
-    data = _unstack_samples(data[saliva_type])
+    data = _unstack_samples(data[saliva_type], order)
 
     sample_labels, sample_idx = _get_saliva_idx_labels(data.columns, sample_labels=sample_labels, sample_idx=sample_idx)
 

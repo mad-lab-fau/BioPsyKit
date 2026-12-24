@@ -15,6 +15,13 @@
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
+- `biopsykit.saliva`: `auc` and `slope` accept a keyword-only `order` parameter (similar to seaborn's `order`) that
+  defines the order of the saliva samples (#114): a list of sample labels (e.g., `order=["pre", "post", "followup"]`),
+  or the name of a column or index level of `data` whose values define the order (e.g., `order="time"`). List or array
+  sample times and `slope(sample_idx=...)` follow this order, and sample times must increase in it. Use it for sample
+  labels whose sorted order is not the order of collection (e.g., `pre`/`post`/`followup` or pseudonyms). `order`
+  must contain every sample label of `data` and give the same order for every participant, otherwise a `ValueError` is
+  raised. `order=None` (default) keeps the default sample order.
 
 ### Breaking changes
 
@@ -205,9 +212,10 @@
     labels), duplicate labels raise a `ValueError`, additional labels are ignored, and missing times give NaN. Inputs
     that worked by position before now raise a `ValueError`, e.g., a `Series` without sample labels (default
     `RangeIndex`) or a one-row `DataFrame` with an unnamed index; pass `.to_numpy()` (or a list) to match by position.
-  - Lists and arrays stay positional, with columns in *sample order*: string sample labels are sorted with numbers
-    compared by value (`S2` before `S10`), categorical labels keep their category order, and other labels (e.g.,
-    integers) are sorted by value (before: the stored level order). `slope(sample_idx=...)` refers to this order.
+  - Lists and arrays stay positional, with columns in *sample order*: by default, string sample labels are sorted
+    with numbers compared by value (`S2` before `S10`), categorical labels keep their category order, and other labels
+    (e.g., integers) are sorted by value (before: the stored level order); the new `order` parameter sets any other
+    order. `slope(sample_idx=...)` refers to this order.
     The order only differs from before for string labels with numbers of different width (e.g., `S1`, ..., `S10`) and
     for unsorted non-string levels; labels such as `0`, ..., `6` or `S0`, ..., `S9` keep their order.
   - With `remove_s0=True`, the time of the removed sample is dropped by label. Data without an `S0`/`0` sample no
