@@ -17,7 +17,7 @@ from biopsykit.plotting import feature_boxplot, lineplot, multi_feature_boxplot
 from biopsykit.protocols._utils import _get_sample_times
 from biopsykit.saliva.utils import _remove_s0
 from biopsykit.utils._types_internal import str_t
-from biopsykit.utils.data_processing import get_subphase_durations
+from biopsykit.utils.data_processing import _TIME_INDEX_NAMES, _is_time_name, _validate_times, get_subphase_durations
 from biopsykit.utils.dtypes import (
     MeanSeDataFrame,
     MergedStudyDataDict,
@@ -250,6 +250,10 @@ def hr_ensemble_plot(
     legend_loc = kwargs.get("legend_loc", _hr_ensemble_plot_params.get("legend_loc"))
     legend_bbox_to_anchor = kwargs.get("legend_bbox_to_anchor", _hr_ensemble_plot_params.get("legend_bbox_to_anchor"))
 
+    # the x-axis of the plot is time in seconds: validate it (all phases, independent of the subphases) and convert
+    # datetime indices to elapsed seconds relative to the first timestamp
+    data = {phase: _ensemble_time_data(df) for phase, df in data.items()}
+
     for i, phase in enumerate(data):
         df_hr_phase = data[phase]
         x = df_hr_phase.index
@@ -472,17 +476,44 @@ def _hr_ensemble_plot_end_phase_annotation(ax: plt.Axes, data: pd.DataFrame, pha
 
 
 def _ensemble_time_data(df: pd.DataFrame) -> pd.DataFrame:
-    """Return ``df`` with its index (the x-axis of the ensemble plot, in seconds) as explicit time index."""
-    return df.set_axis(pd.Index(df.index.to_numpy(), name="time"), axis=0)
+    """Return ``df`` with the index (x-axis of the ensemble plot) as validated time index in seconds, named ``time``.
+
+    * A :class:`~pandas.DatetimeIndex` is converted to elapsed seconds relative to the first timestamp (naive and
+      timezone-aware).
+    * A numeric index is interpreted as seconds. For compatibility with legacy ensemble data this is also done for
+      unnamed numeric indices (including an unnamed :class:`~pandas.RangeIndex`); an explicitly named index must be
+      named like a time in seconds (see :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`).
+    * Times must be finite and strictly increasing (missing times are allowed), otherwise a ``ValueError`` is raised.
+    """
+    index = df.index
+    if isinstance(index, pd.DatetimeIndex):
+        if len(index) > 0 and pd.isna(index[0]):
+            raise ValueError("Cannot plot ensemble data: the time of the first sample (plot origin) is missing.")
+        _validate_times(pd.Series(index.to_numpy()))
+        # exact elapsed time from integer nanoseconds (no truncation to microseconds), NaT -> NaN
+        elapsed = (index - index[0]) if len(index) > 0 else index
+        elapsed_ns = elapsed.asi8.astype(float)
+        seconds = np.where(index.isna(), np.nan, elapsed_ns / 1e9) if len(index) > 0 else elapsed_ns
+    else:
+        is_numeric = pd.api.types.is_numeric_dtype(index) and not pd.api.types.is_bool_dtype(index)
+        if not is_numeric or isinstance(index, pd.MultiIndex) or not (index.name is None or _is_time_name(index.name)):
+            raise ValueError(
+                "Ensemble plots require time in seconds as index: a DatetimeIndex, an unnamed numeric index or a "
+                f"numeric index named after time in seconds ({sorted(_TIME_INDEX_NAMES)}), got index of type "
+                f"{type(index).__name__} with name {index.name!r}."
+            )
+        _validate_times(pd.Series(index.to_numpy()))
+        seconds = index.to_numpy()
+    return df.set_axis(pd.Index(seconds, name="time"), axis=0)
 
 
 def _phase_end_time(df: pd.DataFrame) -> float:
-    """End of the phase on the x-axis (seconds), i.e., the last valid index value (not the number of rows)."""
+    """End of the phase on the x-axis (seconds), i.e., the last valid time of the (validated) time index."""
     index = pd.Series(df.index.to_numpy())
     index = index[index.notna()]
     if len(index) == 0:
         raise ValueError("Cannot determine the end of the phase: all time values of the data are missing.")
-    return index.iloc[-1]
+    return float(index.iloc[-1])
 
 
 def _hr_ensemble_plot_subphase_vspans(
@@ -500,7 +531,7 @@ def _hr_ensemble_plot_subphase_vspans(
         dictionary with phases (keys) and subphases (values - dict with subphase names and subphase durations)
 
     """
-    subphase_times = [get_subphase_durations(_ensemble_time_data(df), subphases[phase]) for phase, df in data.items()]
+    subphase_times = [get_subphase_durations(df, subphases[phase]) for phase, df in data.items()]
     subphase_times = np.array(subphase_times)
     subphase_times = np.max(subphase_times, axis=0)
 

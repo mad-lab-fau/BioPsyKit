@@ -356,3 +356,129 @@ def test_mean_per_subject_does_not_mutate_returned_frames():
     mean_per_subject_dict(split, ["subject", "phase", "subphase"], "heart_rate_bpm")
     assert first.columns.name is None
     assert df.columns.name is None
+
+
+def _plot_ensemble(index, subphases=None):
+    """Call hr_ensemble_plot with an arbitrary index and return (spans, vline x, annotation x, line x data)."""
+    import matplotlib  # noqa: PLC0415
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+    from matplotlib.collections import LineCollection  # noqa: PLC0415
+    from matplotlib.patches import Rectangle  # noqa: PLC0415
+
+    from biopsykit.protocols.plotting import hr_ensemble_plot  # noqa: PLC0415
+
+    df = pd.DataFrame({"S1": np.arange(len(index), dtype=float), "S2": 1.0}, index=index)
+    fig, ax = plt.subplots()
+    try:
+        hr_ensemble_plot({"Phase": df}, subphases=None if subphases is None else {"Phase": subphases}, ax=ax)
+    except Exception:
+        plt.close(fig)
+        raise
+    spans = sorted(
+        (float(p.get_x()), float(p.get_x() + p.get_width()))
+        for p in ax.patches
+        if isinstance(p, Rectangle) and p.get_height() == 1
+    )
+    vlines = [float(seg[0][0]) for c in ax.collections if isinstance(c, LineCollection) for seg in c.get_segments()]
+    annotations = [float(a.xy[0]) for a in ax.texts if hasattr(a, "xy")]
+    xdata = [float(v) for v in ax.lines[0].get_xdata()]
+    plt.close(fig)
+    return spans, vlines, annotations, xdata
+
+
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+@pytest.mark.parametrize("subphases", [None, {"A": 1, "B": 2}, {"A": 1, "B": 0}])
+def test_datetime_ensemble_plot_uses_elapsed_seconds(tz, subphases):
+    start = pd.Timestamp("2020-01-01 10:00:00", tz=tz)
+    index = pd.DatetimeIndex([start + pd.Timedelta(seconds=0.5 * i) for i in range(1, 11)], name="time")
+    spans, vlines, annotations, xdata = _plot_ensemble(index, subphases)
+    assert xdata[0] == 0.0
+    assert xdata[-1] == 4.5  # elapsed seconds relative to the first timestamp
+    assert vlines == [4.5]
+    assert annotations == [4.5]
+    expected = {None: [], "AB": [(0.0, 1.0), (1.0, 3.0)]}
+    if subphases == {"A": 1, "B": 2}:
+        assert spans == expected["AB"]
+    elif subphases == {"A": 1, "B": 0}:
+        assert spans == [(0.0, 1.0), (1.0, 4.5)]
+    else:
+        assert spans == []
+
+
+def test_datetime_ensemble_protocol_plot_example_data():
+    import matplotlib  # noqa: PLC0415
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    from biopsykit.example_data import get_hr_subject_data_dict_example  # noqa: PLC0415
+    from biopsykit.protocols import BaseProtocol  # noqa: PLC0415
+
+    hr = get_hr_subject_data_dict_example()
+    for tz in (None, "Europe/Berlin"):
+        data = {
+            subject: {"Preparation": phases["Preparation"].tz_localize(tz) if tz else phases["Preparation"]}
+            for subject, phases in hr.items()
+        }
+        protocol = BaseProtocol(name="b", structure={"Preparation": {"A": 20, "B": 0}})
+        protocol.add_hr_data(hr_data=data)
+        protocol.compute_hr_ensemble("raw", resample_sec=False, normalize_to=False)
+        fig, ax = protocol.hr_ensemble_plot("raw")
+        fig2, _ = protocol.hr_ensemble_plot("raw", subphases={"Preparation": {"A": 20, "B": 0}})
+        plt.close(fig)
+        plt.close(fig2)
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        pd.Index(np.arange(0, 2500, 500), name="time_ms"),
+        pd.Index(np.arange(0, 640, 128), name="sample"),
+        pd.RangeIndex(100, 105, name="row"),
+        pd.Index(np.arange(5), name="idx"),
+    ],
+)
+def test_ensemble_plot_rejects_explicitly_non_second_index(index):
+    with pytest.raises(ValueError, match="time in seconds"):
+        _plot_ensemble(index, {"A": 1, "B": 0})
+    with pytest.raises(ValueError, match="time in seconds"):
+        _plot_ensemble(index, None)
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        pd.Index(np.arange(1, 6), name=None),
+        pd.RangeIndex(1, 6),
+        pd.Index(np.arange(1.0, 6.0)),
+        pd.Index(np.arange(1, 6), name="time"),
+        pd.Index(np.arange(1.0, 6.0), name="Time_Sec"),
+        pd.RangeIndex(1, 6, name="time"),
+    ],
+)
+def test_ensemble_plot_accepts_legacy_and_time_named_index(index):
+    spans, vlines, annotations, _ = _plot_ensemble(index, {"A": 2, "B": 0})
+    assert spans == [(0.0, 2.0), (2.0, 5.0)]
+    assert vlines == [5.0]
+    assert annotations == [5.0]
+
+
+@pytest.mark.parametrize("times", [[1.0, 3.0, 2.0], [1.0, 1.0, 2.0], [1.0, 2.0, np.inf]])
+@pytest.mark.parametrize("subphases", [None, {"A": 1, "B": 2}, {"A": 1, "B": 0}])
+def test_ensemble_plot_validates_time_axis_for_all_subphase_configs(times, subphases):
+    with pytest.raises(ValueError, match="strictly increasing|finite"):
+        _plot_ensemble(pd.Index(times, name="time"), subphases)
+    with pytest.raises(ValueError, match="strictly increasing|finite"):
+        _plot_ensemble(pd.Index(times), subphases)
+
+
+def test_ensemble_plot_validates_unsigned_and_datetime_times():
+    with pytest.raises(ValueError, match="strictly increasing"):
+        _plot_ensemble(pd.Index(np.array([1, 3, 2], dtype="uint8"), name="time"), None)
+    bad = pd.DatetimeIndex([START, START + pd.Timedelta(seconds=2), START + pd.Timedelta(seconds=1)])
+    with pytest.raises(ValueError, match="strictly increasing"):
+        _plot_ensemble(bad, None)
+    with pytest.raises(ValueError, match="first sample"):
+        _plot_ensemble(pd.DatetimeIndex([pd.NaT, START]), None)

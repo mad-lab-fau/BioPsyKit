@@ -29,7 +29,9 @@
   `[70, 80, 90, 100]` at `0..3 s` with `{"A": 2, "B": 0}`: A/B were 75/95 bpm, now 80/100 bpm). `DatetimeIndex` and
   R-peak data are inclusive at both ends (a boundary sample belongs to both subphases). Infinite and non-increasing
   times raise a `ValueError` in the splitting and in `get_subphase_durations` alike; the end of an open-ended last
-  subphase is never before its start, and plot markers (`hr_ensemble_plot`) use seconds instead of row counts.
+  subphase is never before its start, and `hr_ensemble_plot` uses seconds instead of row counts for all markers. Its x-axis is validated (finite, strictly
+  increasing) and `DatetimeIndex` data are drawn as elapsed seconds since the first timestamp; explicitly named
+  non-time indices (e.g. `sample`, `time_ms`) raise a `ValueError`, unnamed numeric indices stay accepted as seconds.
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
   `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
   also catch it.
