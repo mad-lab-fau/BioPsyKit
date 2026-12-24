@@ -8,7 +8,7 @@ import pandas as pd
 from pandas._libs.lib import is_timedelta_or_timedelta64_array
 
 from biopsykit.utils._datatype_validation_helper import _assert_len_list
-from biopsykit.utils.data_processing import get_subphase_durations
+from biopsykit.utils.data_processing import split_dataframe_into_subphases
 from biopsykit.utils.dtypes import SalivaMeanSeDataFrame
 from biopsykit.utils.exceptions import ValidationError
 
@@ -104,44 +104,12 @@ def _split_rpeak_dict_into_subphases(data_dict: dict, subphases: dict[str, Any])
 
 
 def _split_rpeak_dataframe(rpeaks: pd.DataFrame, subphases: dict[str, Any]) -> dict[str, pd.DataFrame]:
-    names = list(subphases.keys())
-    if len(rpeaks) == 0:
-        return {name: _finalize_subphase(rpeaks) for name in names}
-    if "r_peak_time" not in rpeaks.columns or not pd.api.types.is_datetime64_any_dtype(rpeaks["r_peak_time"]):
+    if len(rpeaks) > 0 and (
+        "r_peak_time" not in rpeaks.columns or not pd.api.types.is_datetime64_any_dtype(rpeaks["r_peak_time"])
+    ):
         raise ValueError("Splitting R-peaks into subphases requires the datetime column 'r_peak_time'.")
-    times = rpeaks["r_peak_time"]
-    valid = times.notna().to_numpy()
-    if not valid.any():
-        return {name: _finalize_subphase(rpeaks.iloc[0:0]) for name in names}
-    if not (times[valid].diff().iloc[1:] > pd.Timedelta(0)).all():
-        raise ValueError("'r_peak_time' must be strictly increasing.")
-
-    if not valid[0]:
-        # the origin of all subphase times (time of the first R-peak) is unknown: never shift the boundaries
-        return {name: _finalize_subphase(rpeaks.iloc[0:0]) for name in names}
-    origin = times.iloc[0]
-
-    windows = [tuple(w) for w in get_subphase_durations(rpeaks.iloc[0:0], subphases)]
-    open_ended = np.ndim(list(subphases.values())) == 1 and list(subphases.values())[-1] == 0
-    last_valid_time = times[valid].iloc[-1]
-
-    valid_pos = np.flatnonzero(valid)
-    result = {}
-    for i, (name, (start, end)) in enumerate(zip(names, windows, strict=True)):
-        in_window = times >= origin + pd.Timedelta(seconds=start)
-        if open_ended and i == len(names) - 1:
-            # a zero duration of the last subphase means "until the last R-peak" (inclusive, no float round-trip)
-            in_window &= times <= last_valid_time
-        else:
-            in_window &= times <= origin + pd.Timedelta(seconds=end)
-        affected = False
-        for pos in np.flatnonzero(~valid):
-            # nearest valid neighbors of the R-peak with missing time
-            idx = np.searchsorted(valid_pos, pos)
-            neighbors = [valid_pos[j] for j in (idx - 1, idx) if 0 <= j < len(valid_pos)]
-            affected |= bool(in_window.iloc[neighbors].any())
-        result[name] = _finalize_subphase(rpeaks.iloc[0:0] if affected else rpeaks[in_window])
-    return result
+    split = split_dataframe_into_subphases(rpeaks, subphases, time_column="r_peak_time")
+    return {name: _finalize_subphase(df) for name, df in split.items()}
 
 
 def _finalize_subphase(rpeaks: pd.DataFrame) -> pd.DataFrame:
