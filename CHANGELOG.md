@@ -287,6 +287,17 @@
   raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
   traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
   translated messages (regression with classification metrics, missing scoring metric) are unchanged.
+- `biopsykit.classification`: `nested_cv_param_search` no longer silently drops the confusion matrix of an outer fold
+  (#135). Before, every `ValueError` from `confusion_matrix` was caught, so that fold had no `conf_matrix` entry while
+  all other per-fold lists had one, and reports could pair a confusion matrix with the wrong fold. Whether a confusion
+  matrix is computed is now decided from the estimator type (`sklearn.base.is_regressor`) and the target type (binary
+  or multiclass), not from the error message. For classification, `conf_matrix` has one entry per outer fold and
+  errors propagate; an estimator that predicts continuous values for a label target raises a `ValueError` that points
+  to `RegressorMixin`. For regressors and non-label targets (continuous, multi-output), `conf_matrix` stays an empty
+  list as before, and the per-fold "Cannot compute confusion matrix for regression tasks." warning (emitted for
+  integer regression targets) is removed. If the param grid swaps the final step so that the best estimators of the
+  outer folds are a mix of classifiers and regressors, a `ValueError` is raised instead of returning fewer
+  confusion matrices than folds. Classification results are unchanged.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
