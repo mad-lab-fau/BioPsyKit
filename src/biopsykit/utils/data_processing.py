@@ -748,7 +748,7 @@ def get_subphase_durations(
                 "Cannot determine the end of the last subphase: the time of the first sample (origin of the "
                 "subphase times) is missing."
             )
-        # exact integer nanoseconds, no truncation to microseconds
+        # resolution-aware (ns, us, ms, s) and exact, no truncation to microseconds
         end = (last_valid_time - times.iloc[0]) / pd.Timedelta(1, "s")
     else:
         end = float(last_valid_time)
