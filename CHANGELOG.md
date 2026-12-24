@@ -18,6 +18,15 @@
 
 ### Breaking changes
 
+- `biopsykit.io.psg`: `PSGDataset.load_data` (and therefore `load_data_folder` and `from_edf_file`) now raises the
+  documented `ValueError` when a requested datastream is not a channel of the EDF file (#109). The message names the
+  missing datastreams and lists the available ones. Before, the error was caught, the available channels were printed,
+  and a partial result with only the found datastreams was returned. Code that requested absent channels now fails
+  instead of silently getting fewer datastreams. Datastreams are matched by exact channel name: other MNE `pick`
+  selectors, which before silently loaded only the first matching channel (channel types such as `"eeg"`, `"data"` or
+  `"all"`, and integer channel positions such as `0`), now raise as well. Results for available datastreams are
+  unchanged.
+
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
   (first timestamp for datetime, 0 for numeric times), and a subphase starting at 0 is closed at its start (the sample
@@ -194,14 +203,6 @@
   meet the minimums are unchanged.
 
 ### Bugfixes
-- `biopsykit.io.psg`: `PSGDataset.load_data` (and therefore `load_data_folder` and `from_edf_file`) now raises the
-  documented `ValueError` when a requested datastream is not a channel of the EDF file (#109). The message names the
-  missing datastreams and lists the available ones. Before, the error was caught, the available channels were printed,
-  and a partial result with only the found datastreams was returned. This changes behavior: code that requested
-  absent channels now fails instead of silently getting fewer datastreams. Datastreams are matched by exact channel
-  name; MNE channel types (e.g., `"eeg"`), which before silently loaded only the first channel of that type, now raise
-  as well. Results for available datastreams are unchanged.
-
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.

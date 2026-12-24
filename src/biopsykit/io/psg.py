@@ -220,7 +220,7 @@ class PSGDataset:
         folder_path : :class:`pathlib.Path` or str
             path to the folder containing the .edf file
         datastreams: lst, optional
-            list of datastreams to load. If None, all datastreams are loaded
+            list of datastreams (exact EDF channel names) to load. If None, all datastreams are loaded
         tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
         edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
@@ -330,7 +330,7 @@ class PSGDataset:
         datastreams = list(datastreams)
 
         # validate the full selection before extracting anything (exact channel names only)
-        missing = [datastream for datastream in datastreams if datastream not in data_psg.ch_names]
+        missing = list(dict.fromkeys(ds for ds in datastreams if ds not in data_psg.ch_names))
         if missing:
             raise ValueError(
                 f"Datastreams {missing} not found in {Path(path).name}. Available datastreams: {data_psg.ch_names}."
