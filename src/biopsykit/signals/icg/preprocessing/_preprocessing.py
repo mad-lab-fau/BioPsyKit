@@ -73,6 +73,11 @@ class IcgPreprocessingBandpass(Algorithm):
         """
         self.method = method
 
+    def _set_all_nan_result(self, icg: pd.Series) -> None:
+        """Store an all-NaN result with the index of ``icg`` and its floating dtype (float64 otherwise)."""
+        dtype = icg.dtype if pd.api.types.is_float_dtype(icg.dtype) else np.float64
+        self.icg_clean_ = pd.DataFrame({"icg_der": np.full(len(icg), np.nan, dtype=dtype)}, index=icg.index)
+
     def clean(self, *, icg: pd.DataFrame, sampling_rate_hz: float):
         """Clean ICG signal using a band-pass filter.
 
@@ -110,8 +115,10 @@ class IcgPreprocessingBandpass(Algorithm):
         ``icg`` is validated first (as for ECG), then ``sampling_rate_hz``, ``method`` and the minimum sampling
         rate. Empty input then returns an empty ``icg_clean_`` frame (as for ECG). An entirely NaN signal that is
         shorter than the minimum duration returns NaN of the same length and dtype instead of raising (missing data).
-        An entirely NaN signal that is long enough, partly NaN signals and all other long signals are filtered exactly
-        as before.
+        For ``savgol``, an entirely NaN signal of any length also returns NaN of the same dtype without filtering,
+        because recent NumPy/SciPy versions reject NaNs in the edge fit of ``savgol_filter``. An entirely NaN signal
+        that is long enough is otherwise (``butterworth``, ``elliptic``), partly NaN signals and all other long
+        signals are filtered exactly as before.
 
         """
         is_icg_raw_dataframe(icg)
@@ -135,7 +142,7 @@ class IcgPreprocessingBandpass(Algorithm):
         if len(icg) < min_samples:
             if icg.isna().all():
                 # Missing data, not a too-short signal: return NaN (input dtype kept) without filtering.
-                self.icg_clean_ = pd.DataFrame({"icg_der": icg.to_numpy(copy=True)}, index=icg.index)
+                self._set_all_nan_result(icg)
                 return self
             raise InsufficientSignalDurationError(
                 f"Signal has {len(icg)} samples at {rate:.10g} Hz, but ICG preprocessing with method '{self.method}' "
@@ -153,6 +160,11 @@ class IcgPreprocessingBandpass(Algorithm):
             )
             clean_signal = signal.sosfiltfilt(sos, icg)
         else:  # savgol (Savitzky-Golay filter, for high frequency noise?!)
+            if icg.isna().all():
+                # Newer NumPy/SciPy versions reject NaNs in the edge fit of savgol_filter; entirely missing data must
+                # not raise, so return NaN without filtering (dtype of the input is kept).
+                self._set_all_nan_result(icg)
+                return self
             clean_signal = signal.savgol_filter(icg, window_length=_SAVGOL_WINDOW_LENGTH, polyorder=3)
 
         self.icg_clean_ = pd.DataFrame(clean_signal, index=icg.index, columns=["icg_der"])

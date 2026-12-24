@@ -187,21 +187,19 @@ def test_icg_all_nan_gives_all_nan(method, n):
         pd.testing.assert_index_equal(out.index, icg_df.index)
         assert list(out.columns) == ["icg_der"]
         assert out["icg_der"].isna().all()
-        if n < 100:
-            assert out["icg_der"].dtype == dtype
-        else:
-            # long enough: filtered exactly as with a direct SciPy call (dtype and NaN bits included)
-            if method == "savgol":
-                exp = signal.savgol_filter(icg_df["icg_der"], window_length=61, polyorder=3)
-            else:
+        if n < 100 or method == "savgol":
+            assert out["icg_der"].dtype == dtype  # NaN returned without filtering keeps the input dtype
+        if n >= 100:
+            if method != "savgol":
+                # sosfiltfilt is NaN-safe on all supported versions; savgol_filter is not (see clean docstring)
                 sos = (
                     signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=100)
                     if method == "butterworth"
                     else signal.ellip(N=2, rp=1.0, rs=80.0, Wn=[0.75, 40], btype="bandpass", output="sos", fs=100)
                 )
                 exp = signal.sosfiltfilt(sos, icg_df["icg_der"])
-            assert out["icg_der"].to_numpy().dtype == exp.dtype
-            assert out["icg_der"].to_numpy().tobytes() == exp.tobytes()
+                assert out["icg_der"].to_numpy().dtype == exp.dtype
+                assert out["icg_der"].to_numpy().tobytes() == exp.tobytes()
 
 
 @pytest.mark.parametrize("method", ICG_METHODS)
