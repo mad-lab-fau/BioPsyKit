@@ -43,6 +43,11 @@ PYTHONPATH="$PWD/src" $MAIN/.venv/bin/python -m pytest tests/<path>
 PATH=$MAIN/.venv/bin:$PATH PYTHONPATH="$PWD/src" poe ci_check
 ```
 
+To execute notebooks from a worktree (e.g.,
+`$MAIN/.venv/bin/jupyter nbconvert --to notebook --execute --output-dir "$(mktemp -d)" <notebook>`), export
+`PYTHONPATH="$PWD/src"` in the same shell; otherwise the kernel imports the main checkout's sources. Never commit
+executed notebook outputs.
+
 Explicit uv commands can still create a `.venv` in a worktree. Use `UV_NO_SYNC=1` for version bumps (`poe version`
 calls `uv version`) and `uv add --no-sync` (or edit `pyproject.toml` and run `uv lock`) for dependency changes.
 
@@ -67,6 +72,7 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
 - Format and lint with ruff (`.ruff.toml`): line length 120, target Python 3.10. Do not add black, isort, flake8, or
   other formatters/linters.
 - NumPy-style docstrings for all public functions, classes, and methods (enforced by ruff's `D` rules).
+- Do not use RST tables in docstrings; the Sphinx build with `pydata_sphinx_theme` crashes on them. Use lists instead.
 - Use type hints for public APIs. Keep the existing module structure: private implementation modules are
   underscore-prefixed (`_module.py`) and the public API is exported from the package `__init__.py`.
 - Signal processing algorithms are tpcp algorithms derived from the base classes in `biopsykit.signals`
@@ -81,6 +87,8 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
   invalid input, e.g., infinite values, non-increasing times, or impossible parameter combinations.
 - Prefer pandas/NumPy vectorized code; use label-based indexing (`.loc`) instead of positional assumptions on
   DataFrame indices.
+- Folder loaders list files with `biopsykit.utils.file_handling._glob_files` instead of `Path.glob`, so macOS
+  AppleDouble files (`._*`) are skipped.
 
 ## Tests and data
 
@@ -91,6 +99,7 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
 - `biopsykit.example_data` reads from the repository's `example_data/` folder when running from a source checkout
   (including worktrees), so no network is needed there. For other installs it downloads each file from GitHub on first
   use and caches it in `~/.biopsykit_data` (no environment variable), so a first run needs network access.
+- Plotting tests use the non-interactive backend (`matplotlib.use("Agg")`) and close their figures.
 
 ## Changes and documentation
 
