@@ -27,7 +27,7 @@ class RPeakOutlierDetectionBerntson1990(BaseRPeakOutlierDetection):
         super().__init__()
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
-        self._assert_enough_rpeaks(rpeaks)
+        self._validate_inputs(rpeaks, sampling_rate_hz)
         # QD = Quartile Deviation = IQR / 2
         qd = iqr(rpeaks["rr_interval_ms"], nan_policy="omit") / 2.0
         # MAD = Minimal Artifact Difference

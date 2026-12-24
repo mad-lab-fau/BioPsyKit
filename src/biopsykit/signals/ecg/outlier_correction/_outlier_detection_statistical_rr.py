@@ -44,8 +44,7 @@ class RPeakOutlierDetectionRRIntervalStatistics(BaseRPeakOutlierDetection):
             )
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
-        self._assert_enough_rpeaks(rpeaks)
-        self._assert_params()
+        self._validate_inputs(rpeaks, sampling_rate_hz)
 
         # compute z-score of RR intervals
         rri = rpeaks["rr_interval_ms"]

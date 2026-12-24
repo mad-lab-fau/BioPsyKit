@@ -7,7 +7,8 @@ import pandas as pd
 from tpcp import Algorithm
 from typing_extensions import Self
 
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks, _validate_rpeak_columns
+from biopsykit.utils.exceptions import ValidationError
 
 __all__ = ["RPeakOutlierCorrection"]
 
@@ -75,6 +76,19 @@ class RPeakOutlierCorrection(Algorithm):
                 f"Invalid imputation type '{self.imputation_type}'. Valid options are: {self.IMPUTATION_TYPES}."
             )
 
+    @staticmethod
+    def _validate_detection_results(rpeaks: pd.DataFrame, results: pd.DataFrame | Sequence[pd.DataFrame]) -> None:
+        items = [results] if isinstance(results, pd.DataFrame) else results
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes)) or len(items) == 0:
+            raise ValidationError("'outlier_detection_results' must be a dataframe or a non-empty list of dataframes.")
+        for item in items:
+            if not isinstance(item, pd.DataFrame):
+                raise ValidationError(
+                    "'outlier_detection_results' must be a dataframe or a non-empty list of dataframes."
+                )
+            if not item.index.equals(rpeaks.index):
+                raise ValidationError("'outlier_detection_results' must have the same index as 'rpeaks'.")
+
     def correct_outlier(
         self,
         *,
@@ -93,9 +107,31 @@ class RPeakOutlierCorrection(Algorithm):
         outlier_detection_results : list of :class:`~pandas.DataFrame`
             The results of the outlier detection algorithms.
 
+        Returns
+        -------
+        Self
+            The instance with ``ecg_processed_`` and ``points_`` set.
+
+        Raises
+        ------
+        ValidationError
+            If ``ecg`` is not a dataframe, ``rpeaks`` is not a valid R-peak result dataframe (columns
+            ``r_peak_time``, ``r_peak_sample``, ``rr_interval_ms``, and ``r_peak_quality``; unique index), or
+            ``outlier_detection_results`` are not dataframes with the index of ``rpeaks``.
+        InsufficientRPeaksError
+            If there are fewer than 3 R-peaks (before or after outlier removal).
+        ValueError
+            If ``imputation_type`` is invalid.
+
         """
+        if not isinstance(ecg, pd.DataFrame):
+            raise ValidationError("The ECG data must be a dataframe.")
+        _validate_rpeak_columns(rpeaks, ("r_peak_sample", "rr_interval_ms", "r_peak_quality"), unique_index=True)
+        if "r_peak_time" not in rpeaks.columns:
+            raise ValidationError("The R-peak data are missing the required column 'r_peak_time'.")
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
         self._check_imputation_type_valid()
+        self._validate_detection_results(rpeaks, outlier_detection_results)
         imputation_params = self.imputation_params if self.imputation_params is not None else {}
         rpeaks = rpeaks.copy()
         # get the last sample because it will get lost when computing the RR interval

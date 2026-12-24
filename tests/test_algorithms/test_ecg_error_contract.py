@@ -232,3 +232,270 @@ def test_extractor_backend_failure_on_valid_input_is_never_swallowed(mode, examp
         _extract(mode, _crop(ecg, 1.5, fs), fs, method="manikandan2012")
     assert isinstance(err.value.__cause__, ValueError)
     assert not isinstance(err.value, (InsufficientRPeaksError,))
+
+
+# --- standalone steps: sampling rate, schema, parameters -----------------------------------------------------------
+
+from biopsykit.signals.ecg.hrv_extraction import HrvExtraction  # noqa: E402
+from biopsykit.signals.ecg.outlier_correction import (  # noqa: E402
+    RPeakOutlierCorrection,
+    RPeakOutlierCorrectionHrvLipponen2019,
+    RPeakOutlierDetectionBerntson1990,
+    RPeakOutlierDetectionChain,
+    RPeakOutlierDetectionCorrelation,
+    RPeakOutlierDetectionPhysiological,
+    RPeakOutlierDetectionQuality,
+    RPeakOutlierDetectionRRDiffIntervalStatistics,
+    RPeakOutlierDetectionRRIntervalStatistics,
+)
+
+
+@pytest.fixture(scope="module")
+def extracted(example_clean):
+    ecg, fs = example_clean
+    algo = RPeakExtractionNeurokit(handle_missing_events="raise").extract(ecg=_crop(ecg, 60, fs), sampling_rate_hz=fs)
+    return algo.ecg_processed_, algo.points_, fs
+
+
+def _detector_chain():
+    return RPeakOutlierDetectionChain(
+        detectors=[("berntson", RPeakOutlierDetectionBerntson1990()), ("quality", RPeakOutlierDetectionQuality())]
+    )
+
+
+DETECTORS = [
+    RPeakOutlierDetectionBerntson1990,
+    RPeakOutlierDetectionPhysiological,
+    RPeakOutlierDetectionRRIntervalStatistics,
+    RPeakOutlierDetectionRRDiffIntervalStatistics,
+    RPeakOutlierDetectionQuality,
+    RPeakOutlierDetectionCorrelation,
+    _detector_chain,
+]
+
+
+def _run_detector(factory, ecg, rpeaks, fs):
+    return factory().detect_outlier(ecg=ecg, rpeaks=rpeaks, sampling_rate_hz=fs)
+
+
+def _run_correction(ecg, rpeaks, fs, **kwargs):  # noqa: ARG001
+    mask = pd.DataFrame({"is_outlier": False}, index=rpeaks.index) if isinstance(rpeaks, pd.DataFrame) else None
+    return RPeakOutlierCorrection(**kwargs).correct_outlier(ecg=ecg, rpeaks=rpeaks, outlier_detection_results=mask)
+
+
+def _run_lipponen(ecg, rpeaks, fs):  # noqa: ARG001
+    return RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=rpeaks, sampling_rate_hz=fs)
+
+
+def _run_hrv(ecg, rpeaks, fs, hrv_types="time"):  # noqa: ARG001
+    return HrvExtraction(hrv_types=hrv_types).extract(rpeaks=rpeaks, sampling_rate_hz=fs)
+
+
+# every R-peak consumer: (id, runner(ecg, rpeaks, fs), takes_sampling_rate)
+CONSUMERS = [
+    (f"{getattr(f, '__name__', 'chain')}", lambda e, r, fs, f=f: _run_detector(f, e, r, fs), True) for f in DETECTORS
+]
+CONSUMERS += [
+    ("RPeakOutlierCorrection", _run_correction, False),
+    ("Lipponen", _run_lipponen, True),
+    ("HrvExtraction", _run_hrv, True),
+]
+CONSUMER_IDS = [c[0] for c in CONSUMERS]
+
+
+@pytest.mark.parametrize(("name", "run", "takes_fs"), CONSUMERS, ids=CONSUMER_IDS)
+def test_consumers_accept_valid_input(name, run, takes_fs, extracted):
+    ecg, rpeaks, fs = extracted
+    run(ecg, rpeaks, fs)
+
+
+@pytest.mark.parametrize(("name", "run", "takes_fs"), CONSUMERS, ids=CONSUMER_IDS)
+@pytest.mark.parametrize("fs", [np.nan, np.inf, 0, -1, True, "256", None])
+def test_consumers_validate_sampling_rate(name, run, takes_fs, fs, extracted):
+    if not takes_fs:
+        pytest.skip("takes no sampling rate")
+    ecg, rpeaks, _ = extracted
+    with pytest.raises(EcgProcessingError) as err:
+        run(ecg, rpeaks, fs)
+    assert isinstance(err.value, ValueError)
+
+
+@pytest.mark.parametrize(("name", "run", "takes_fs"), CONSUMERS, ids=CONSUMER_IDS)
+@pytest.mark.parametrize("kind", ["ndarray", "list", "none", "series", "empty_frame", "string_samples"])
+def test_consumers_validate_rpeak_schema(name, run, takes_fs, kind, extracted):
+    ecg, rpeaks, fs = extracted
+    if kind == "empty_frame" and name == "_detector_chain":
+        pytest.skip("the chain only checks the type; with zero rows its children are not reached")
+    bad = {
+        "ndarray": rpeaks["r_peak_sample"].to_numpy(),
+        "list": [1, 2, 3, 4],
+        "none": None,
+        "series": rpeaks["r_peak_sample"],
+        "empty_frame": pd.DataFrame(),
+        "string_samples": rpeaks.assign(**{c: rpeaks[c].astype(str) for c in rpeaks.columns}),
+    }[kind]
+    with pytest.raises(ValidationError) as err:
+        run(ecg, bad, fs)
+    assert isinstance(err.value, ValueError)
+
+
+@pytest.mark.parametrize("name", ["RPeakOutlierCorrection", "Lipponen", "HrvExtraction"])
+def test_non_detector_consumers_reject_missing_required_columns(name, extracted):
+    ecg, rpeaks, fs = extracted
+    run = {"RPeakOutlierCorrection": _run_correction, "Lipponen": _run_lipponen, "HrvExtraction": _run_hrv}[name]
+    with pytest.raises(ValidationError):
+        run(ecg, rpeaks.drop(columns=["r_peak_sample"]), fs)
+    if name != "HrvExtraction":
+        with pytest.raises(ValidationError):
+            run(ecg, rpeaks.drop(columns=["rr_interval_ms"]), fs)
+
+
+@pytest.mark.parametrize(
+    ("factory", "column"),
+    [
+        (RPeakOutlierDetectionBerntson1990, "rr_interval_ms"),
+        (RPeakOutlierDetectionPhysiological, "rr_interval_ms"),
+        (RPeakOutlierDetectionRRIntervalStatistics, "rr_interval_ms"),
+        (RPeakOutlierDetectionRRDiffIntervalStatistics, "rr_interval_ms"),
+        (RPeakOutlierDetectionQuality, "r_peak_quality"),
+        (RPeakOutlierDetectionCorrelation, "r_peak_sample"),
+        (_detector_chain, "rr_interval_ms"),
+    ],
+)
+def test_detectors_reject_missing_used_column(factory, column, extracted):
+    ecg, rpeaks, fs = extracted
+    with pytest.raises(ValidationError):
+        _run_detector(factory, ecg, rpeaks.drop(columns=[column]), fs)
+
+
+@pytest.mark.parametrize("factory", DETECTORS, ids=[getattr(f, "__name__", "chain") for f in DETECTORS])
+def test_detectors_reject_duplicate_index_with_validation_error(factory, extracted):
+    ecg, rpeaks, fs = extracted
+    dup = rpeaks.copy()
+    dup.index = [0, *dup.index[1:-1], 0] if len(dup) > 2 else dup.index
+    with pytest.raises(ValidationError, match="unique"):
+        _run_detector(factory, ecg, dup, fs)
+
+
+def test_correction_rejects_duplicate_index_and_bad_results(extracted):
+    ecg, rpeaks, fs = extracted
+    dup = rpeaks.copy()
+    dup.index = [0, *dup.index[1:-1], 0]
+    with pytest.raises(ValidationError, match="unique"):
+        _run_correction(ecg, dup, fs)
+    mask = pd.DataFrame({"is_outlier": False}, index=rpeaks.index)
+    for bad in ([], "x", [mask.iloc[:-1]], [mask.to_numpy()], mask.reset_index(drop=True).set_axis(rpeaks.index + 1)):
+        with pytest.raises(ValidationError):
+            RPeakOutlierCorrection().correct_outlier(ecg=ecg, rpeaks=rpeaks, outlier_detection_results=bad)
+    with pytest.raises(ValidationError):
+        RPeakOutlierCorrection().correct_outlier(ecg=None, rpeaks=rpeaks, outlier_detection_results=mask)
+
+
+def test_correlation_validates_ecg(extracted):
+    _, rpeaks, fs = extracted
+    for bad in (None, np.zeros(10), pd.DataFrame({"x": [1.0]})):
+        with pytest.raises(ValidationError):
+            RPeakOutlierDetectionCorrelation().detect_outlier(ecg=bad, rpeaks=rpeaks, sampling_rate_hz=fs)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: RPeakOutlierDetectionCorrelation(correlation_threshold=2),
+        lambda: RPeakOutlierDetectionQuality(quality_threshold=-1),
+        lambda: RPeakOutlierDetectionPhysiological(hr_thresholds=(200, 45)),
+        lambda: RPeakOutlierDetectionRRIntervalStatistics(rr_statistics_threshold=-1),
+        lambda: RPeakOutlierDetectionRRDiffIntervalStatistics(rr_diff_statistics_threshold=-1),
+        lambda: RPeakOutlierDetectionChain(detectors=[("p", RPeakOutlierDetectionPhysiological(hr_thresholds=(1, 0)))]),
+    ],
+)
+def test_detectors_invalid_parameter_raises_value_error_before_processing(factory, extracted):
+    ecg, rpeaks, fs = extracted
+    with pytest.raises(ValueError, match="must|threshold"):
+        factory().detect_outlier(ecg=ecg, rpeaks=rpeaks, sampling_rate_hz=fs)
+    # checked before anything else, also for otherwise invalid input
+    with pytest.raises(ValueError, match="must|threshold"):
+        factory().detect_outlier(ecg=ecg, rpeaks=rpeaks.iloc[:0], sampling_rate_hz=fs)
+
+
+def test_correction_invalid_imputation_type_raises_value_error(extracted):
+    ecg, rpeaks, fs = extracted
+    with pytest.raises(ValueError, match="imputation type"):
+        _run_correction(ecg, rpeaks, fs, imputation_type="foo")
+
+
+@pytest.mark.parametrize("hrv_types", ["foo", "hrv_foo", ["time", "foo"], 42, None, [], [1], ["time", None]])
+def test_hrv_extraction_invalid_hrv_types_raise_value_error(hrv_types, extracted):
+    _, rpeaks, fs = extracted
+    with pytest.raises(ValueError, match="hrv_type"):
+        _run_hrv(None, rpeaks, fs, hrv_types=hrv_types)
+
+
+# --- standalone steps: too few R-peaks / missing values ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("name", "run", "takes_fs"), CONSUMERS, ids=CONSUMER_IDS)
+def test_consumers_raise_insufficient_rpeaks_for_empty_input(name, run, takes_fs, extracted):
+    ecg, rpeaks, fs = extracted
+    with pytest.raises(InsufficientRPeaksError) as err:
+        run(ecg, rpeaks.iloc[:0], fs) if name != "chain" else _run_detector(_detector_chain, ecg, rpeaks.iloc[:0], fs)
+    assert isinstance(err.value, EcgProcessingError)
+    assert isinstance(err.value, ValueError)
+
+
+def test_quality_detector_does_not_flag_nan_quality_and_warns_once_with_count(extracted):
+    ecg, rpeaks, fs = extracted
+    rp = rpeaks.copy()
+    rp["r_peak_quality"] = 1.0
+    rp.iloc[[0, 3, 5], rp.columns.get_loc("r_peak_quality")] = np.nan
+    rp.iloc[2, rp.columns.get_loc("r_peak_quality")] = 0.0  # a real outlier
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        mask = RPeakOutlierDetectionQuality().detect_outlier(ecg=ecg, rpeaks=rp, sampling_rate_hz=fs).points_
+    assert len(caught) == 1
+    assert f"3 of {len(rp)} beats" in str(caught[0].message)
+    assert mask["is_outlier"].dtype == bool
+    assert mask["is_outlier"].iloc[[0, 3, 5]].eq(False).all()
+    assert mask["is_outlier"].iloc[2]
+    assert mask["is_outlier"].sum() == 1
+    # nullable dtype (pipeline output after correction) gives the same boolean mask
+    mask_nullable = (
+        RPeakOutlierDetectionQuality()
+        .detect_outlier(ecg=ecg, rpeaks=rp.astype({"r_peak_quality": "Float64"}), sampling_rate_hz=fs)
+        .points_
+    )
+    pd.testing.assert_frame_equal(mask, mask_nullable)
+
+
+def test_quality_detector_does_not_warn_without_missing_quality(extracted):
+    ecg, rpeaks, fs = extracted
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        RPeakOutlierDetectionQuality().detect_outlier(ecg=ecg, rpeaks=rpeaks, sampling_rate_hz=fs)
+
+
+def test_hrv_extraction_nan_rpeaks_give_nan_row_with_all_columns(extracted):
+    _, rpeaks, fs = extracted
+    clean = _run_hrv(None, rpeaks, fs, hrv_types="all").hrv_extracted_
+    nan_peaks = rpeaks.astype({"r_peak_sample": float})
+    nan_peaks.iloc[5, nan_peaks.columns.get_loc("r_peak_sample")] = np.nan
+    result = HrvExtraction(hrv_types="time").extract(rpeaks=nan_peaks, sampling_rate_hz=fs).hrv_extracted_
+    assert len(result) == 1
+    assert result.isna().all(axis=None)
+    assert set(result.columns) <= set(clean.columns)
+    # other recordings are unchanged
+    pd.testing.assert_frame_equal(
+        HrvExtraction(hrv_types="time").extract(rpeaks=rpeaks, sampling_rate_hz=fs).hrv_extracted_,
+        HrvExtraction(hrv_types="time").extract(rpeaks=rpeaks.copy(), sampling_rate_hz=fs).hrv_extracted_,
+    )
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf])
+def test_hrv_extraction_infinite_rpeaks_raise_value_error(bad, extracted):
+    _, rpeaks, fs = extracted
+    inf_peaks = rpeaks.astype({"r_peak_sample": float})
+    inf_peaks.iloc[5, inf_peaks.columns.get_loc("r_peak_sample")] = bad
+    with pytest.raises(ValueError, match="infinite"):
+        HrvExtraction().extract(rpeaks=inf_peaks, sampling_rate_hz=fs)
+    with pytest.raises(ValueError, match="increasing"):
+        HrvExtraction().extract(rpeaks=rpeaks.iloc[::-1], sampling_rate_hz=fs)

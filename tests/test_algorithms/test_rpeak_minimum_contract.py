@@ -150,7 +150,8 @@ def test_hrv_extraction_raises_below_minimum(hrv_types, minimum, extracted):
 
 def test_hrv_extraction_keeps_type_validation_first(extracted):
     _, peaks = extracted
-    with pytest.raises(TypeError, match="Invalid hrv_type"):
+    # re-pinned: TypeError -> ValueError
+    with pytest.raises(ValueError, match="Invalid hrv_type"):
         HrvExtraction(hrv_types="bogus").extract(rpeaks=peaks.iloc[:0], sampling_rate_hz=FS)
 
 

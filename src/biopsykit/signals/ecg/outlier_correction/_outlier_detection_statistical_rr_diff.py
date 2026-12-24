@@ -5,7 +5,6 @@ import pandas as pd
 from typing_extensions import Self
 
 from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
-from biopsykit.utils.exceptions import ValidationError
 
 __all__ = ["RPeakOutlierDetectionRRDiffIntervalStatistics"]
 
@@ -46,10 +45,7 @@ class RPeakOutlierDetectionRRDiffIntervalStatistics(BaseRPeakOutlierDetection):
             )
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
-        self._assert_enough_rpeaks(rpeaks)
-        self._assert_params()
-        if not rpeaks.index.is_unique:
-            raise ValidationError("R-peak heartbeat IDs must be unique.")
+        self._validate_inputs(rpeaks, sampling_rate_hz)
 
         # compute z-score of RR intervals
         rri_diff = np.ediff1d(rpeaks["rr_interval_ms"], to_end=0)

@@ -46,8 +46,7 @@ class RPeakOutlierDetectionPhysiological(BaseRPeakOutlierDetection):
             raise ValueError(f"The elements of hr_thresholds must be positive integers. Got {self.hr_thresholds}.")
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
-        self._assert_enough_rpeaks(rpeaks)
-        self._assert_params()
+        self._validate_inputs(rpeaks, sampling_rate_hz)
 
         outlier = (rpeaks["rr_interval_ms"] / 1000 > (60 / self.hr_thresholds[0])) | (
             (rpeaks["rr_interval_ms"] / 1000) < (60 / self.hr_thresholds[1])

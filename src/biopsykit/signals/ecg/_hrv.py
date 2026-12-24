@@ -4,18 +4,17 @@ The helpers wire R-peak correction and HRV extraction in the same way as
 :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` and are used by the protocol classes and the HRV plots.
 """
 
-import warnings
-from functools import lru_cache
 from typing import Literal
 
-import numpy as np
 import pandas as pd
 
-from biopsykit.signals.ecg._rpeak_validation import _validate_sampling_rate_hz
+from biopsykit.signals.ecg._rpeak_validation import (
+    _check_rpeak_values,
+    _validate_rpeaks_schema,
+    _validate_sampling_rate_hz,
+)
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
-from biopsykit.utils.dtypes import is_r_peak_result_dataframe
-from biopsykit.utils.exceptions import ValidationError
 
 __all__ = ["HRV_ALGO_DEFAULT", "compute_hrv_from_rpeaks", "correct_rpeaks_for_hrv", "resolve_hrv_algos"]
 
@@ -71,58 +70,14 @@ def _check_rpeaks(rpeaks: pd.DataFrame, require_rr_interval: bool) -> bool:
 
     Raises
     ------
+    ValidationError
+        If the structure is invalid (including complex values). ``ValidationError`` is a ``ValueError``.
     ValueError
-        If the structure is invalid (including complex values), values are infinite, RR intervals are not positive,
-        or R-peak samples are not strictly increasing.
+        If values are infinite, RR intervals are not positive, or R-peak samples are not strictly increasing.
 
     """
-    try:
-        is_r_peak_result_dataframe(rpeaks, require_rr_interval=require_rr_interval)
-    except ValidationError as e:
-        raise ValueError(str(e)) from e
-    columns = ["r_peak_sample", "rr_interval_ms"] if require_rr_interval else ["r_peak_sample"]
-    values = rpeaks[columns].to_numpy(dtype=float, na_value=np.nan)
-    if np.isinf(values).any():
-        raise ValueError("R-peak data must not contain infinite values.")
-    if require_rr_interval:
-        rr_valid = values[~np.isnan(values[:, 1]), 1]
-        if (rr_valid <= 0).any():
-            raise ValueError("'rr_interval_ms' must be positive.")
-    has_missing = bool(np.isnan(values).any())
-    if not has_missing and (np.diff(values[:, 0]) <= 0).any():
-        raise ValueError("'r_peak_sample' must be strictly increasing.")
-    return has_missing
-
-
-_SCHEMA_REFERENCE_RATE_HZ = 1000
-
-
-@lru_cache(maxsize=32)
-def _hrv_column_schema(hrv_types: tuple[str, ...]) -> tuple[str, ...]:
-    """Return the output columns of ``HrvExtraction`` for the given HRV types.
-
-    The columns are derived by running the extraction on a deterministic, regular reference series of R-peaks.
-    The column set does not depend on the sampling rate, so the reference series always uses 1000 Hz (and thus also
-    works for the user's very low sampling rates). Some nonlinear columns depend on the recording length, so the
-    schema reflects a recording of about 8 minutes. NeuroKit offers no static list of the columns, and other phases
-    of the same call may not exist (e.g., a single subject with one missing phase), hence the reference series.
-    Columns that exist for other (longer or shorter) recordings are aligned by ``pandas.concat`` and are NaN where a
-    recording does not provide them.
-    """
-    fs = _SCHEMA_REFERENCE_RATE_HZ
-    rng = np.random.default_rng(0)
-    rr_samples = np.round(fs * (0.8 + 0.05 * rng.standard_normal(600))).astype(int)
-    reference = pd.DataFrame({"r_peak_sample": np.cumsum(rr_samples)})
-    extraction = HrvExtraction(hrv_types=list(hrv_types))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        extraction.extract(rpeaks=reference, sampling_rate_hz=fs)
-    return tuple(extraction.hrv_extracted_.columns)
-
-
-def _nan_hrv(extraction: HrvExtraction) -> pd.DataFrame:
-    columns = _hrv_column_schema(tuple(extraction._sanitize_hrv_types()))
-    return pd.DataFrame(np.nan, index=pd.RangeIndex(1), columns=list(columns))
+    _validate_rpeaks_schema(rpeaks, require_rr_interval=require_rr_interval)
+    return _check_rpeak_values(rpeaks, require_rr_interval)
 
 
 def correct_rpeaks_for_hrv(
@@ -209,7 +164,7 @@ def compute_hrv_from_rpeaks(
     if has_missing or len(rpeaks) == 0:
         # unavailable recording (no R-peaks at all) or missing values: NaN for every HRV parameter. Non-empty
         # recordings with too few R-peaks are invalid input and raise InsufficientRPeaksError below.
-        return _nan_hrv(extraction)
+        return extraction._nan_result()
     rpeaks_hrv = _apply_correction(rpeaks, sampling_rate_hz, correction)
     extraction.extract(rpeaks=rpeaks_hrv, sampling_rate_hz=sampling_rate_hz)
     return extraction.hrv_extracted_.copy(deep=True)

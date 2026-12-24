@@ -4,7 +4,10 @@ import neurokit2 as nk
 import pandas as pd
 from typing_extensions import Self
 
-from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
+from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import (
+    BaseRPeakOutlierDetection,
+    _validate_ecg_column,
+)
 
 __all__ = ["RPeakOutlierDetectionCorrelation"]
 
@@ -46,8 +49,9 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
             )
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:
-        self._assert_enough_rpeaks(rpeaks)
-        self._assert_params()
+        self._validate_inputs(rpeaks, sampling_rate_hz, ("r_peak_sample",))
+
+        _validate_ecg_column(ecg)
 
         # signal outlier
         # segment individual heart beats

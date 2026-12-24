@@ -3,7 +3,12 @@ from typing import ClassVar
 import pandas as pd
 from tpcp import Algorithm
 
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+from biopsykit.signals.ecg._rpeak_validation import (
+    _assert_min_rpeaks,
+    _validate_rpeak_columns,
+    _validate_sampling_rate_hz,
+)
+from biopsykit.utils.exceptions import ValidationError
 
 
 class BaseRPeakOutlierDetection(Algorithm):
@@ -35,6 +40,34 @@ class BaseRPeakOutlierDetection(Algorithm):
     def _assert_enough_rpeaks(self, rpeaks: pd.DataFrame) -> None:
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
 
+    def _assert_params(self) -> None:
+        """Raise ``ValueError`` for invalid parameters. Subclasses with parameters override this."""
+
+    def _validate_inputs(
+        self,
+        rpeaks: pd.DataFrame,
+        sampling_rate_hz: float,
+        columns: tuple[str, ...] = ("rr_interval_ms",),
+    ) -> None:
+        """Validate parameters, sampling rate, the used R-peak columns (incl. unique index), and the R-peak count.
+
+        Raises
+        ------
+        ValueError
+            If a parameter of the detector is invalid.
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValidationError
+            If ``rpeaks`` is not a dataframe with the columns the detector uses, or its index is not unique.
+        InsufficientRPeaksError
+            If there are fewer R-peaks than the detector requires.
+
+        """
+        self._assert_params()
+        _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
+        _validate_rpeak_columns(rpeaks, columns, unique_index=True)
+        self._assert_enough_rpeaks(rpeaks)
+
     def detect_outlier(
         self,
         *,
@@ -43,3 +76,9 @@ class BaseRPeakOutlierDetection(Algorithm):
         sampling_rate_hz: float,
     ):
         raise NotImplementedError("Method 'detect_outlier' must be implemented in a subclass!")
+
+
+def _validate_ecg_column(ecg: object) -> None:
+    """Raise :class:`~biopsykit.utils.exceptions.ValidationError` if ``ecg`` is not a dataframe with column ``ecg``."""
+    if not isinstance(ecg, pd.DataFrame) or "ecg" not in ecg.columns:
+        raise ValidationError("The ECG data must be a dataframe with the column 'ecg'.")
