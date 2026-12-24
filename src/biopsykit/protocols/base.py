@@ -14,6 +14,7 @@ import biopsykit.protocols.plotting as plot
 from biopsykit.io import write_pandas_dict_excel
 from biopsykit.protocols._utils import _check_sample_times_match, _get_sample_times, _split_rpeak_dict_into_subphases
 from biopsykit.signals.ecg._hrv import compute_hrv_from_rpeaks, resolve_hrv_algos
+from biopsykit.signals.ecg._rpeak_validation import _validate_sampling_rate_hz
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dtype
@@ -649,6 +650,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         if params is None:
             params = {}
+        sampling_rate_hz = _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
         correction, extraction = resolve_hrv_algos(hrv_r_peak_correction_algo, hrv_extraction_algo)
 
         if select_phases:
@@ -657,7 +659,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         if split_into_subphases:
             param = params.get("split_into_subphases")
-            data_dict = _split_rpeak_dict_into_subphases(data_dict, param)
+            data_dict = _split_rpeak_dict_into_subphases(data_dict, param, sampling_rate_hz)
 
         hrv_result = self._compute_hrv_dict(data_dict, sampling_rate_hz, correction, extraction, dict_levels)
         # drop most inner level (comes from neurokit's hrv function and is not needed)
