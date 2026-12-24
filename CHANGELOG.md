@@ -18,14 +18,17 @@
 
 ### Breaking changes
 
-- `biopsykit.io.psg`: `PSGDataset.load_data` (and therefore `load_data_folder` and `from_edf_file`) now raises the
-  documented `ValueError` when a requested datastream is not a channel of the EDF file (#109). The message names the
-  missing datastreams and lists the available ones. Before, the error was caught, the available channels were printed,
-  and a partial result with only the found datastreams was returned. Code that requested absent channels now fails
-  instead of silently getting fewer datastreams. Datastreams are matched by exact channel name: other MNE `pick`
-  selectors, which before silently loaded only the first matching channel (channel types such as `"eeg"`, `"data"` or
-  `"all"`, and integer channel positions such as `0`), now raise as well. Results for available datastreams are
-  unchanged.
+- `biopsykit.io.psg`: `PSGDataset.load_data` (and therefore `load_data_folder` and `from_edf_file`) selects
+  datastreams by substring, like `pandas.DataFrame.filter(like=...)`, and raises the documented `ValueError` when a
+  requested datastream matches no channel of the EDF file (#109). Each entry of `datastreams` selects all channels
+  whose name contains it (case-sensitive), e.g. `"EEG"` loads `"EEG Fpz"` and `"EEG Cz"`; exact channel names keep
+  working. The error message names the unmatched datastreams and lists the available ones. Before, the error was
+  caught, the available channels were printed, and a partial result with only the found datastreams was returned, and
+  MNE `pick` selectors loaded only the *first* matching channel under the requested key (e.g. channel types such as
+  `"eeg"`, `"data"`/`"all"`, or integer positions such as `0`). Now, a requested datastream that matches no channel
+  name raises instead of silently giving fewer datastreams, a substring loads all matching channels under their
+  channel names, an empty `datastreams` list raises `ValueError` (pass `None` to load all), and non-string entries
+  raise `ValueError`. Values of loaded channels are unchanged.
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin

@@ -79,9 +79,10 @@ class PSGDataset:
         ----------
         path : :class:`pathlib.Path` or str
             Path to the .edf file
-        datastreams : Optional[Sequence], optional
-            List of datastreams (exact EDF channel names) to load, by default None. If None, all datastreams are
-            loaded.
+        datastreams : str or Sequence of str, optional
+            Datastreams to load, by default None. Each entry selects all EDF channels whose name contains it
+            (case-sensitive, like :meth:`pandas.DataFrame.filter` with ``like``), e.g. ``"EEG"`` selects ``"EEG Fpz"``
+            and ``"EEG Cz"``. If None, all datastreams are loaded.
         tz : Optional[str], optional
             Timezone of the recording, by default "Europe/Berlin".
         edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
@@ -104,8 +105,8 @@ class PSGDataset:
         ------
         ValueError
             If the EDF header clock is ambiguous or nonexistent in the recording timezone and the
-            matching ``edf_clock_*`` option is "raise", if an option has an unsupported value, or if any requested
-            datastream is not a channel of the .edf file.
+            matching ``edf_clock_*`` option is "raise", if an option has an unsupported value, if ``datastreams`` is
+            empty, or if a requested datastream matches no channel of the .edf file.
 
         """
         cls._validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent)
@@ -219,8 +220,10 @@ class PSGDataset:
         ----------
         folder_path : :class:`pathlib.Path` or str
             path to the folder containing the .edf file
-        datastreams: lst, optional
-            list of datastreams (exact EDF channel names) to load. If None, all datastreams are loaded
+        datastreams : str or Sequence of str, optional
+            Datastreams to load, by default None. Each entry selects all EDF channels whose name contains it
+            (case-sensitive, like :meth:`pandas.DataFrame.filter` with ``like``), e.g. ``"EEG"`` selects ``"EEG Fpz"``
+            and ``"EEG Cz"``. If None, all datastreams are loaded.
         tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
         edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
@@ -244,8 +247,8 @@ class PSGDataset:
         Raises
         ------
         FileNotFoundError: if no .edf file is found in the folder
-        ValueError: if more than one .edf file is found in the folder or if any requested datastream is not a
-            channel of the .edf file
+        ValueError: if more than one .edf file is found in the folder, if ``datastreams`` is empty, or if a
+            requested datastream matches no channel of the .edf file
 
         """
         cls._validate_edf_clock_options(edf_clock_ambiguous, edf_clock_nonexistent)
@@ -287,8 +290,10 @@ class PSGDataset:
         ----------
         path : :class:`pathlib.Path` or str
             path to the .edf file
-        datastreams: lst, optional
-            list of datastreams (exact EDF channel names) to load. If None, all datastreams are loaded
+        datastreams : str or Sequence of str, optional
+            Datastreams to load, by default None. Each entry selects all EDF channels whose name contains it
+            (case-sensitive, like :meth:`pandas.DataFrame.filter` with ``like``), e.g. ``"EEG"`` selects ``"EEG Fpz"``
+            and ``"EEG Cz"``. If None, all datastreams are loaded.
         tz: str, optional
             timezone of the recording. If None, the timezone is set to UTC
         edf_clock_ambiguous : {"raise", "dst", "standard"}, optional
@@ -312,8 +317,9 @@ class PSGDataset:
         Raises
         ------
         ValueError
-            If any requested datastream is not a channel name of the .edf file. The message names the missing
-            datastreams and lists the available ones; no partial result is returned.
+            If ``datastreams`` is empty or contains a non-string entry, or if a requested datastream matches no
+            channel of the .edf file. The message names the unmatched datastreams and lists the available ones; no
+            partial result is returned.
 
         """
         # load raw data
@@ -323,26 +329,39 @@ class PSGDataset:
         time_idx, _, start_time = cls._create_dt_index(data_psg.info["meas_date"], times_array=data_psg.times)
 
         # select datastreams to extract
-        if datastreams is None:
-            datastreams = data_psg.ch_names
-        if isinstance(datastreams, str):
-            datastreams = [datastreams]
-        datastreams = list(datastreams)
-
-        # validate the full selection before extracting anything (exact channel names only)
-        missing = list(dict.fromkeys(ds for ds in datastreams if ds not in data_psg.ch_names))
-        if missing:
-            raise ValueError(
-                f"Datastreams {missing} not found in {Path(path).name}. Available datastreams: {data_psg.ch_names}."
-            )
+        channels = cls._select_channels(data_psg.ch_names, datastreams, Path(path).name)
 
         # save extracted datastreams in dict
         result_dict = {}
-        for datastream in datastreams:
+        for datastream in channels:
             psg_datastream = data_psg.copy().pick([datastream]).get_data()[0, :]
             result_dict[datastream] = pd.DataFrame(psg_datastream, index=time_idx, columns=[datastream])
 
         return result_dict, fs, start_time
+
+    @staticmethod
+    def _select_channels(ch_names: Sequence[str], datastreams: str | Sequence[str] | None, file_name: str) -> list[str]:
+        """Select all channels whose name contains one of the requested datastreams (like ``DataFrame.filter``)."""
+        if datastreams is None:
+            return list(ch_names)
+        if isinstance(datastreams, str):
+            datastreams = [datastreams]
+        datastreams = list(datastreams)
+        if len(datastreams) == 0:
+            raise ValueError("`datastreams` must not be empty. Pass None to load all datastreams.")
+        invalid = [ds for ds in datastreams if not isinstance(ds, str)]
+        if invalid:
+            raise ValueError(f"`datastreams` must be strings, got {invalid}.")
+
+        # validate the full selection before extracting anything
+        matches = {ds: [ch for ch in ch_names if ds in ch] for ds in dict.fromkeys(datastreams)}
+        missing = [ds for ds, chs in matches.items() if not chs]
+        if missing:
+            raise ValueError(
+                f"Datastreams {missing} not found in {file_name}. Available datastreams: {list(ch_names)}."
+            )
+        # requested order, channel order within each request, every channel once
+        return list(dict.fromkeys(ch for chs in matches.values() for ch in chs))
 
     @classmethod
     def load_data_raw(

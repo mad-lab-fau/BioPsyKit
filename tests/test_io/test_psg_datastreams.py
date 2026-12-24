@@ -1,4 +1,4 @@
-"""Requested PSG datastreams must be loaded completely or raise (#109)."""
+"""Requested PSG datastreams select channels by substring and are loaded completely or raise (#109)."""
 
 import re
 from datetime import datetime
@@ -9,15 +9,17 @@ import pytest
 
 from .test_psg_time_contract import _write_edf_plus
 
-CHANNELS = ["ECG", "EEG Fpz", "EMG"]
+CHANNELS = ["ECG", "EEG Fpz", "EEG Cz", "EMG"]
 
 
 @pytest.fixture
 def raw_psg(monkeypatch):
-    """Patch the EDF reader to return a three-channel recording (EEG/EMG/ECG types)."""
+    """Patch the EDF reader to return a four-channel recording (ECG/EEG/EEG/EMG types)."""
     mne = pytest.importorskip("mne")
-    data = np.arange(12, dtype=float).reshape(3, 4)
-    raw = mne.io.RawArray(data, mne.create_info(CHANNELS, sfreq=2, ch_types=["ecg", "eeg", "emg"]), verbose=False)
+    data = np.arange(16, dtype=float).reshape(4, 4)
+    raw = mne.io.RawArray(
+        data, mne.create_info(CHANNELS, sfreq=2, ch_types=["ecg", "eeg", "eeg", "emg"]), verbose=False
+    )
     raw.set_meas_date(pd.Timestamp("2026-01-01 12:00:00", tz="UTC").to_pydatetime())
     monkeypatch.setattr(mne.io, "read_raw_edf", lambda path: raw)
     return data
@@ -48,7 +50,17 @@ METHODS = ["load_data", "load_data_folder", "from_edf_file", "from_edf_file_fold
 @pytest.mark.parametrize("method", METHODS)
 @pytest.mark.parametrize(
     "datastreams, expected",
-    [(None, CHANNELS), (["EMG", "ECG"], ["EMG", "ECG"]), ("EEG Fpz", ["EEG Fpz"]), (("ECG",), ["ECG"])],
+    [
+        (None, CHANNELS),
+        (["EMG", "ECG"], ["EMG", "ECG"]),
+        ("EEG Fpz", ["EEG Fpz"]),
+        (("ECG",), ["ECG"]),
+        # substring selection like DataFrame.filter(like=...)
+        ("EEG", ["EEG Fpz", "EEG Cz"]),
+        (["EMG", "EEG"], ["EMG", "EEG Fpz", "EEG Cz"]),
+        (["EEG", "EEG Cz"], ["EEG Fpz", "EEG Cz"]),
+        ("E", CHANNELS),
+    ],
 )
 def test_available_datastreams_are_loaded_completely(raw_psg, tmp_path, method, datastreams, expected):
     data_dict = _load(method, tmp_path, datastreams)
@@ -66,7 +78,7 @@ def test_available_datastreams_are_loaded_completely(raw_psg, tmp_path, method, 
         (["absent", "ECG", "also absent"], ["absent", "also absent"]),
         (["absent"], ["absent"]),
         ("absent", ["absent"]),
-        # channel types and case variants are not channel names
+        # matching is case-sensitive
         (["eeg"], ["eeg"]),
         (["ecg", "EMG"], ["ecg"]),
     ],
@@ -98,3 +110,15 @@ def test_real_edf_missing_datastream_raises(tmp_path, folder):
 
     with pytest.raises(ValueError, match=re.escape("Datastreams ['EEG'] not found in recording.edf")):
         PSGDataset.from_edf_file(target, ["ECG", "EEG"])
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_empty_datastreams_raise(raw_psg, tmp_path, method):
+    with pytest.raises(ValueError, match="must not be empty"):
+        _load(method, tmp_path, [])
+
+
+@pytest.mark.parametrize("datastreams", [[0], ["ECG", 1]])
+def test_non_string_datastreams_raise(raw_psg, tmp_path, datastreams):
+    with pytest.raises(ValueError, match="must be strings"):
+        _load("load_data", tmp_path, datastreams)
