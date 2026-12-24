@@ -457,17 +457,29 @@ def merge_study_data_dict(
 
 def split_dict_into_subphases(
     data_dict: dict[str, Any],
-    subphases: dict[str, int],
+    subphases: dict[str, int | tuple[int, int]],
 ) -> dict[str, dict[str, Any]]:
     """Split dataframes in a nested dictionary into subphases.
 
     By further splitting a dataframe into subphases a new dictionary level is created. The new dictionary level
     then contains the subphases with their data.
 
+    Subphase boundaries are always *times in seconds*, never row positions. Each dataframe needs time information,
+    either as :class:`~pandas.DatetimeIndex` or as numeric index with time in seconds (e.g., the ``time`` index of
+    data resampled to 1 Hz by :func:`~biopsykit.utils.data_processing.resample_sec`). Otherwise, a ``ValueError``
+    is raised. Subphase boundaries are
+
+    * relative to the first timestamp for a :class:`~pandas.DatetimeIndex`, and
+    * relative to 0 for a numeric index, i.e., the index values are the seconds since the start of the phase.
+
+    Subphases are inclusive at both ends, i.e., a sample exactly on a boundary belongs to both adjacent subphases.
+    Samples with missing values (NaN) stay in their subphase. For the handling of missing and invalid times see
+    :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`.
+
     .. note::
         If the duration of the last subphase is unknown (e.g., because it has variable length) this can be
         indicated by setting the duration of this subphase to 0.
-        The duration of this subphase will then be inferred from the data.
+        The last subphase then lasts until (and includes) the last valid timestamp of the data.
 
     Parameters
     ----------
@@ -475,12 +487,17 @@ def split_dict_into_subphases(
         dictionary with an arbitrary number of outer level (e.g., conditions, phases, etc.) as keys and
         dataframes with data to be split into subphases as values
     subphases : dict
-        dictionary with subphase names (keys) and subphase durations (values) in seconds
+        dictionary with subphase names (keys) and subphase durations or start and end times (values) in seconds
 
     Returns
     -------
     dict
         dictionary where each dataframe in the dictionary is split into the subphases specified by ``subphases``
+
+    Raises
+    ------
+    ValueError
+        if a dataframe has no time information, or its times are not strictly increasing
 
     """
     result_dict = {}
@@ -490,26 +507,142 @@ def split_dict_into_subphases(
             # nested dictionary
             result_dict[key] = split_dict_into_subphases(value, subphases)
         else:
-            subphase_times = get_subphase_durations(value, subphases)
-            subphase_dict = {}
-            for subphase, times in zip(subphases.keys(), subphase_times, strict=False):
-                if isinstance(value.index, pd.DatetimeIndex):
-                    # slice the current subphase by dropping the preceding subphases
-                    mask_drop = value.index < value.index[0] + pd.Timedelta(seconds=times[0])
-                    value_cpy = value[~mask_drop]
-                    mask_keep = value_cpy.index <= value.index[0] + pd.Timedelta(seconds=times[1])
-                    value_cpy = value_cpy[mask_keep]
-                    subphase_dict[subphase] = value_cpy
-                else:
-                    subphase_dict[subphase] = value.iloc[times[0] : times[1]]
-            result_dict[key] = subphase_dict
+            result_dict[key] = split_dataframe_into_subphases(value, subphases)
     return result_dict
 
 
+def _is_open_ended(subphases: dict[str, Any]) -> bool:
+    """Check whether the last subphase has an unknown duration (duration 0)."""
+    last = list(subphases.values())[-1] if len(subphases) > 0 else None
+    return last is not None and np.ndim(last) == 0 and last == 0
+
+
+def _subphase_windows(subphases: dict[str, Any]) -> list[tuple[float, float | None]]:
+    """Compute (start, end) in seconds of each subphase. The end of an open-ended last subphase is ``None``."""
+    values = list(subphases.values())
+    if len(values) == 0:
+        return []
+    if np.ndim(values[0]) == 0:
+        # consecutive subphases, values are durations
+        ends = list(np.cumsum(values))
+        starts = [0, *ends[:-1]]
+        windows = list(zip(starts, ends, strict=True))
+        if _is_open_ended(subphases):
+            windows[-1] = (windows[-1][0], None)
+        return windows
+    return [(start, end) for start, end in values]
+
+
+def _get_time_values(data: pd.DataFrame | pd.Series, time_column: str | None = None) -> pd.Series:
+    """Get time of each sample (datetime or numeric seconds) as Series aligned positionally with ``data``."""
+    if time_column is not None:
+        if time_column not in data.columns:
+            raise ValueError(f"Splitting into subphases requires the time column '{time_column}'.")
+        times = data[time_column]
+        valid_dtype = pd.api.types.is_datetime64_any_dtype(times) or pd.api.types.is_numeric_dtype(times)
+        if not valid_dtype or pd.api.types.is_bool_dtype(times):
+            raise ValueError(f"Time column '{time_column}' must be datetime or numeric (seconds).")
+        return pd.Series(times.to_numpy(), index=range(len(times)))
+    index = data.index
+    if isinstance(index, pd.DatetimeIndex) or (
+        pd.api.types.is_numeric_dtype(index) and not isinstance(index, (pd.RangeIndex, pd.MultiIndex))
+    ):
+        if pd.api.types.is_bool_dtype(index):
+            raise ValueError("Splitting into subphases requires a time index.")
+        return pd.Series(index.to_numpy(), index=range(len(index)))
+    raise ValueError(
+        "Splitting into subphases requires time information: a DatetimeIndex or a numeric index with time in seconds "
+        f"(or a time column), got index of type {type(index).__name__}. Subphase boundaries are times in seconds, "
+        "not row positions."
+    )
+
+
+def split_dataframe_into_subphases(
+    data: pd.DataFrame, subphases: dict[str, int | tuple[int, int]], time_column: str | None = None
+) -> dict[str, pd.DataFrame]:
+    """Split a dataframe into subphases based on its time information.
+
+    Time information is taken from the ``time_column`` or, if ``None``, from the index, which must be a
+    :class:`~pandas.DatetimeIndex` or a numeric index with time in seconds (:class:`~pandas.RangeIndex` is not
+    accepted since it carries no time information). The subphase boundaries (in seconds, see
+    :func:`~biopsykit.utils.data_processing.get_subphase_durations`) are relative to the first timestamp for
+    datetime times and relative to 0 for numeric times.
+
+    Subphases are inclusive at both ends. If the duration of the last subphase is 0, it lasts until (and includes) the
+    last valid timestamp. Samples are never dropped because of missing *values* (NaN). Rules for invalid and missing
+    *times*:
+
+    * non-increasing (including duplicate) times raise a ``ValueError``
+    * a sample with missing time (NaT/NaN) cannot be assigned to a subphase with certainty. It is attributed to the
+      subphases of its neighboring valid samples, which become empty. All other subphases are unchanged
+    * if the time of the *first* sample is missing (datetime times only), the origin of all subphase times is unknown
+      and all subphases of this recording are empty. The origin is not reconstructed and the boundaries are never
+      shifted
+    * empty data result in empty subphases
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        data to split
+    subphases : dict
+        dictionary with subphase names as keys and subphase durations (int) or start and end times (tuples) in seconds
+    time_column : str, optional
+        name of the column with the time of each sample or ``None`` to use the index
+
+    Returns
+    -------
+    dict
+        dictionary with subphase names as keys and the data of each subphase (original index and columns) as values
+
+    Raises
+    ------
+    ValueError
+        if the data have no (valid) time information or the times are not strictly increasing
+
+    """
+    names = list(subphases.keys())
+    if len(data) == 0:
+        return dict.fromkeys(names, data.iloc[0:0])
+    times = _get_time_values(data, time_column)
+    is_datetime = pd.api.types.is_datetime64_any_dtype(times)
+    valid = times.notna().to_numpy()
+    empty = dict.fromkeys(names, data.iloc[0:0])
+    if not valid.any():
+        return empty
+    if not (times[valid].diff().iloc[1:] > (pd.Timedelta(0) if is_datetime else 0)).all():
+        raise ValueError("Times must be strictly increasing to split data into subphases.")
+
+    if is_datetime:
+        if not valid[0]:
+            # the origin of all subphase times (first timestamp) is unknown: never shift the boundaries
+            return empty
+        origin = times.iloc[0]
+        to_time = lambda sec: origin + pd.Timedelta(seconds=sec)  # noqa: E731
+    else:
+        to_time = float  # numeric times are seconds since the start of the phase
+    last_valid_time = times[valid].iloc[-1]
+
+    valid_pos = np.flatnonzero(valid)
+    invalid_neighbors = []
+    for pos in np.flatnonzero(~valid):
+        idx = np.searchsorted(valid_pos, pos)
+        invalid_neighbors.append([valid_pos[j] for j in (idx - 1, idx) if 0 <= j < len(valid_pos)])
+
+    result = {}
+    windows = _subphase_windows(subphases)
+    for name, (start, end) in zip(names, windows, strict=True):
+        in_window = times >= to_time(start)
+        # an open-ended last subphase lasts until the last valid time (inclusive, no float round-trip)
+        in_window &= (times <= last_valid_time) if end is None else (times <= to_time(end))
+        affected = any(in_window.iloc[neighbors].any() for neighbors in invalid_neighbors)
+        result[name] = data.iloc[0:0] if affected else data[in_window.to_numpy()]
+    return result
+
+
 def get_subphase_durations(
-    data: pd.DataFrame, subphases: dict[str, int | tuple[int, int]]
-) -> Sequence[tuple[int, int]]:
-    """Compute subphase durations from dataframe.
+    data: pd.DataFrame, subphases: dict[str, int | tuple[int, int]], time_column: str | None = None
+) -> Sequence[tuple[float, float]]:
+    """Compute subphase start and end times in seconds.
 
     The subphases can be specified in two different ways:
 
@@ -522,23 +655,31 @@ def get_subphase_durations(
     .. note::
         If the duration of the last subphase is unknown (e.g., because it has variable length) this can be
         indicated by setting the duration of this subphase to 0.
-        The duration of this subphase will then be inferred from the data.
-
+        The end of this subphase is then the time (in seconds, see below) of the last valid sample of ``data``.
+        For this, ``data`` needs time information (:class:`~pandas.DatetimeIndex` or numeric index with time in
+        seconds, or ``time_column``), otherwise a ``ValueError`` is raised. Row counts are never used.
 
     Parameters
     ----------
     data : :class:`~pandas.DataFrame`
-        dataframe with data from one phase. Used to compute the duration of the last subphase if this subphase
+        dataframe with data from one phase. Only used to determine the end of the last subphase if this subphase
         is expected to have variable duration.
     subphases : dict
         dictionary with subphase names as keys and subphase durations (as integer) or start and end
         times (as tuples of integer) as values in seconds
+    time_column : str, optional
+        name of the column with the time of each sample or ``None`` to use the index
 
     Returns
     -------
     list
-        list with start and end times of each subphase in seconds relative to beginning of the phase
+        list with start and end times of each subphase in seconds relative to beginning of the phase (first
+        timestamp for datetime times, 0 for numeric times)
 
+    Raises
+    ------
+    ValueError
+        if the duration of the last subphase is 0 and ``data`` has no time information
 
     Examples
     --------
@@ -549,20 +690,19 @@ def get_subphase_durations(
     >>> get_subphase_durations(data, {"Start": (0, 50), "Middle": (60, 160), "End": (180, 240)})
 
     """
-    subphase_durations = np.array(list(subphases.values()))
-    if subphase_durations.ndim == 1:
-        # 1d array => subphase values are integer => they are consecutive and each entry is the duration
-        # of the subphase, so the start and end times of each subphase must be computed
-        times_cum = np.cumsum(subphase_durations)
-        if subphase_durations[-1] == 0:
-            # last subphase has duration 0 => end of last subphase is length of dataframe
-            times_cum[-1] = len(data)
-        subphase_times = list(zip([0, *list(times_cum)], times_cum, strict=False))
+    windows = _subphase_windows(subphases)
+    if len(windows) == 0 or windows[-1][1] is not None:
+        return windows
+    # open-ended last subphase: end is the last valid time of the data in seconds
+    times = _get_time_values(data, time_column)
+    valid_times = times[times.notna()]
+    if len(valid_times) == 0:
+        end = windows[-1][0]
+    elif pd.api.types.is_datetime64_any_dtype(valid_times):
+        end = (valid_times.iloc[-1] - times.iloc[0]).total_seconds() if pd.notna(times.iloc[0]) else windows[-1][0]
     else:
-        # 2d array => subphase values are tuples => start end end time of each subphase are already provided and do
-        # not need to be computed
-        subphase_times = subphase_durations
-    return subphase_times
+        end = float(valid_times.iloc[-1])
+    return [*windows[:-1], (windows[-1][0], end)]
 
 
 def add_subject_conditions(
