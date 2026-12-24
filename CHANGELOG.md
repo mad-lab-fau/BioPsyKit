@@ -38,8 +38,8 @@
   50 Hz and `elliptic` more than 80 Hz). `sampling_rate_hz` must be a finite positive real number (not `bool`) and is
   validated first, also for empty and one-sample input; `method` is validated before the empty-input shortcut. Empty
   input still returns an empty frame, entirely NaN input gives all-NaN output (short or `savgol`: without filtering,
-  same float dtype), and all finite output values for signals that are long enough are bit-for-bit unchanged (the sign
-  bit of NaN values is not preserved for entirely NaN `savgol` input). For `savgol`, missing values now give NaN for exactly the affected outputs
+  with the dtype of the finite filter path), and all finite output values for signals that are long enough are
+  bit-for-bit unchanged, with identical missing positions (no claim about the sign bit of NaN values). For `savgol`, missing values now give NaN for exactly the affected outputs
   (interior outputs whose 61-sample window contains a NaN; the first/last 30 outputs if a NaN lies in the first/last 61
   samples) on all NumPy/SciPy versions; before, newer NumPy versions raised an error for NaN in these edge samples.
   `butterworth` and `elliptic` are unchanged (NaN spreads to the whole output).

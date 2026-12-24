@@ -15,6 +15,7 @@ from biopsykit.utils.dtypes import is_icg_raw_dataframe
 from biopsykit.utils.exceptions import InsufficientSignalDurationError
 
 _SAVGOL_WINDOW_LENGTH = 61
+_PROBE_LENGTH = 128  # finite probe signal to determine the output dtype of a filter
 
 
 def _validate_icg_sampling_rate_hz(value: object) -> float:
@@ -33,37 +34,74 @@ def _validate_icg_sampling_rate_hz(value: object) -> float:
     return rate
 
 
-def _numpy_float_dtype(dtype: object) -> np.dtype:
-    """Return the NumPy float dtype (float32 or float64) matching a pandas/NumPy dtype, float64 for all others.
+def _to_dense_float_array(icg: pd.Series) -> np.ndarray:
+    """Return the values of ``icg`` as dense NumPy array with missing values as NaN.
 
-    Nullable pandas dtypes ``Float32`` and ``Float64`` map to ``float32`` and ``float64``.
+    NumPy float dtypes (including float16 and non-native byte order) are kept, nullable ``Float32``/``Float64`` and
+    sparse float dtypes are converted to the corresponding NumPy float dtype, and all other dtypes to float64 (which is
+    what the SciPy filters would do with them).
     """
-    numpy_dtype = getattr(dtype, "numpy_dtype", dtype)
-    if pd.api.types.is_float_dtype(dtype) and np.dtype(numpy_dtype) in (np.dtype(np.float32), np.dtype(np.float64)):
-        return np.dtype(numpy_dtype)
-    return np.dtype(np.float64)
+    dtype = icg.dtype
+    if isinstance(dtype, pd.SparseDtype):
+        dtype = dtype.subtype
+    dtype = getattr(dtype, "numpy_dtype", dtype)
+    if not (isinstance(dtype, np.dtype) and dtype.kind == "f"):
+        dtype = np.dtype(np.float64)
+    return icg.to_numpy(dtype=dtype, na_value=np.nan)
 
 
-def _savgol_filter_nan_safe(icg: pd.Series) -> np.ndarray:
+def _filter(method: str, values: np.ndarray, sampling_rate_hz: float) -> np.ndarray:
+    """Apply the filter of ``method`` to ``values`` (dense float array) exactly like the previous implementation.
+
+    ``savgol`` is made NaN-safe (see :func:`_savgol_nan_safe`); ``sosfiltfilt`` spreads NaN to the whole output.
+    """
+    if method == "butterworth":
+        sos = signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=sampling_rate_hz)
+        return signal.sosfiltfilt(sos, values)
+    if method == "elliptic":
+        rp = 1.0
+        rs = 80.0
+        sos = signal.ellip(
+            N=2, rp=rp, rs=rs, Wn=[0.75, 40], btype="bandpass", output="sos", fs=sampling_rate_hz, analog=False
+        )
+        return signal.sosfiltfilt(sos, values)
+    # savgol (Savitzky-Golay filter, for high frequency noise?!)
+    return _savgol_nan_safe(values, sampling_rate_hz)
+
+
+def _filter_output_dtype(method: str, dtype: np.dtype, sampling_rate_hz: float) -> np.dtype:
+    """Return the dtype that the filter of ``method`` returns for finite input of ``dtype``.
+
+    It is determined by filtering a short finite probe signal, so NaN results without filtering (all-NaN input) have
+    exactly the dtype of the finite filter path of the same method, independent of the SciPy version.
+    """
+    return _filter(method, np.zeros(_PROBE_LENGTH, dtype=dtype), sampling_rate_hz).dtype
+
+
+def _savgol_nan_safe(values: np.ndarray, sampling_rate_hz: float) -> np.ndarray:
     """Apply the Savitzky-Golay filter (window 61, polyorder 3, ``mode="interp"``) and propagate NaN locally.
 
-    Finite input is passed to :func:`scipy.signal.savgol_filter` unchanged. Otherwise, NaN samples are replaced by 0 and
-    exactly the outputs that depend on a NaN sample are set to NaN, independent of the NumPy/SciPy version (newer
-    versions raise for NaN in the polynomial fit of the edges). With ``mode="interp"``, SciPy computes
-    the interior outputs ``[30, n - 31]`` by convolution with the window ``[i - 30, i + 30]``, the first 30 outputs
-    from a polynomial fit of the first 61 samples, and the last 30 outputs from a fit of the last 61 samples.
+    Finite input is passed to :func:`scipy.signal.savgol_filter` unchanged. Entirely NaN input returns NaN without
+    filtering. Otherwise, NaN samples are replaced by 0 and exactly the outputs that depend on a NaN sample are set to
+    NaN, independent of the NumPy/SciPy version (newer versions raise for NaN in the polynomial fit of the edges).
+    With ``mode="interp"``, SciPy computes the interior outputs ``[30, n - 31]`` by convolution with the window
+    ``[i - 30, i + 30]``, the first 30 outputs from a polynomial fit of the first 61 samples, and the last 30 outputs
+    from a fit of the last 61 samples. The output dtype is always the dtype of the finite filter path.
     """
-    values = icg.to_numpy(dtype=_numpy_float_dtype(icg.dtype), na_value=np.nan)
     nan_mask = np.isnan(values)
     if not nan_mask.any():
-        return signal.savgol_filter(icg, window_length=_SAVGOL_WINDOW_LENGTH, polyorder=3)
+        return signal.savgol_filter(values, window_length=_SAVGOL_WINDOW_LENGTH, polyorder=3)
+
+    n = len(values)
+    if nan_mask.all():
+        dtype = _filter_output_dtype("savgol", values.dtype, sampling_rate_hz)
+        return np.full(n, np.nan, dtype=dtype)
 
     window = _SAVGOL_WINDOW_LENGTH
     half = window // 2
-    clean_signal = signal.savgol_filter(
-        np.where(nan_mask, values.dtype.type(0), values), window_length=window, polyorder=3
-    )
-    n = len(values)
+    filled = values.copy()
+    filled[nan_mask] = 0
+    clean_signal = signal.savgol_filter(filled, window_length=window, polyorder=3)
 
     affected = np.convolve(nan_mask.astype(int), np.ones(window, dtype=int), mode="same") > 0
     affected[:half] = nan_mask[:window].any()
@@ -112,11 +150,6 @@ class IcgPreprocessingBandpass(Algorithm):
         """
         self.method = method
 
-    def _set_all_nan_result(self, icg: pd.Series) -> None:
-        """Store an all-NaN result with the index of ``icg`` and its floating dtype (float64 otherwise)."""
-        dtype = _numpy_float_dtype(icg.dtype)
-        self.icg_clean_ = pd.DataFrame({"icg_der": np.full(len(icg), np.nan, dtype=dtype)}, index=icg.index)
-
     def clean(self, *, icg: pd.DataFrame, sampling_rate_hz: float):
         """Clean ICG signal using a band-pass filter.
 
@@ -152,17 +185,23 @@ class IcgPreprocessingBandpass(Algorithm):
         * ``savgol`` (window 61, polyorder 3): at least 61 samples
 
         ``icg`` is validated first (as for ECG), then ``sampling_rate_hz``, ``method`` and the minimum sampling
-        rate. Empty input then returns an empty ``icg_clean_`` frame (as for ECG). An entirely NaN signal that is
-        shorter than the minimum duration returns NaN of the same length and dtype instead of raising (missing data).
-        ``savgol`` handles missing values locally and identically on all NumPy/SciPy versions (recent versions
-        reject NaN in the edge fit of ``savgol_filter``): fully finite signals go through ``savgol_filter``
-        unchanged, an entirely NaN signal returns NaN of the same dtype without filtering, and for partly NaN signals
+        rate. Empty input then returns an empty ``icg_clean_`` frame (as for ECG). The signal is then converted once
+        to a dense NumPy float array (NumPy float dtypes are kept; nullable ``Float32``/``Float64`` and sparse float
+        dtypes use the corresponding NumPy dtype; other dtypes become float64).
+
+        An entirely NaN signal that is shorter than the minimum duration returns NaN of the same length instead of
+        raising (missing data). ``savgol`` handles missing values locally and identically on all NumPy/SciPy versions
+        (recent versions reject NaN in the edge fit of ``savgol_filter``): fully finite signals go through
+        ``savgol_filter`` unchanged, an entirely NaN signal returns NaN without filtering, and for partly NaN signals
         exactly the outputs that depend on a NaN sample are NaN (interior outputs whose window of 61 samples contains
         a NaN; the first 30 outputs if a NaN lies in the first 61 samples; the last 30 outputs if a NaN lies in the
         last 61 samples). All other outputs are unchanged. For ``butterworth`` and ``elliptic``, NaN samples spread
-        to the whole output (``sosfiltfilt``), as before. All finite output values of signals that are long enough are
-        bit-identical to the previous implementation; only the sign bit of NaN values may differ (entirely NaN
-        ``savgol`` input). Nullable ``Float32``/``Float64`` input behaves like the NumPy float dtypes.
+        to the whole output (``sosfiltfilt``), as before.
+
+        Every NaN result that is produced without filtering has the dtype that the filter of the same method returns
+        for finite input of the same dtype. Compared with the previous implementation, all finite output values of
+        signals that are long enough are bit-identical, and the missing positions are identical. No claim is made
+        about the sign bit of NaN values.
 
         """
         is_icg_raw_dataframe(icg)
@@ -178,38 +217,23 @@ class IcgPreprocessingBandpass(Algorithm):
                 f"The minimum is {self.MIN_SAMPLING_RATE_HZ:g} Hz."
             )
 
-        if icg.empty:
+        values = _to_dense_float_array(icg)
+        if len(values) == 0:
             self.icg_clean_ = pd.DataFrame(index=icg.index, columns=["icg_der"])
             return self
 
         min_samples = math.ceil(self.MIN_DURATION_S * rate)
-        if len(icg) < min_samples:
-            if icg.isna().all():
-                # Missing data, not a too-short signal: return NaN (input dtype kept) without filtering.
-                self._set_all_nan_result(icg)
+        if len(values) < min_samples:
+            if np.isnan(values).all():
+                # Missing data, not a too-short signal: return NaN (dtype of the finite filter path) without filtering.
+                dtype = _filter_output_dtype(self.method, values.dtype, sampling_rate_hz)
+                self.icg_clean_ = pd.DataFrame({"icg_der": np.full(len(values), np.nan, dtype=dtype)}, index=icg.index)
                 return self
             raise InsufficientSignalDurationError(
-                f"Signal has {len(icg)} samples at {rate:.10g} Hz, but ICG preprocessing with method '{self.method}' "
-                f"requires at least {self.MIN_DURATION_S:g} s ({min_samples} samples)."
+                f"Signal has {len(values)} samples at {rate:.10g} Hz, but ICG preprocessing with method "
+                f"'{self.method}' requires at least {self.MIN_DURATION_S:g} s ({min_samples} samples)."
             )
 
-        if self.method == "butterworth":
-            sos = signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=sampling_rate_hz)
-            clean_signal = signal.sosfiltfilt(sos, icg)
-        elif self.method == "elliptic":
-            rp = 1.0
-            rs = 80.0
-            sos = signal.ellip(
-                N=2, rp=rp, rs=rs, Wn=[0.75, 40], btype="bandpass", output="sos", fs=sampling_rate_hz, analog=False
-            )
-            clean_signal = signal.sosfiltfilt(sos, icg)
-        else:  # savgol (Savitzky-Golay filter, for high frequency noise?!)
-            if icg.isna().all():
-                # Newer NumPy/SciPy versions reject NaNs in the edge fit of savgol_filter; entirely missing data must
-                # not raise, so return NaN without filtering (dtype of the input is kept).
-                self._set_all_nan_result(icg)
-                return self
-            clean_signal = _savgol_filter_nan_safe(icg)
-
+        clean_signal = _filter(self.method, values, sampling_rate_hz)
         self.icg_clean_ = pd.DataFrame(clean_signal, index=icg.index, columns=["icg_der"])
         return self

@@ -112,6 +112,22 @@ def _icg_frame(values):
     return pd.DataFrame({"icg_der": values}, index=pd.RangeIndex(len(values), name="sample"))
 
 
+def _reference_filter(method, values, rate=100):
+    """Direct SciPy call as in the previous implementation (finite input only)."""
+    if method == "savgol":
+        return signal.savgol_filter(values, window_length=61, polyorder=3)
+    if method == "butterworth":
+        sos = signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=rate)
+    else:
+        sos = signal.ellip(N=2, rp=1.0, rs=80.0, Wn=[0.75, 40], btype="bandpass", output="sos", fs=rate, analog=False)
+    return signal.sosfiltfilt(sos, values)
+
+
+def _expected_dtype(method, numpy_dtype):
+    """Output dtype of the finite filter path of ``method`` for input of ``numpy_dtype`` (SciPy behaviour)."""
+    return _reference_filter(method, np.zeros(128, dtype=numpy_dtype)).dtype
+
+
 @pytest.mark.parametrize("method", ICG_METHODS)
 @pytest.mark.parametrize("rate", ICG_RATES)
 def test_icg_one_sample_below_minimum_raises(method, rate):
@@ -187,8 +203,7 @@ def test_icg_all_nan_gives_all_nan(method, n):
         pd.testing.assert_index_equal(out.index, icg_df.index)
         assert list(out.columns) == ["icg_der"]
         assert out["icg_der"].isna().all()
-        if n < 100 or method == "savgol":
-            assert out["icg_der"].dtype == dtype  # NaN returned without filtering keeps the input dtype
+        assert out["icg_der"].dtype == _expected_dtype(method, dtype)  # dtype of the finite filter path
         if n >= 100:
             if method != "savgol":
                 # sosfiltfilt is NaN-safe on all supported versions; savgol_filter is not (see clean docstring)
@@ -307,9 +322,7 @@ def test_icg_nullable_all_na_gives_all_nan(method, n, nullable, numpy_dtype):
     out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
     pd.testing.assert_index_equal(out.index, icg_df.index)
     assert out["icg_der"].isna().all()
-    # short input and savgol return NaN without filtering (numpy dtype of the input); long sosfiltfilt gives float64
-    expected_dtype = np.float64 if (method != "savgol" and n >= 100) else numpy_dtype
-    assert out["icg_der"].dtype == expected_dtype
+    assert out["icg_der"].dtype == _expected_dtype(method, numpy_dtype)  # dtype of the finite filter path
 
 
 @pytest.mark.parametrize("nullable, numpy_dtype", [("Float32", np.float32), ("Float64", np.float64)])
@@ -330,3 +343,58 @@ def test_icg_nullable_partly_na_and_finite_match_numpy_dtypes(method, nullable, 
         res_np, res_nu = out_np.icg_clean_["icg_der"], out_nu.icg_clean_["icg_der"]
         assert res_nu.dtype == res_np.dtype
         np.testing.assert_array_equal(res_nu.to_numpy(), res_np.to_numpy())
+
+
+def _dtype_variants():
+    """Input dtypes beyond plain float32/float64: (id, constructor of a Series from a float64 array)."""
+    return {
+        "float16": lambda v: pd.Series(v.astype(np.float16)),
+        ">f4": lambda v: pd.Series(v.astype(">f4")),
+        ">f8": lambda v: pd.Series(v.astype(">f8")),
+        "Sparse[float32]": lambda v: pd.Series(pd.arrays.SparseArray(v.astype(np.float32))),
+        "Sparse[float64]": lambda v: pd.Series(pd.arrays.SparseArray(v.astype(np.float64))),
+        "Float32": lambda v: pd.Series(v).astype("Float32"),
+        "Float64": lambda v: pd.Series(v).astype("Float64"),
+    }
+
+
+def _numpy_equivalent(name, series):
+    """Dense NumPy float array (as the filters see it) for a test series; NA/NaN as NaN."""
+    dtype = {"float16": np.float16, ">f4": np.dtype(">f4"), ">f8": np.dtype(">f8")}.get(name)
+    if dtype is None:
+        dtype = np.float32 if "32" in name else np.float64
+    return series.to_numpy(dtype=dtype, na_value=np.nan)
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("name", list(_dtype_variants()))
+@pytest.mark.parametrize("kind", ["finite", "partly", "allnan", "allnan_short"])
+def test_icg_dtype_variants(method, name, kind):
+    """ICG: float16, big-endian, nullable and sparse float input give the finite-path dtype and identical values."""
+    rng = np.random.default_rng(5)
+    n = 61 if kind == "allnan_short" else 200
+    base = rng.normal(size=n)
+    if kind in ("partly", "allnan", "allnan_short"):
+        base = base.copy()
+        base[[5, 100] if kind == "partly" else slice(None)] = np.nan
+    series = _dtype_variants()[name](base)
+    dense = _numpy_equivalent(name, series)
+    out = IcgPreprocessingBandpass(method=method).clean(icg=pd.DataFrame({"icg_der": series}), sampling_rate_hz=100)
+    res = out.icg_clean_["icg_der"]
+    pd.testing.assert_index_equal(res.index, series.index)
+    assert res.dtype == _expected_dtype(method, dense.dtype)
+    res = res.to_numpy()
+    if kind == "finite":
+        np.testing.assert_array_equal(res, _reference_filter(method, dense))
+    elif kind.startswith("allnan"):
+        assert np.isnan(res).all()
+    elif method == "savgol":
+        # partly NaN: finite outputs equal the filter on the NaN-free values (first-in-order reference positions)
+        mask = _savgol_expected_nan_mask([5, 100], n)
+        np.testing.assert_array_equal(np.isnan(res), mask)
+        filled = dense.copy()
+        filled[np.isnan(filled)] = 0
+        ref = _reference_filter("savgol", filled)
+        np.testing.assert_array_equal(res[~mask], ref[~mask])
+    else:
+        assert np.isnan(res).all()
