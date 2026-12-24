@@ -1,5 +1,6 @@
 """Functions to analyze classification results."""
 
+import warnings
 from collections.abc import Sequence
 from typing import Any
 
@@ -52,6 +53,7 @@ def predictions_as_df(
     pipeline: tuple[str],
     label_mapping: dict[str, str] | None = None,
     index_col: str | None = None,
+    include_outer_fold: bool | None = None,
 ) -> pd.DataFrame:
     """Get predictions from a specified pipeline and merge them with the index of the input dataframe.
 
@@ -60,7 +62,8 @@ def predictions_as_df(
     pipeline_permuter : :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter`
         :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter` instance
     data : :class:`~pandas.DataFrame`
-        input data
+        input data. If the pipeline was fitted with a dataframe, its rows are matched to the fitted samples by their
+        index labels (see Notes), otherwise by position.
     pipeline : tuple
         pipeline to get predictions from
     label_mapping : dict, optional
@@ -70,11 +73,32 @@ def predictions_as_df(
         name of the index column to merge the predictions with. If ``data`` has a multi-index,
         the first level is used unless ``index_col`` is specified.
         Default: ``None``
+    include_outer_fold : bool, optional
+        ``True`` to append the outer fold of each prediction as index level ``outer_fold``, ``False`` to omit it, or
+        ``None`` to append it only if a sample was tested in more than one outer fold (e.g., repeated
+        cross-validation). Default: ``None``
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        predictions as dataframe
+        predictions as dataframe, with one row per sample and outer fold in which it was tested, in the row order
+        of ``data``
+
+    Raises
+    ------
+    ValueError
+        if the index labels of ``data`` do not match the samples used for fitting (missing, duplicated, or
+        additional labels) or if ``data`` has a different number of rows than the fitted samples
+
+    Notes
+    -----
+    :meth:`~biopsykit.classification.model_selection.SklearnPipelinePermuter.fit` stores the index labels of a
+    dataframe ``X``. Predictions are assigned to the rows of ``data`` with the same labels, so ``data`` may be in
+    any row order. If no labels were stored (``X`` was an array, or results of an earlier version), rows are matched
+    by position and a warning is emitted: ``data`` must then be in the same row order as during fitting.
+
+    The outer fold is the position of the split in ``outer_cv.split()``. For repeated cross-validation (e.g.,
+    :class:`~sklearn.model_selection.RepeatedStratifiedKFold`), the repetition is ``outer_fold // n_splits``.
 
     """
     row = _pipeline_summary_row(pipeline_permuter.metric_summary(), pipeline)
@@ -82,12 +106,15 @@ def predictions_as_df(
     predictions = pd.DataFrame({"true_labels": row["true_labels"], "predicted_labels": row["predicted_labels"]})
     if len(predictions) != len(positions):
         raise ValueError("Prediction rows do not match stored test indices.")
+    rows = _data_rows(data, _fitted_search(pipeline_permuter, pipeline), pipeline, stacklevel=3)
+    rows = _take_rows(rows, positions)
     if isinstance(data.index, pd.MultiIndex):
         index_vals = data.index.get_level_values(index_col or data.index.names[0])
     else:
         index_vals = data.index
-    predictions.index = index_vals.take(positions)
-    predictions = predictions.iloc[np.argsort(positions, kind="stable")]
+    predictions.index = index_vals.take(rows)
+    predictions = _append_outer_fold(predictions, row["test_indices_folds"], positions, include_outer_fold)
+    predictions = predictions.iloc[np.argsort(rows, kind="stable")]
     if label_mapping:
         predictions = predictions.replace(label_mapping)
     return predictions
@@ -100,6 +127,7 @@ def predict_proba_from_estimator(
     label_col: str | None = "label",
     subject_col: str | None = "subject",
     column_names: dict[str, str] | None = None,
+    include_outer_fold: bool | None = None,
 ) -> pd.DataFrame:
     """Get predictions as probabilities from a specified pipeline and merge them with the index of the input dataframe.
 
@@ -108,35 +136,58 @@ def predict_proba_from_estimator(
     pipeline_permuter : :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter`
         :class:`~biopsykit.classification.model_selection.SklearnPipelinePermuter` instance
     data : :class:`~pandas.DataFrame`
-        input data
+        input data with the features as columns and the labels in index level ``label_col``. If the pipeline was
+        fitted with a dataframe, rows are matched to the fitted samples by their index labels and columns to the
+        fitted features by their names (see :func:`~biopsykit.classification.analysis.predictions_as_df`),
+        otherwise by position.
     pipeline : tuple
         pipeline to get predictions from
     label_col : str, optional
         name of the label column in the input dataframe. Default: ``"label"``
+    subject_col : str, optional
+        name of the subject column in the input dataframe. Default: ``"subject"``
     column_names : dict, optional
         mapping of column names to rename columns in the output dataframe or ``None`` to keep original column names.
         Default: ``None``
+    include_outer_fold : bool, optional
+        ``True`` to append the outer fold of each prediction as index level ``outer_fold``, ``False`` to omit it, or
+        ``None`` to append it only if a sample was tested in more than one outer fold (e.g., repeated
+        cross-validation). Default: ``None``
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        dataframe with predictions as probabilities
+        dataframe with predictions as probabilities, with one row per sample and outer fold in which it was tested,
+        in the row order of ``data``
+
+    Raises
+    ------
+    ValueError
+        if the index labels of ``data`` do not match the samples used for fitting, if its columns do not match the
+        fitted features, or if its labels differ from the labels used for fitting
 
     """
     row = _pipeline_summary_row(pipeline_permuter.metric_summary(), pipeline)
     best = _pipeline_summary_row(pipeline_permuter.best_estimator_summary(), pipeline)
     fitted_models = best["best_estimator"].pipeline
     folds = row["test_indices_folds"]
-    x, y, _, _ = prepare_df_sklearn(data, label_col=label_col, subject_col=subject_col, print_summary=False)
+    search = _fitted_search(pipeline_permuter, pipeline)
+    rows = _data_rows(data, search, pipeline, stacklevel=3)
+    # data in the order of the fitted samples, so that the stored fold positions select the fitted rows
+    data_fit = _align_features(data.iloc[rows], search)
+    x, y, _, _ = prepare_df_sklearn(data_fit, label_col=label_col, subject_col=subject_col, print_summary=False)
+    positions = np.concatenate([np.asarray(f, dtype=int) for f in folds]) if len(folds) else np.array([], dtype=int)
+    _check_labels(y, _take_rows(np.arange(len(y)), positions), row["true_labels"], label_col)
     label_order = pd.Index(np.unique(y))
     results = []
-    positions = []
     for fold_indices, model in zip(folds, fitted_models, strict=True):
         test_idx = np.asarray(fold_indices, dtype=int)
-        frame = pd.DataFrame(model.predict_proba(x[test_idx]), columns=model.classes_, index=data.index.take(test_idx))
+        frame = pd.DataFrame(
+            model.predict_proba(x[test_idx]), columns=model.classes_, index=data_fit.index.take(test_idx)
+        )
         results.append(frame.reindex(columns=label_order, fill_value=0.0))
-        positions.extend(test_idx)
-    results_proba = pd.concat(results).iloc[np.argsort(positions, kind="stable")]
+    results_proba = _append_outer_fold(pd.concat(results), folds, positions, include_outer_fold)
+    results_proba = results_proba.iloc[np.argsort(rows[positions], kind="stable")]
     if column_names is not None:
         results_proba = results_proba.rename(columns=column_names)
     results_proba = results_proba.round(4)
@@ -151,6 +202,101 @@ def _pipeline_summary_row(summary: pd.DataFrame, pipeline: tuple[str]) -> pd.Ser
             raise ValueError("Expected one summary row for the selected pipeline.")
         row = row.iloc[0]
     return row
+
+
+def _fitted_search(pipeline_permuter: SklearnPipelinePermuter, pipeline: tuple[str]) -> dict | None:
+    """Return the stored search results of ``pipeline`` (``None`` if they are unavailable)."""
+    pipeline = tuple(pipeline) if isinstance(pipeline, list | tuple) else (pipeline,)
+    searches = getattr(pipeline_permuter, "param_searches", None) or {}
+    matches = [v for k, v in searches.items() if tuple(name for _, name in k)[: len(pipeline)] == pipeline]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _data_rows(data: pd.DataFrame, search: dict | None, pipeline: tuple[str], stacklevel: int) -> np.ndarray:
+    """Return the row position in ``data`` of each sample used for fitting (in the order of fitting)."""
+    sample_index = None if search is None else search.get("sample_index")
+    if sample_index is None:
+        n_samples = None if search is None else search.get("n_samples")
+        if n_samples is not None and n_samples != len(data):
+            raise ValueError(f"`data` has {len(data)} rows, but pipeline {pipeline} was fitted on {n_samples} samples.")
+        warnings.warn(
+            f"Pipeline {pipeline} was fitted without sample labels (with NumPy arrays or by an earlier version), "
+            "so the row order of `data` cannot be verified. Rows are matched to the fitted samples by position: "
+            "`data` must be in the same row order as during fitting. Fit with a dataframe `X` to store the labels.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
+        return np.arange(len(data))
+    index = data.index
+    if index.nlevels != sample_index.nlevels:
+        raise ValueError(
+            f"The index of `data` has the level(s) {list(index.names)}, but the samples of pipeline {pipeline} are "
+            f"identified by the level(s) {list(sample_index.names)}."
+        )
+    problems = {
+        "duplicated labels": index[index.duplicated()].unique(),
+        "labels missing in `data`": sample_index.difference(index, sort=False),
+        "labels not used for fitting": index.difference(sample_index, sort=False),
+    }
+    problems = {k: list(v[:5]) for k, v in problems.items() if len(v) > 0}
+    if problems:
+        details = "; ".join(f"{k}: {v}" for k, v in problems.items())
+        raise ValueError(
+            f"The index of `data` does not match the samples used for fitting pipeline {pipeline} ({details}; "
+            "at most five shown each)."
+        )
+    return index.get_indexer(sample_index)
+
+
+def _take_rows(rows: np.ndarray, positions: np.ndarray) -> np.ndarray:
+    """Return ``rows`` at the stored fold ``positions``, or raise if ``data`` has too few rows."""
+    if positions.size > 0 and (positions.min() < 0 or positions.max() >= len(rows)):
+        raise ValueError(
+            f"`data` has {len(rows)} rows, but the stored fold indices refer to sample position {positions.max()}."
+        )
+    return rows[positions]
+
+
+def _align_features(data: pd.DataFrame, search: dict | None) -> pd.DataFrame:
+    """Order the columns of ``data`` like the fitted features, or raise if they differ."""
+    feature_names = None if search is None else search.get("feature_names")
+    if feature_names is None or data.columns.equals(feature_names):
+        return data
+    missing = feature_names.difference(data.columns, sort=False)
+    extra = data.columns.difference(feature_names, sort=False)
+    if len(missing) > 0 or len(extra) > 0 or not data.columns.is_unique:
+        raise ValueError(
+            "The columns of `data` do not match the features used for fitting (missing: "
+            f"{list(missing[:5])}, not used for fitting: {list(extra[:5])}, duplicated: "
+            f"{list(data.columns[data.columns.duplicated()][:5])}; at most five shown each)."
+        )
+    return data.loc[:, feature_names]
+
+
+def _check_labels(y: np.ndarray, positions: np.ndarray, true_labels: Sequence, label_col: str | None) -> None:
+    """Raise if the labels of ``data`` at the stored fold positions differ from the labels used for fitting."""
+    labels = np.asarray(y, dtype=object)[positions]
+    true_labels = np.asarray(true_labels, dtype=object)
+    if len(labels) != len(true_labels) or not np.array_equal(labels, true_labels):
+        raise ValueError(
+            f"The labels in index level '{label_col}' of `data` differ from the labels used for fitting. Check that "
+            "`data` contains the fitted samples (in the same row order if no sample labels were stored) and uses "
+            "the same label encoding."
+        )
+
+
+def _append_outer_fold(
+    frame: pd.DataFrame, folds: Sequence, positions: np.ndarray, include_outer_fold: bool | None
+) -> pd.DataFrame:
+    """Append the outer fold of each row as index level ``outer_fold`` if requested or if samples repeat."""
+    if include_outer_fold is None:
+        include_outer_fold = len(np.unique(positions)) < len(positions)
+    if not include_outer_fold:
+        return frame
+    outer_fold = np.repeat(np.arange(len(folds)), [len(f) for f in folds])
+    if len(outer_fold) != len(frame):
+        raise ValueError("Prediction rows do not match stored test indices of the outer folds.")
+    return frame.set_index(pd.Index(outer_fold, name="outer_fold"), append=True)
 
 
 def _conf_matrix_from_proba_df(
