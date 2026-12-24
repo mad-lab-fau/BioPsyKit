@@ -87,15 +87,23 @@ def sanitize_input_series(data: np.ndarray | pd.Series | pd.DataFrame, name: str
     Returns
     -------
     :class:`~pandas.Series`
-        input data as a pandas Series
+        input data as a pandas Series. For a DataFrame, the single column is returned as a Series with the same index,
+        name, and dtype, also if the DataFrame has only one row.
+
+    Raises
+    ------
+    ValueError
+        if ``data`` is a DataFrame that does not have exactly one column
 
     """
     if isinstance(data, pd.Series):
         return data
     if isinstance(data, pd.DataFrame):
-        if len(data.columns) > 1:
-            raise ValueError("Dataframe must have only one column to be converted to a Series!")
-        return data.squeeze()
+        if data.shape[1] != 1:
+            raise ValueError(
+                f"Dataframe must have exactly one column to be converted to a Series! Got {data.shape[1]} columns."
+            )
+        return data.iloc[:, 0]
     return pd.Series(data, name=name)
 
 
@@ -642,10 +650,17 @@ def accumulate_array(data: arr_t, fs_in: float, fs_out: float) -> arr_t:
     array_like
         accumulated array
 
+    Raises
+    ------
+    ValueError
+        if ``data`` is empty
+
     """
     arr = sanitize_input_nd(data, ncols=1)
+    if len(arr) == 0:
+        raise ValueError("Cannot accumulate an empty array: 'data' contains no samples.")
     n_samples = int(fs_in // fs_out)
-    padded_arr = np.pad(arr, (0, n_samples - len(arr) % n_samples), "constant", constant_values=0)
+    padded_arr = np.pad(arr, (0, -len(arr) % n_samples), "constant", constant_values=0)
     out = padded_arr.reshape((len(padded_arr) // n_samples, -1)).sum(axis=1)
     if isinstance(data, pd.DataFrame) and isinstance(data.index, pd.DatetimeIndex):
         out = add_datetime_index(out, start_time=data.index[0], sampling_rate=fs_out, column_name=data.columns)
