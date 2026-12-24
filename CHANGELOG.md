@@ -27,7 +27,10 @@
   validated first, also for empty and one-sample input; `method` is validated before the empty-input shortcut. Empty
   input still returns an empty frame, entirely NaN input is still processed as before (short all-NaN input gives
   all-NaN output of the same dtype), and results for signals that are
-  long enough are bit-for-bit unchanged.
+  long enough are bit-for-bit unchanged. For `savgol`, missing values now give NaN for exactly the affected outputs
+  (interior outputs whose 61-sample window contains a NaN; the first/last 30 outputs if a NaN lies in the first/last 61
+  samples) on all NumPy/SciPy versions; before, newer NumPy versions raised an error for NaN in these edge samples.
+  `butterworth` and `elliptic` are unchanged (NaN spreads to the whole output).
 - `biopsykit.io.psg`: `PSGDataset.load_data` (and therefore `load_data_folder` and `from_edf_file`) selects
   datastreams by substring, like `pandas.DataFrame.filter(like=...)`, and raises the documented `ValueError` when a
   requested datastream matches no channel of the EDF file (#109). Each entry of `datastreams` selects all channels

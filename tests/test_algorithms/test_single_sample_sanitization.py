@@ -239,3 +239,60 @@ def test_icg_long_signal_equals_direct_scipy_filter(rate):
     for method, exp in expected.items():
         out = IcgPreprocessingBandpass(method=method).clean(icg=icg, sampling_rate_hz=rate).icg_clean_
         np.testing.assert_array_equal(out["icg_der"].to_numpy(), exp)
+
+
+def _savgol_expected_nan_mask(nan_positions, n):
+    """NaN mask of savgol (window 61, interp): interior window [i-30, i+30]; edges from the first/last 61 samples."""
+    mask = np.zeros(n, dtype=bool)
+    for k in nan_positions:
+        mask[max(k - 30, 30) : min(k + 30, n - 31) + 1] = True
+        if k < 61:
+            mask[:30] = True
+        if k >= n - 61:
+            mask[n - 30 :] = True
+    return mask
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(
+    "nan_positions",
+    [[0], [29], [30], [50], [60], [61], [100], [138], [139], [140], [199], [10, 100, 190], [20, 21, 22, 120, 121]],
+)
+def test_icg_savgol_partly_nan_local_propagation(nan_positions, dtype):
+    """ICG savgol: only outputs that depend on a NaN are NaN; all others equal the filter result on finite data."""
+    n = 200
+    rng = np.random.default_rng(0)
+    finite = rng.normal(size=n).astype(dtype)
+    data = finite.copy()
+    data[nan_positions] = np.nan
+    icg_df = _icg_frame(data)
+    out = IcgPreprocessingBandpass(method="savgol").clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
+    pd.testing.assert_index_equal(out.index, icg_df.index)
+    assert list(out.columns) == ["icg_der"]
+    res = out["icg_der"].to_numpy()
+    assert res.dtype == dtype
+    expected_mask = _savgol_expected_nan_mask(nan_positions, n)
+    np.testing.assert_array_equal(np.isnan(res), expected_mask)
+    ref = signal.savgol_filter(finite, window_length=61, polyorder=3)
+    # outputs whose inputs are all finite: bit-identical to savgol_filter on data without NaN at those inputs
+    np.testing.assert_array_equal(res[~expected_mask], ref[~expected_mask])
+
+
+def test_icg_savgol_single_nan_pins_81_outputs():
+    """ICG savgol: a single NaN at sample 50 of 200 gives NaN for outputs 0..80 and finite values elsewhere."""
+    data = np.sin(np.arange(200) / 10.0)
+    data[50] = np.nan
+    out = IcgPreprocessingBandpass(method="savgol").clean(icg=_icg_frame(data), sampling_rate_hz=100).icg_clean_
+    res = out["icg_der"].to_numpy()
+    assert np.isnan(res).sum() == 81
+    assert np.isnan(res[:81]).all()
+    assert np.isfinite(res[81:]).all()
+
+
+@pytest.mark.parametrize("method", ["butterworth", "elliptic"])
+def test_icg_sos_methods_spread_nan_to_whole_output(method):
+    """ICG butterworth/elliptic: a NaN sample gives NaN for the whole output (unchanged behaviour)."""
+    data = np.sin(np.arange(200) / 10.0)
+    data[50] = np.nan
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(data), sampling_rate_hz=100).icg_clean_
+    assert out["icg_der"].isna().all()
