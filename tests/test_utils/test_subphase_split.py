@@ -28,24 +28,26 @@ def test_per_beat_open_ended_keeps_all_trailing_beats():
     # 100 beats 1.2 s apart (118.8 s): the old row count (100) cut the last subphase at 100 s
     df = _datetime_df(np.arange(100) * 1.2)
     split = split_dict_into_subphases({"S": df}, {"A": 60, "B": 0})["S"]
-    assert len(split["B"]) == int((df.index >= START + pd.Timedelta(seconds=60)).sum()) == 50
+    assert len(split["B"]) == int((df.index > START + pd.Timedelta(seconds=60)).sum()) == 49
     assert split["B"].index[-1] == df.index[-1]
-    assert split["A"].index[-1] <= START + pd.Timedelta(seconds=60)
+    assert split["A"].index[-1] == START + pd.Timedelta(seconds=60)  # boundary beat only in A
+    assert len(split["A"]) + len(split["B"]) == 100
 
 
 def test_one_hz_datetime_unchanged():
     df = _datetime_df(np.arange(100))
     split = split_dict_into_subphases({"S": df}, {"A": 20, "B": 30, "C": 0})["S"]
+    # boundary samples (20 s, 50 s) belong only to the earlier subphase
     assert _offsets(split["A"]) == list(np.arange(0, 21))
-    assert _offsets(split["B"]) == list(np.arange(20, 51))
-    assert _offsets(split["C"]) == list(np.arange(50, 100))
+    assert _offsets(split["B"]) == list(np.arange(21, 51))
+    assert _offsets(split["C"]) == list(np.arange(51, 100))
 
 
 def test_high_rate_data():
     df = _datetime_df(np.arange(0, 100, 0.01))  # 100 Hz, 10000 rows
     split = split_dict_into_subphases({"S": df}, {"A": 30, "B": 0})["S"]
     assert len(split["A"]) == 3001
-    assert len(split["B"]) == 10000 - 3000
+    assert len(split["B"]) == 10000 - 3001
     assert split["B"].index[-1] == df.index[-1]
 
 
@@ -53,7 +55,7 @@ def test_tuple_subphases_by_time_not_rows():
     df = _datetime_df(np.arange(0, 100, 2.0))  # 0.5 Hz
     split = split_dict_into_subphases({"S": df}, {"A": (0, 10), "B": (20, 40)})["S"]
     assert _offsets(split["A"]) == [0, 2, 4, 6, 8, 10]
-    assert _offsets(split["B"]) == [20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40]
+    assert _offsets(split["B"]) == [22, 24, 26, 28, 30, 32, 34, 36, 38, 40]  # (20, 40]
 
 
 def test_numeric_seconds_index_is_half_open_like_old_row_slicing():
@@ -119,7 +121,7 @@ def test_nan_values_stay_in_subphase():
     df = _datetime_df(np.arange(100), values=np.full(100, np.nan))
     split = split_dict_into_subphases({"S": df}, {"A": 50, "B": 0})["S"]
     assert len(split["A"]) == 51
-    assert len(split["B"]) == 50
+    assert len(split["B"]) == 49
     assert split["A"]["heart_rate_bpm"].isna().all()
 
 
@@ -130,11 +132,12 @@ def test_nat_interior_neighbouring_subphases_empty():
     df.index = pd.DatetimeIndex(idx, name="time")
     split = split_dict_into_subphases({"S": df}, {"A": 30, "B": 30, "C": 0})["S"]
     assert len(split["A"]) == 0
-    assert _offsets(split["B"]) == list(np.arange(30, 61, 5.0))
-    assert _offsets(split["C"]) == list(np.arange(60, 100, 5.0))
+    assert _offsets(split["B"]) == list(np.arange(35, 61, 5.0))
+    assert _offsets(split["C"]) == list(np.arange(65, 100, 5.0))
 
 
 def test_nat_on_boundary_affects_both_adjacent_subphases():
+    # a missing time cannot be assigned with certainty: both neighbours (here A and B) are NaN
     df = _datetime_df(np.arange(0, 100, 5.0))
     idx = df.index.to_series().reset_index(drop=True)
     idx.iloc[6] = pd.NaT  # 30 s: exactly between A and B
@@ -154,7 +157,7 @@ def test_nat_first_sample_all_subphases_empty_and_others_unaffected():
     split = split_dict_into_subphases({"broken": broken, "good": good}, {"A": 30, "B": 0})
     assert all(len(v) == 0 for v in split["broken"].values())
     assert len(split["good"]["A"]) == 7
-    assert len(split["good"]["B"]) == 14
+    assert len(split["good"]["B"]) == 13
 
 
 def test_numeric_nan_time_neighbours_empty():
@@ -178,7 +181,7 @@ def test_time_column_and_empty_data():
     df = _datetime_df(np.arange(10)).reset_index().rename(columns={"time": "t"})
     split = split_dataframe_into_subphases(df, {"A": 5, "B": 0}, time_column="t")
     assert list(split["A"]["t"].dt.second) == [0, 1, 2, 3, 4, 5]
-    assert len(split["B"]) == 5
+    assert len(split["B"]) == 4
     assert split["A"].index.tolist() == [0, 1, 2, 3, 4, 5]  # original index kept
     with pytest.raises(ValueError, match="time column"):
         split_dataframe_into_subphases(df, {"A": 5}, time_column="missing")
@@ -500,7 +503,7 @@ def test_datetime_units_get_subphase_durations_and_split(tz, unit):
     assert get_subphase_durations(df, {"A": 1, "B": 0})[-1] == (1, 4.0)
     split = split_dict_into_subphases({"S": df}, {"A": 1, "B": 0})["S"]
     assert list(split["A"]["hr"]) == [0.0, 1.0]
-    assert list(split["B"]["hr"]) == [1.0, 2.0, 3.0, 4.0]
+    assert list(split["B"]["hr"]) == [2.0, 3.0, 4.0]  # boundary sample (1 s) only in A
 
 
 @pytest.mark.parametrize("unit", UNITS)
@@ -591,3 +594,126 @@ def test_hr_ensemble_plot_df_rejects_non_time_index():
     with pytest.raises(ValueError, match="time in seconds"):
         _plot_df(_group_df(pd.Index(np.arange(5) * 500, name="time_ms"), time_name="time_ms"))
     # note: unstack() sorts the time axis, so unordered times cannot reach the plot through this function
+
+
+# --- unified boundary convention (GitHub issue #131) ---------------------------------------------------------------
+
+
+def _unit_df(tz, unit, n=101):
+    start = pd.Timestamp("2020-01-01 10:00:00", tz=tz)
+    index = pd.DatetimeIndex([start + pd.Timedelta(seconds=i) for i in range(n)], name="time").as_unit(unit)
+    return pd.DataFrame({"hr": np.arange(float(n))}, index=index)
+
+
+@pytest.mark.parametrize("unit", UNITS)
+@pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+def test_boundary_sample_belongs_only_to_earlier_subphase_datetime(tz, unit):
+    df = _unit_df(tz, unit)  # samples exactly on the boundaries 20 s and 50 s
+    split = split_dict_into_subphases({"S": df}, {"A": 20, "B": 30, "C": 0})["S"]
+    assert list(split["A"]["hr"]) == list(np.arange(0.0, 21))  # t = 0 included
+    assert list(split["B"]["hr"]) == list(np.arange(21.0, 51))
+    assert list(split["C"]["hr"]) == list(np.arange(51.0, 101))
+    assert 20.0 not in split["B"]["hr"].to_numpy()
+    assert 50.0 not in split["C"]["hr"].to_numpy()
+
+
+def test_boundary_sample_belongs_only_to_earlier_subphase_numeric():
+    df = pd.DataFrame({"hr": np.arange(101.0)}, index=pd.Index(np.arange(101.0), name="time"))
+    split = split_dict_into_subphases({"S": df}, {"A": 20, "B": 30, "C": 0})["S"]
+    assert list(split["A"]["hr"]) == list(np.arange(0.0, 21))
+    assert list(split["B"]["hr"]) == list(np.arange(21.0, 51))
+    assert list(split["C"]["hr"]) == list(np.arange(51.0, 101))
+
+
+@pytest.mark.parametrize("kind", ["datetime", "numeric"])
+def test_same_result_for_datetime_and_numeric_times(kind):
+    offsets = np.arange(0, 100, 2.5)
+    datetime_df = _datetime_df(offsets, values=offsets)
+    numeric_df = pd.DataFrame({"heart_rate_bpm": offsets}, index=pd.Index(offsets, name="time"))
+    df = datetime_df if kind == "datetime" else numeric_df
+    for subphases in ({"A": 20, "B": 30, "C": 0}, {"A": 20, "B": 30, "C": 10}, {"A": (0, 20), "B": (20, 50)}):
+        expected = split_dict_into_subphases({"S": numeric_df}, subphases)["S"]
+        result = split_dict_into_subphases({"S": df}, subphases)["S"]
+        for name in subphases:
+            assert list(result[name]["heart_rate_bpm"]) == list(expected[name]["heart_rate_bpm"])
+
+
+@pytest.mark.parametrize("kind", ["datetime", "numeric"])
+def test_time_zero_belongs_to_first_subphase(kind):
+    offsets = np.arange(0, 10.0)
+    df = (
+        _datetime_df(offsets)
+        if kind == "datetime"
+        else pd.DataFrame({"x": offsets}, index=pd.Index(offsets, name="time"))
+    )
+    split = split_dict_into_subphases({"S": df}, {"A": 3, "B": 0})["S"]
+    assert len(split["A"]) == 4  # 0, 1, 2, 3
+    assert len(split["B"]) == 6
+    # tuple subphase starting at 0 includes t = 0, a tuple starting later is open at its start
+    split = split_dict_into_subphases({"S": df}, {"A": (0, 3), "B": (3, 6)})["S"]
+    assert len(split["A"]) == 4
+    assert len(split["B"]) == 3  # 4, 5, 6
+
+
+@pytest.mark.parametrize("kind", ["datetime", "numeric"])
+@pytest.mark.parametrize("step", [0.5, 1.0, 1.2, 2.0, 5.0])
+@pytest.mark.parametrize("subphases", [{"A": 20, "B": 30, "C": 10}, {"A": 20, "B": 30, "C": 0}, {"A": 10, "B": 0}])
+def test_consecutive_subphases_partition_the_samples(kind, step, subphases):
+    """No duplicates and no losses: the subphase sample counts add up to the phase sample count."""
+    offsets = np.round(np.arange(0, 60.0, step), 6)
+    if kind == "datetime":
+        df = _datetime_df(offsets)
+    else:
+        df = pd.DataFrame({"heart_rate_bpm": range(len(offsets))}, index=pd.Index(offsets, name="time"))
+    split = split_dict_into_subphases({"S": df}, subphases)["S"]
+    total = sum(len(v) for v in split.values())
+    covered = sum(subphases.values()) if list(subphases.values())[-1] != 0 else None
+    if covered is None:  # open-ended: everything is assigned
+        assert total == len(df)
+    else:
+        expected = int((offsets <= covered).sum())
+        assert total == expected
+    values = np.concatenate([v["heart_rate_bpm"].to_numpy() for v in split.values()])
+    assert len(np.unique(values)) == len(values)  # no sample in two subphases
+    assert list(values) == sorted(values)  # complete and in order
+
+
+def test_open_ended_last_subphase_includes_last_sample_and_boundary_only_once():
+    df = _datetime_df(np.arange(0, 61))
+    split = split_dict_into_subphases({"S": df}, {"A": 30, "B": 0})["S"]
+    assert _offsets(split["A"]) == list(np.arange(0, 31))
+    assert _offsets(split["B"]) == list(np.arange(31, 61))
+    # last sample exactly on the end of a fixed last subphase is included
+    split = split_dict_into_subphases({"S": df}, {"A": 30, "B": 30})["S"]
+    assert _offsets(split["B"])[-1] == 60
+
+
+def test_tuple_subphases_gaps_and_overlaps():
+    df = _datetime_df(np.arange(0, 41))
+    split = split_dict_into_subphases({"S": df}, {"A": (0, 10), "B": (20, 30), "C": (25, 35), "D": (10, 12)})["S"]
+    assert _offsets(split["A"]) == list(np.arange(0, 11))
+    assert _offsets(split["B"]) == list(np.arange(21, 31))  # gap 10-20 belongs to no subphase
+    assert _offsets(split["C"]) == list(np.arange(26, 36))  # overlap 26-30 is in B and C
+    assert _offsets(split["D"]) == [11, 12]  # boundary sample 10 only in the earlier tuple A
+
+
+def test_example_data_boundary_samples_datetime_vs_numeric():
+    """Datetime HR data on a 1 Hz grid and the resampled numeric data are split consistently (issue #131)."""
+    from biopsykit.example_data import get_hr_subject_data_dict_example  # noqa: PLC0415
+
+    hr = get_hr_subject_data_dict_example()["Vp01"]["Preparation"]
+    numeric = resample_sec(hr)
+    datetime_1hz = numeric.copy()
+    datetime_1hz.index = pd.DatetimeIndex(
+        [hr.index[0] + pd.Timedelta(seconds=float(i) - 1) for i in numeric.index], name="time"
+    )
+    subphases = {"Start": 20, "Middle": 30, "End": 10}
+    result_numeric = split_dataframe_into_subphases(numeric, subphases)
+    result_datetime = split_dataframe_into_subphases(datetime_1hz, subphases)
+    assert [len(v) for v in result_numeric.values()] == [20, 30, 10]
+    # the datetime grid starts at 0 s (sample 1 of the numeric data is at 0 s): one sample more in the first subphase
+    assert [len(v) for v in result_datetime.values()] == [21, 30, 10]
+    assert sum(len(v) for v in result_datetime.values()) == 61
+    # no sample in two subphases
+    all_index = np.concatenate([v.index.to_numpy() for v in result_datetime.values()])
+    assert len(np.unique(all_index)) == len(all_index)
