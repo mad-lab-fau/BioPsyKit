@@ -650,8 +650,15 @@ def accumulate_array(data: arr_t, fs_in: float, fs_out: float) -> arr_t:
     array_like
         accumulated array
 
+    Raises
+    ------
+    ValueError
+        if ``data`` is empty
+
     """
     arr = sanitize_input_nd(data, ncols=1)
+    if len(arr) == 0:
+        raise ValueError("Cannot accumulate an empty array: 'data' contains no samples.")
     n_samples = int(fs_in // fs_out)
     padded_arr = np.pad(arr, (0, -len(arr) % n_samples), "constant", constant_values=0)
     out = padded_arr.reshape((len(padded_arr) // n_samples, -1)).sum(axis=1)

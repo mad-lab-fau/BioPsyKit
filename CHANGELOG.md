@@ -189,7 +189,8 @@
 
 ### Bugfixes
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
-  multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2.
+  multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
+  input now raises a `ValueError` instead of returning a single 0.
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: Splitting into subphases (`split_dict_into_subphases`,
   `get_subphase_durations`, `BaseProtocol.compute_hr_results`, HR/HRV above baseline, `hr_ensemble_plot` subphase

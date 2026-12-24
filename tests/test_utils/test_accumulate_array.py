@@ -27,3 +27,9 @@ def test_dataframe_with_full_windows():
     np.testing.assert_array_equal(result["acc"], [10.0, 10.0])
     assert result.index[0] == index[0]
     assert result.index[-1] == index[10]
+
+
+@pytest.mark.parametrize("data", [np.array([]), pd.DataFrame({"acc": []}, index=pd.DatetimeIndex([]))])
+def test_empty_input_raises(data):
+    with pytest.raises(ValueError, match="empty"):
+        accumulate_array(data, 10, 2)
