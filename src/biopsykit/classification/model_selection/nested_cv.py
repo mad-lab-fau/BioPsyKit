@@ -1,13 +1,14 @@
 """Module with functions for model selection using "nested" cross-validation."""
 
-import warnings
 from copy import deepcopy
 from typing import Any
 
 import numpy as np
+from sklearn.base import is_regressor
 from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import BaseCrossValidator, GridSearchCV, RandomizedSearchCV
 from sklearn.pipeline import Pipeline
+from sklearn.utils.multiclass import type_of_target
 from tqdm.auto import tqdm
 
 from biopsykit.classification.utils import split_train_test
@@ -80,7 +81,10 @@ def nested_cv_param_search(  # pylint:disable=invalid-name # pylint:disable=too-
           (e.g., :class:`~sklearn.model_selection.GridSearchCV`). Each entry of "best_estimator" is the estimator that
           was chosen by the hyperparameter in the respective fold, i.e. the estimator which gave the highest
           average score (or smallest loss if specified) on the test data.
-        - "conf_matrix": list of confusion matrices from test scores for each outer fold
+        - "conf_matrix": list of confusion matrices from test scores for each outer fold. The list is empty if the
+          estimator is a regressor (see :func:`~sklearn.base.is_regressor`) or if ``y`` is not a binary or
+          multiclass target (e.g., continuous or multi-output targets), because a confusion matrix is not defined
+          for these tasks.
 
     Notes
     -----
@@ -152,18 +156,37 @@ def nested_cv_param_search(  # pylint:disable=invalid-name # pylint:disable=too-
             results_dict.setdefault(f"test_{name}", []).append(score)
         results_dict["train_indices"].append(train)
         results_dict["test_indices"].append(test)
-        results_dict["predicted_labels"].append(cv_obj.predict(x_test))
+        y_pred = cv_obj.predict(x_test)
+        results_dict["predicted_labels"].append(y_pred)
         results_dict["true_labels"].append(y_test)
         results_dict["cv_results"].append(cv_obj.cv_results_)
         results_dict["best_estimator"].append(cv_obj.best_estimator_)
-        try:
-            results_dict["conf_matrix"].append(confusion_matrix(y_test, cv_obj.predict(x_test), normalize=None))
-        except ValueError as e:
-            if "Classification metrics can't handle a mix of multiclass and continuous targets" in str(e):
-                # TODO: add "error_handling" parameter to allow for different error handling strategies
-                warnings.warn("Cannot compute confusion matrix for regression tasks.")
+        if _confusion_matrix_defined(cv_obj.best_estimator_, y):
+            # Errors propagate, so that every outer fold has exactly one confusion matrix (see #135).
+            results_dict["conf_matrix"].append(_confusion_matrix_one_fold(y_test, y_pred))
 
     return results_dict
+
+
+def _confusion_matrix_defined(estimator, y) -> bool:
+    # Decided from the estimator and the complete target (same result for every fold), not from error messages.
+    # Only checked after fitting, so invalid targets keep raising the estimator's own error during fitting.
+    if is_regressor(estimator):
+        return False
+    return type_of_target(y) in ("binary", "multiclass")
+
+
+def _confusion_matrix_one_fold(y_test, y_pred):
+    try:
+        return confusion_matrix(y_test, y_pred, normalize=None)
+    except ValueError as e:
+        if type_of_target(y_pred) in ("continuous", "continuous-multioutput"):
+            raise ValueError(
+                "Cannot compute the confusion matrix because the estimator predicted continuous values for a "
+                "classification target. If the estimator is a regressor, make sure that scikit-learn recognizes it "
+                "as one (e.g., by inheriting from `sklearn.base.RegressorMixin`)."
+            ) from e
+        raise
 
 
 def _setup_scoring(scoring, **kwargs):
