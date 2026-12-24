@@ -16,18 +16,34 @@
 
 ### Breaking changes
 
+- `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
+  every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
+  (first timestamp for datetime, 0 for numeric times), and a subphase starting at 0 is closed at its start (the sample
+  at `t = 0` belongs to the first subphase). A boundary sample belongs only to the *earlier* subphase; an open-ended last
+  subphase (duration 0) still lasts until (and includes) the last valid time. The rule applies to
+  `split_dict_into_subphases`, `split_dataframe_into_subphases`, `BaseProtocol.compute_hr_results` /
+  `compute_hr_ensemble` / HR and HRV above baseline, and `compute_hrv_results` (R-peaks, `r_peak_time`), for fixed
+  durations, open-ended and `(start, end)` tuple subphases (per tuple; gaps belong to no subphase, overlaps to both).
+  Before, `DatetimeIndex` data and R-peaks were inclusive at both ends and counted a sample exactly on a boundary in
+  both adjacent subphases. Results change only where a sample lies exactly on a boundary of datetime HR data or
+  R-peaks (e.g., 1 Hz datetime data on a grid including the boundary seconds, R-peaks at integer boundary times);
+  numeric data (e.g. the default `resample_sec=True` path with index `1..N`) are unchanged. On the example data
+  (per-beat HR and R-peaks of Vp01/Vp02, MIST HR) no sample lies on a boundary, so results are unchanged; for HR
+  of the example data on a 1 Hz datetime grid with subphases `{"Start": 20, "Middle": 30, "End": 10}`, 16 duplicated
+  boundary samples (2 per phase) are removed and subphase mean HR changes by up to 1.0 bpm. Subphase plot spans and
+  markers (`hr_ensemble_plot`) are unchanged. Missing-time and validation rules are unchanged.
+
 - `biopsykit.utils.data_processing`: `split_dict_into_subphases` and `get_subphase_durations` no longer interpret
   subphase boundaries as row positions (#129). Data without time information (neither `DatetimeIndex` nor numeric index
   named `time`/`time_s`/`time_sec`/`seconds`/`sec`/`t`) now raise a `ValueError` instead of being sliced by rows.
   Unnamed or differently named numeric indices (incl. `RangeIndex`) are rejected because they cannot be told apart from
   row positions; pass the times via the new `time_column` of `split_dataframe_into_subphases`. `get_subphase_durations` takes an
   optional `time_column`, never returns row counts, and raises a `ValueError` for an open-ended last subphase (duration 0) if
-  `data` has no time information. Boundary conventions are unchanged and differ between time types: numeric indices
-  (seconds since the start of the phase, e.g. `resample_sec` output) are split half-open `(start, end]`, reproducing
-  the former row-based results for 1 Hz data with index `1..N` (as returned by `resample_sec`); for a zero-based 1 Hz
-  index `0..N-1`, old `iloc[a:b]` was `[a, b)`, so results differ by one row at the boundaries (e.g., HR
-  `[70, 80, 90, 100]` at `0..3 s` with `{"A": 2, "B": 0}`: A/B were 75/95 bpm, now 80/100 bpm). `DatetimeIndex` and
-  R-peak data are inclusive at both ends (a boundary sample belongs to both subphases). Infinite and non-increasing
+  `data` has no time information. Subphases are split half-open `(start, end]` relative to the origin (see the
+  boundary convention entry below, #131), reproducing the former row-based results for 1 Hz data with index `1..N`
+  (as returned by `resample_sec`); for a zero-based 1 Hz index `0..N-1`, old `iloc[a:b]` was `[a, b)`, so results
+  differ by one row at the boundaries (e.g., HR `[70, 80, 90, 100]` at `0..3 s` with `{"A": 2, "B": 0}`: A/B were
+  75/95 bpm, now 80/100 bpm). Infinite and non-increasing
   times raise a `ValueError` in the splitting and in `get_subphase_durations` alike; the end of an open-ended last
   subphase is never before its start, and `hr_ensemble_plot` uses seconds instead of row counts for all markers. Its x-axis is validated (finite, strictly
   increasing) and `DatetimeIndex` data (any resolution: ns, us, ms, s; also in `hr_ensemble_plot_df`) are drawn as elapsed seconds since the
@@ -115,7 +131,7 @@
   Phases (or subphases) with empty R-peaks or missing values give NaN in all columns of the configured HRV types;
   non-empty phases with too few R-peaks raise `InsufficientRPeaksError`; non-positive RR intervals, complex or
   infinite values, and non-increasing samples raise `ValueError`. Splitting into subphases uses the datetime column
-  `r_peak_time` (inclusive at both ends; a last subphase of duration 0 lasts until the last R-peak; a missing time
+  `r_peak_time` (half-open `(start, end]`, see the boundary convention entry below, #131; a last subphase of duration 0 lasts until the last R-peak; a missing time
   makes the neighboring subphases NaN, a missing time of the first R-peak (the origin of the subphase times) makes all
   subphases of that recording NaN; non-increasing times raise `ValueError`).
 - **Breaking** `biopsykit.signals.ecg.plotting`: `hrv_plot`, `rr_distribution_plot`, `hrv_poincare_plot`, and
