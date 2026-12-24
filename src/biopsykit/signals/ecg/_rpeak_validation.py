@@ -1,5 +1,6 @@
 """Shared validation of the number of R-peaks consumed by ECG processing steps."""
 
+import inspect
 import math
 from collections.abc import Callable
 from numbers import Real
@@ -170,32 +171,68 @@ def _validate_ecg_input(ecg: object, *, single_column: bool = False) -> None:
         raise ValueError("The ECG signal must not contain infinite values.")
 
 
+#: Keyword arguments the ECG pipeline (and the HRV helpers) pass to the action method of each kind of step.
+STEP_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "clean": ("ecg", "sampling_rate_hz"),
+    "extract_rpeaks": ("ecg", "sampling_rate_hz"),
+    "detect_outlier": ("ecg", "rpeaks", "sampling_rate_hz"),
+    "correct_outlier": ("ecg", "rpeaks", "outlier_detection_results"),
+    "correct_outlier_hrv": ("rpeaks", "sampling_rate_hz"),
+    "extract_hrv": ("rpeaks", "sampling_rate_hz"),
+}
+
+_ACTION_NAMES = {"extract_rpeaks": "extract", "extract_hrv": "extract", "correct_outlier_hrv": "correct_outlier"}
+
+
+def _accepts_exactly(method: object, keywords: tuple[str, ...]) -> bool:
+    """Whether ``method`` can be called with exactly the keyword arguments ``keywords`` and nothing else required."""
+    try:
+        params = inspect.signature(method).parameters  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    has_var_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    named = {
+        name
+        for name, p in params.items()
+        if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    }
+    required = {
+        name
+        for name, p in params.items()
+        if p.default is inspect.Parameter.empty
+        and p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    }
+    return required <= set(keywords) and (has_var_kwargs or set(keywords) <= named)
+
+
 def _validate_step(
     name: str,
     value: object,
     expected: type,
-    action: str,
+    kind: str,
     *,
     optional: bool = False,
     reject: tuple[type, ...] = (),
     hint: str = "",
 ) -> None:
-    """Raise ``ValueError`` naming ``name`` unless ``value`` is a valid algorithm for the step (or None if optional).
+    """Raise ``ValueError`` naming ``name`` unless ``value`` is a compatible algorithm for the step.
 
-    A valid algorithm is an instance of ``expected`` or any other tpcp algorithm that provides the action method
-    ``action`` (custom algorithms), unless it is an instance of one of the ``reject`` classes (known algorithms of
-    another step that share the action name). Runs before any cloning or parameter traversal of a pipeline step, so
-    that a missing or wrongly typed step is reported as an invalid parameter instead of an ``AttributeError`` or
-    ``TypeError`` of the traversal.
+    A compatible algorithm is a tpcp algorithm (an instance of ``expected`` or a custom algorithm) whose action method
+    can be called with exactly the keyword arguments ``STEP_KEYWORDS[kind]`` and has no other required parameter. Known
+    algorithms of other steps (``reject``) are refused explicitly. The check runs before any cloning, parameter
+    traversal or processing, so that a missing, wrongly typed or incompatible step is reported as an invalid
+    parameter instead of an ``AttributeError`` or ``TypeError`` during the run.
     """
     if value is None and optional:
         return
-    if isinstance(value, expected):
-        return
-    if isinstance(value, Algorithm) and not isinstance(value, reject) and callable(getattr(value, action, None)):
+    action = _ACTION_NAMES.get(kind, kind)
+    keywords = STEP_KEYWORDS[kind]
+    method = getattr(value, action, None) if isinstance(value, Algorithm) else None
+    if not isinstance(value, reject) and callable(method) and _accepts_exactly(method, keywords):
         return
     raise ValueError(
-        f"'{name}' must be a {expected.__name__} (or an algorithm with the method '{action}')"
+        f"'{name}' must be a {expected.__name__} (or a tpcp algorithm with the method "
+        f"'{action}({', '.join(keywords)})')"
         f"{' or None' if optional else ''}, got {value!r}.{hint}"
     )
 

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from numbers import Integral
 from typing import Any, ClassVar
 
 import neurokit2 as nk
@@ -10,6 +11,7 @@ from typing_extensions import Self
 from biopsykit.signals.ecg._rpeak_validation import (
     _assert_min_rpeaks,
     _call_backend,
+    _check_real_parameter,
     _validate_ecg_input,
     _validate_rpeak_columns,
 )
@@ -86,15 +88,12 @@ class RPeakOutlierCorrection(Algorithm):
             return
         if not isinstance(params, dict):
             raise ValueError(f"imputation_params must be a dict or None. Got {params!r}.")  # noqa: TRY004
-        window_size = params.get("window_size")
-        if "window_size" in params and (
-            not isinstance(window_size, (int, np.integer))
-            or isinstance(window_size, (bool, np.bool_))
-            or window_size < 1
-            or window_size > np.iinfo(np.int32).max
-        ):
-            raise ValueError(
-                f"imputation_params['window_size'] must be a positive integer below 2**31. Got {window_size!r}."
+        if "window_size" in params:
+            window_size = params["window_size"]
+            if not isinstance(window_size, Integral) or isinstance(window_size, (np.timedelta64, np.datetime64)):
+                raise ValueError(f"imputation_params['window_size'] must be a positive integer. Got {window_size!r}.")
+            _check_real_parameter(
+                "imputation_params['window_size']", window_size, minimum=1, maximum=np.iinfo(np.int32).max
             )
 
     @staticmethod

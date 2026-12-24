@@ -117,6 +117,13 @@
   another step such as a `HrvExtraction` as `outlier_correction_algo`) before cloning or running anything; one shared
   numeric validator covers all thresholds (`ValueError` for timedelta/datetime values, bools, NaN/inf, numbers too large
   for a float, and wrong types), and `handle_missing_events` is validated for any object (`pd.NA`, `None`, lists).
+  The step check compares the signature of the action method with the keyword arguments the pipeline passes
+  (`extract(ecg, sampling_rate_hz)`, `detect_outlier(ecg, rpeaks, sampling_rate_hz)`, ...), also in
+  `compute_hrv_from_rpeaks`, `correct_rpeaks_for_hrv` and `resolve_hrv_algos`: an incompatible algorithm such as
+  `QPeakExtractionVanLien2013` as `r_peak_algo` or `hrv_extraction_algo` is a `ValueError` before any processing
+  (before: a raw `TypeError` during the run, or silently accepted when no R-peaks were found); compatible custom
+  algorithms (e.g., an extractor that only sets `points_`) keep working. `imputation_params["window_size"]` rejects
+  `timedelta64`/`datetime64` values, which passed the integer check.
   `HrvExtraction` parameters and algorithm types are validated before the Lipponen correction runs in
   `compute_hrv_results` and `compute_hrv_from_rpeaks`. One shared ECG validator (dataframe, exactly one non-MultiIndex
   numeric non-boolean column `ecg`, NaN allowed) is applied at the pipeline input (before preprocessing), in

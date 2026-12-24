@@ -81,12 +81,13 @@ class EcgProcessingPipeline(Pipeline):
     Results are replaced together on success and cleared before each run, including failed reruns.
 
     The configuration and the ECG are validated before any processing (also before the preprocessing), in every
-    ``handle_missing_events`` mode: a missing or wrongly typed step (e.g., ``r_peak_algo=None`` or a
-    ``HrvExtraction`` as ``outlier_correction_algo``), an invalid parameter value or type of any step (including
-    nested detectors), and an invalid ``handle_missing_events`` raise :class:`ValueError`. An ECG that is not a
-    dataframe with exactly one real-valued numeric column ``ecg`` (strings, booleans, MultiIndex columns, ...) raises
-    :class:`~biopsykit.utils.exceptions.ValidationError`, infinite ECG values raise :class:`ValueError`; NaN is
-    allowed.
+    ``handle_missing_events`` mode: a missing, wrongly typed or incompatible step (e.g., ``r_peak_algo=None``, a
+    ``HrvExtraction`` as ``outlier_correction_algo``, or a custom algorithm whose action method cannot be called
+    with the keyword arguments the pipeline passes, such as ``extract(ecg, sampling_rate_hz)``), an invalid
+    parameter value or type of any step (including nested detectors), and an invalid ``handle_missing_events`` raise
+    :class:`ValueError`. An ECG that is not a dataframe with exactly one real-valued numeric column ``ecg``
+    (strings, booleans, MultiIndex columns, ...) raises :class:`~biopsykit.utils.exceptions.ValidationError`,
+    infinite ECG values raise :class:`ValueError`; NaN is allowed.
 
     Too few R-peaks follow ``handle_missing_events``. The minimum depends on the configured steps: the outlier
     correction needs 3 R-peaks, the Lipponen HRV correction, time-domain HRV and most outlier detectors need 2, and
@@ -106,6 +107,12 @@ class EcgProcessingPipeline(Pipeline):
       ``"warn"`` additionally emits a warning that states which of these results were kept; ``"ignore"`` is silent.
       The same holds for the warnings of the extractor on partly missing samples or a failed quality estimation:
       they are emitted with ``"warn"`` and ``"raise"`` and suppressed with ``"ignore"``.
+
+    The preprocessing (:class:`~biopsykit.signals.ecg.preprocessing.EcgPreprocessingNeurokit`) has its own minimum
+    duration and sampling rate per method (``"neurokit"``: 0.5 s and 50 Hz); it raises
+    :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError` or
+    :class:`~biopsykit.utils.exceptions.EcgProcessingError` in every mode, because nothing can be processed without a
+    cleaned signal. An all-NaN ECG gives an all-NaN cleaned signal, so the extractor decides.
 
     An ECG shorter than the minimum duration of a step raises
     :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError`, except for the R-peak extraction, where the
@@ -245,13 +252,14 @@ class EcgProcessingPipeline(Pipeline):
             the ECG contains infinite values.
         EcgProcessingError
             If no ECG sampling rate is supplied, any supplied rate is invalid (including booleans),
-            aliases disagree, the ECG attribute is missing, or a backend (e.g., NeuroKit) fails on valid input.
+            aliases disagree, the ECG attribute is missing, the rate is below the minimum of the preprocessing method,
+            or a backend (e.g., NeuroKit) fails on valid input.
         ValidationError
             If the ECG is not a dataframe with exactly one real-valued numeric column ``ecg`` (e.g., a NumPy array,
             strings, booleans, MultiIndex columns).
         InsufficientSignalDurationError
-            If the ECG is empty and ``handle_missing_events="raise"``, or too short for the correlation detector (every
-            mode) or for the R-peak extraction (``"raise"``).
+            If the ECG is empty and ``handle_missing_events="raise"``, or too short for the preprocessing or the
+            correlation detector (every mode) or for the R-peak extraction (``"raise"``).
         InsufficientRPeaksError
             If too few R-peaks are available for a configured step and ``handle_missing_events="raise"``.
         """
@@ -394,10 +402,10 @@ class EcgProcessingPipeline(Pipeline):
         return sampling_rate
 
     def _step_specs(self) -> tuple:
-        """Name, step, expected base class, action method, optional flag and rejected classes of every step."""
+        """Name, step, expected base class, step kind (see ``STEP_KEYWORDS``), optional flag and rejected classes."""
         return (
             ("preprocessing_algo", self.preprocessing_algo, BaseEcgPreprocessing, "clean", False, ()),
-            ("r_peak_algo", self.r_peak_algo, BaseEcgExtraction, "extract", False, (HrvExtraction,)),
+            ("r_peak_algo", self.r_peak_algo, BaseEcgExtraction, "extract_rpeaks", False, (HrvExtraction,)),
             (
                 "outlier_detection_algo",
                 self.outlier_detection_algo,
@@ -418,7 +426,7 @@ class EcgProcessingPipeline(Pipeline):
                 "hrv_r_peak_correction_algo",
                 self.hrv_r_peak_correction_algo,
                 RPeakOutlierCorrectionHrvLipponen2019,
-                "correct_outlier",
+                "correct_outlier_hrv",
                 True,
                 (RPeakOutlierCorrection,),
             ),
@@ -426,7 +434,7 @@ class EcgProcessingPipeline(Pipeline):
                 "hrv_extraction_algo",
                 self.hrv_extraction_algo,
                 HrvExtraction,
-                "extract",
+                "extract_hrv",
                 True,
                 (BaseEcgExtraction,),
             ),
