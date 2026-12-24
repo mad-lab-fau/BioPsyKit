@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from biopsykit.example_data import get_saliva_example, get_saliva_example_plate_format
-from biopsykit.saliva import auc, slope, standard_features
+from biopsykit.saliva import auc, slope
 from biopsykit.saliva.utils import _sample_order
 
 TIMES = [-30, -1, 30, 40, 50, 60, 70]
@@ -49,10 +49,20 @@ class TestSampleOrder:
         labels = pd.Index(sorted(f"S{i}" for i in range(10)))
         np.testing.assert_array_equal(_sample_order(labels), np.arange(10))
 
-    def test_non_string_and_categorical_labels_keep_order(self):
+    def test_non_string_labels_sorted_and_categorical_labels_keep_order(self):
         np.testing.assert_array_equal(_sample_order(pd.Index([0, 1, 10])), [0, 1, 2])
+        np.testing.assert_array_equal(_sample_order(pd.Index([2, 0, 1])), [1, 2, 0])
+        np.testing.assert_array_equal(_sample_order(pd.Index([1, "S0"], dtype=object)), [0, 1])
         categorical = pd.CategoricalIndex(["S10", "S2"], categories=["S10", "S2"], ordered=True)
         np.testing.assert_array_equal(_sample_order(categorical), [0, 1])
+
+    def test_unsorted_integer_sample_level_is_sorted(self):
+        # pandas keeps the stored level order [2, 0, 1] when unstacking
+        index = pd.MultiIndex(levels=[["a"], [2, 0, 1]], codes=[[0, 0, 0], [0, 1, 2]], names=["subject", "sample"])
+        data = pd.DataFrame({"cortisol": [5.0, 1.0, 3.0]}, index=index)
+        assert data["cortisol"].unstack("sample").columns.tolist() == [2, 0, 1]
+        result = auc(data, sample_times=[0, 10, 20])
+        assert result.iloc[0].tolist() == [60.0, 40.0]
 
 
 class TestMultiDigitSampleIds:
@@ -193,6 +203,14 @@ class TestLabeledSampleTimes:
         with pytest.raises(ValueError, match=match):
             auc(two_subject_data(), sample_times=sample_times)
 
+    def test_unnamed_dataframe_index_with_several_participant_levels_raises_with_hint(self):
+        # worked by position before #114; a pandas DataFrame is now matched by label
+        data = get_saliva_example()
+        times = pd.DataFrame([TIMES], columns=[str(i) for i in range(7)])
+        with pytest.raises(ValueError, match=r"Index levels \[None\].*to_numpy\(\)"):
+            auc(data, sample_times=times)
+        pd.testing.assert_frame_equal(auc(data, sample_times=times.to_numpy()), auc(data, sample_times=TIMES))
+
     def test_duplicate_samples_in_data_raise(self):
         data = pd.concat([two_subject_data(), two_subject_data().iloc[[0]]])
         with pytest.raises(ValueError, match="duplicate saliva samples"):
@@ -262,5 +280,19 @@ class TestExampleData:
             slope(data, sample_idx=(1, 4), sample_times=individual_df.stack().sample(frac=1, random_state=0)),
             slope(data, sample_idx=(1, 4), sample_times=individual),
         )
-        # standard features do not use sample times
-        assert standard_features(data).notna().all().all()
+
+    def test_pinned_auc_values_with_time_column(self):
+        # get_saliva_example() with the time column [-30, -1, 30, 40, 50, 60, 70]; values identical to main
+        data = get_saliva_example(sample_times=TIMES)
+        result = auc(data)
+        assert result.shape == (26, 2)
+        np.testing.assert_allclose(
+            result.loc[("Intervention", "Vp01")].to_numpy(), [598.75115, -100.13885], rtol=0, atol=1e-9
+        )
+        result = auc(data, remove_s0=True, compute_auc_post=True)
+        np.testing.assert_allclose(
+            result.loc[("Control", "Vp03")].to_numpy(), [870.418075, -72.035925, 104.05725], rtol=0, atol=1e-9
+        )
+        pd.testing.assert_frame_equal(
+            result, auc(data[["cortisol"]], sample_times=TIMES, remove_s0=True, compute_auc_post=True)
+        )

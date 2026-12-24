@@ -314,11 +314,14 @@ def _check_sample_times(sample_times: npt.NDArray) -> None:
 def _sample_order(labels: pd.Index) -> npt.NDArray[np.int_]:
     """Return the positions that put sample labels into sample order.
 
-    The sample order is the sorted order of the sample labels. String labels are sorted with numbers compared by
-    value, i.e., runs of digits are zero-padded to a common width before sorting (``"S2"`` before ``"S10"``,
-    ``"2"`` before ``"10"``). If all runs of digits have the same width (e.g., ``"S0"``, ..., ``"S9"``), this is the
-    plain lexicographic order. Categorical sample labels keep their category order, all other labels (e.g., integers)
-    keep the given (sorted) order.
+    The sample order is the sorted order of the sample labels:
+
+    * String labels are sorted with numbers compared by value, i.e., runs of digits are zero-padded to a common width
+      before sorting (``"S2"`` before ``"S10"``, ``"2"`` before ``"10"``). If all runs of digits have the same width
+      (e.g., ``"S0"``, ..., ``"S9"``), this is the plain lexicographic order.
+    * Categorical labels keep their category order.
+    * All other labels (e.g., integers) are sorted by value. Labels that cannot be compared with each other (e.g., a
+      mix of integers and strings) keep their order.
 
     Parameters
     ----------
@@ -332,11 +335,18 @@ def _sample_order(labels: pd.Index) -> npt.NDArray[np.int_]:
 
     """
     positions = np.arange(len(labels))
-    if isinstance(labels.dtype, pd.CategoricalDtype) or not all(isinstance(label, str) for label in labels):
+    if isinstance(labels.dtype, pd.CategoricalDtype):
         return positions
-    width = max((len(run) for label in labels for run in re.findall(r"\d+", label)), default=0)
-    keys = [re.sub(r"\d+", lambda m: m.group().zfill(width), label) for label in labels]
-    return np.array(sorted(positions, key=lambda i: (keys[i], labels[i])), dtype=int)
+    labels = list(labels)
+    if all(isinstance(label, str) for label in labels):
+        width = max((len(run) for label in labels for run in re.findall(r"\d+", label)), default=0)
+        keys = [(re.sub(r"\d+", lambda m: m.group().zfill(width), label), label) for label in labels]
+    else:
+        keys = labels
+    try:
+        return np.array(sorted(positions, key=lambda i: keys[i]), dtype=int)
+    except TypeError:
+        return positions
 
 
 def _unstack_samples(data: pd.Series) -> pd.DataFrame:
@@ -396,7 +406,7 @@ def _get_sample_times(
     # samples used for the computation (without the first sample if remove_s0 is True)
     wide = _unstack_samples((_remove_s0(data) if remove_s0 else data)[saliva_type])
     if sample_times is None:
-        times = _sample_times_from_column(data)
+        times = _sample_times_from_column(data, saliva_type)
     elif isinstance(sample_times, pd.Series | pd.DataFrame):
         # labeled times only need entries for the samples that are used
         times = _labeled_sample_times(sample_times, wide)
@@ -413,12 +423,13 @@ def _get_sample_times(
     return times
 
 
-def _sample_times_from_column(data: pd.DataFrame) -> pd.Series | pd.DataFrame:
+def _sample_times_from_column(data: pd.DataFrame, saliva_type: str) -> pd.Series | pd.DataFrame:
     if "time" in data.index.names:
         data = data.reset_index("time")
     if "time" not in data.columns:
         raise ValueError("No sample times specified!")
-    times = _unstack_samples(data["time"])
+    # the time column is long-format sample times, aligned to all samples (including a first sample to be removed)
+    times = _labeled_sample_times(data["time"], _unstack_samples(data[saliva_type]))
     first = times.iloc[0]
     if all(np.array_equal(row, first.to_numpy(), equal_nan=True) for row in times.to_numpy()):
         # all participants have the same saliva times
@@ -431,18 +442,22 @@ def _positional_sample_times(sample_times: arr_t | Sequence, wide: pd.DataFrame)
 
     The positions follow the sample order (see :func:`_sample_order`), and rows follow the sorted participant keys
     (as returned by unstacking the `sample` index level). Accepted shapes are (n_samples,) for shared times and
-    (n_participants, n_samples) for per-participant times. The shapes (1, n_samples) and (n_samples, 1) are treated
-    as shared times, and additional axes of length 1 (e.g., (n_participants, n_samples, 1)) are dropped.
+    (n_participants, n_samples) for per-participant times. Axes of length 1 are dropped (so (1, n_samples) and
+    (n_samples, 1) are shared times), except the sample axis of per-participant times for a single sample, i.e.,
+    (n_participants, 1).
     """
     n_participants, n_samples = wide.shape
     times = np.asarray(sample_times)
-    while times.ndim > 2 and 1 in times.shape:
-        # drop the first axis of length 1, so that (n_participants, 1, 1) keeps its participant axis
-        times = times.squeeze(axis=times.shape.index(1))
+    squeezed = np.squeeze(times)
+    if times.ndim >= 2 and n_samples == 1 and n_participants > 1 and squeezed.shape == (n_participants,):
+        # one sample with individual times: squeezing would lose the sample axis
+        squeezed = squeezed.reshape(n_participants, 1)
+    if times.ndim >= 1 and squeezed.ndim == 0:
+        # one participant with one sample
+        squeezed = squeezed.reshape(1)
+    times = squeezed
     if times.ndim == 2 and times.shape == (n_participants, n_samples):
         return pd.DataFrame(times, index=wide.index, columns=wide.columns)
-    if times.ndim == 2 and times.shape in ((1, n_samples), (n_samples, 1)):
-        times = times.ravel()
     if times.ndim == 1:
         if times.shape[0] != n_samples:
             raise ValueError(
@@ -520,7 +535,9 @@ def _align_participants(sample_times: pd.DataFrame, participants: pd.Index) -> p
     if unknown:
         raise ValueError(
             f"Index levels {unknown} of 'sample_times' are no participant index levels of 'data' "
-            f"({list(participants.names)})."
+            f"({list(participants.names)}). Sample times given as pandas DataFrame are matched by label, so their "
+            "index must be named after participant index levels of 'data'; pass a list or numpy array (e.g., "
+            "'sample_times.to_numpy()') to match them by position."
         )
     keys = participants.to_frame(index=False)[level_names]
     keys = pd.MultiIndex.from_frame(keys) if len(level_names) > 1 else pd.Index(keys.iloc[:, 0])

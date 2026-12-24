@@ -314,8 +314,9 @@ def auc(
         * list or :any:`numpy.ndarray` (matched by **position**): shape (n_samples,) if saliva times are the same
           for all participants, or (n_participants, n_samples) if saliva times are individual for all participants.
           Samples (columns) are in *sample order*, i.e., the sorted sample labels of ``data``, where numbers in
-          string labels are compared by value (``"S2"`` before ``"S10"``). Participants (rows) are in the sorted
-          order of the other index levels of ``data`` (as returned by ``data.unstack("sample")``).
+          string labels are compared by value (``"S2"`` before ``"S10"``) and categorical labels keep their category
+          order. Participants (rows) are in the sorted order of the other index levels of ``data`` (as returned by
+          ``data.unstack("sample")``).
         * :class:`~pandas.Series` or :class:`~pandas.DataFrame` (matched by **label**): a Series indexed by sample
           labels (same times for all participants), a Series with participant and `sample` index levels (long format,
           e.g., the output of :func:`~biopsykit.saliva.utils.sample_times_datetime_to_minute`), or a DataFrame with
@@ -454,8 +455,9 @@ def slope(
         * list or :any:`numpy.ndarray` (matched by **position**): shape (n_samples,) if saliva times are the same
           for all participants, or (n_participants, n_samples) if saliva times are individual for all participants.
           Samples (columns) are in *sample order*, i.e., the sorted sample labels of ``data``, where numbers in
-          string labels are compared by value (``"S2"`` before ``"S10"``). Participants (rows) are in the sorted
-          order of the other index levels of ``data`` (as returned by ``data.unstack("sample")``).
+          string labels are compared by value (``"S2"`` before ``"S10"``) and categorical labels keep their category
+          order. Participants (rows) are in the sorted order of the other index levels of ``data`` (as returned by
+          ``data.unstack("sample")``).
         * :class:`~pandas.Series` or :class:`~pandas.DataFrame` (matched by **label**): a Series indexed by sample
           labels (same times for all participants), a Series with participant and `sample` index levels (long format,
           e.g., the output of :func:`~biopsykit.saliva.utils.sample_times_datetime_to_minute`), or a DataFrame with
