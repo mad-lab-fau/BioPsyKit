@@ -1,12 +1,14 @@
 """Utility functions for the ``biopsykit.protocols`` module."""
 
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from pandas._libs.lib import is_timedelta_or_timedelta64_array
 
 from biopsykit.utils._datatype_validation_helper import _assert_len_list
+from biopsykit.utils.data_processing import split_dataframe_into_subphases
 from biopsykit.utils.dtypes import SalivaMeanSeDataFrame
 from biopsykit.utils.exceptions import ValidationError
 
@@ -68,3 +70,49 @@ def _check_sample_times_match(data: SalivaMeanSeDataFrame, sample_times: Sequenc
             "Number of saliva samples in data does not match number of samples in 'sample_times'. "
             f"Expected {len(data)}, got {len(sample_times)}."
         )
+
+
+def _split_rpeak_dict_into_subphases(data_dict: dict, subphases: dict[str, Any]) -> dict:
+    """Split R-peak dataframes in a nested dictionary into subphases based on their ``r_peak_time``.
+
+    The R-peak schema (:obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`) stores the R-peak time in the column
+    ``r_peak_time`` and has the running ``heartbeat_id`` as index. Subphases can only be derived from datetime
+    R-peak times.
+
+    Subphase times are relative to the time of the first R-peak and follow the same boundary rule as
+    :func:`~biopsykit.utils.data_processing.split_dict_into_subphases`: half-open ``(start, end]``, a subphase
+    starting at 0 includes the first R-peak. An R-peak exactly on a boundary belongs only to the earlier subphase.
+    If the duration of the last subphase is 0, it lasts until (and includes) the last R-peak. Rules for invalid and
+    missing data:
+
+    * non-increasing (including duplicate) R-peak times raise a ``ValueError``
+    * an R-peak with missing time (NaT) cannot be assigned to a subphase with certainty. It is attributed to the
+      subphases of its neighboring valid R-peaks, which become empty (and thus NaN in the HRV results). All other
+      subphases are unchanged
+    * if the time of the *first* R-peak is missing, the origin of all subphase times is unknown and all subphases of
+      this recording are empty (NaN in the HRV results). The origin is not reconstructed, and the boundaries are
+      never shifted. Other recordings are unaffected
+    * empty R-peak data result in empty subphases
+    """
+    result_dict = {}
+    for key, value in data_dict.items():
+        if isinstance(value, dict):
+            result_dict[key] = _split_rpeak_dict_into_subphases(value, subphases)
+            continue
+        if not isinstance(value, pd.DataFrame):
+            raise ValidationError(f"Expected dict or DataFrame, got {type(value)}.")
+        result_dict[key] = _split_rpeak_dataframe(value, subphases)
+    return result_dict
+
+
+def _split_rpeak_dataframe(rpeaks: pd.DataFrame, subphases: dict[str, Any]) -> dict[str, pd.DataFrame]:
+    if len(rpeaks) > 0 and (
+        "r_peak_time" not in rpeaks.columns or not pd.api.types.is_datetime64_any_dtype(rpeaks["r_peak_time"])
+    ):
+        raise ValueError("Splitting R-peaks into subphases requires the datetime column 'r_peak_time'.")
+    split = split_dataframe_into_subphases(rpeaks, subphases, time_column="r_peak_time")
+    return {name: _finalize_subphase(df) for name, df in split.items()}
+
+
+def _finalize_subphase(rpeaks: pd.DataFrame) -> pd.DataFrame:
+    return rpeaks.reset_index(drop=True).rename_axis("heartbeat_id")

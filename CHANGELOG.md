@@ -10,9 +10,49 @@
   transition. The default `"raise"` keeps the previous `ValueError`.
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
+- `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
+  too short for a processing step (used by ECG and ICG preprocessing, see #100, #138).
+- `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
+  dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
+  `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
 
 ### Breaking changes
 
+- `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
+  every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
+  (first timestamp for datetime, 0 for numeric times), and a subphase starting at 0 is closed at its start (the sample
+  at `t = 0` belongs to the first subphase). A boundary sample belongs only to the *earlier* subphase; an open-ended last
+  subphase (duration 0) still lasts until (and includes) the last valid time. The rule applies to
+  `split_dict_into_subphases`, `split_dataframe_into_subphases`, `BaseProtocol.compute_hr_results` /
+  `compute_hr_ensemble` / HR and HRV above baseline, and `compute_hrv_results` (R-peaks, `r_peak_time`), for fixed
+  durations, open-ended and `(start, end)` tuple subphases (per tuple; gaps belong to no subphase, overlaps to both).
+  Before, `DatetimeIndex` data and R-peaks were inclusive at both ends and counted a sample exactly on a boundary in
+  both adjacent subphases. Results change only where a sample lies exactly on a boundary of datetime HR data or
+  R-peaks (e.g., 1 Hz datetime data on a grid including the boundary seconds, R-peaks at integer boundary times);
+  numeric data (e.g. the default `resample_sec=True` path with index `1..N`) are unchanged. On the example data
+  (per-beat HR and R-peaks of Vp01/Vp02, MIST HR) no sample lies on a boundary, so results are unchanged. For
+  `get_hr_subject_data_dict_example()` (Vp01/Vp02, phases Preparation, Talk, Math) resampled to 1 Hz and placed on a
+  datetime grid starting at 0 s, with subphases `{"Start": 20, "Middle": 30, "End": 10}`, 12 duplicated boundary
+  samples (2 per phase, 6 phases) are removed (377 to 365 samples), 12 of 18 subphase means change (the "Start"
+  means do not), and the largest change is -1.003 bpm (Vp01 Math End, 91.193 to 90.190). Subphase plot spans and
+  markers (`hr_ensemble_plot`) are unchanged. Missing-time and validation rules are unchanged.
+
+- `biopsykit.utils.data_processing`: `split_dict_into_subphases` and `get_subphase_durations` no longer interpret
+  subphase boundaries as row positions (#129). Data without time information (neither `DatetimeIndex` nor numeric index
+  named `time`/`time_s`/`time_sec`/`seconds`/`sec`/`t`) now raise a `ValueError` instead of being sliced by rows.
+  Unnamed or differently named numeric indices (incl. `RangeIndex`) are rejected because they cannot be told apart from
+  row positions; pass the times via the new `time_column` of `split_dataframe_into_subphases`. `get_subphase_durations` takes an
+  optional `time_column`, never returns row counts, and raises a `ValueError` for an open-ended last subphase (duration 0) if
+  `data` has no time information. Subphases are split half-open `(start, end]` relative to the origin (see the
+  boundary convention entry above, #131), reproducing the former row-based results for 1 Hz data with index `1..N`
+  (as returned by `resample_sec`); for a zero-based 1 Hz index `0..N-1`, old `iloc[a:b]` was `[a, b)`, so results
+  differ by one row at the boundaries (e.g., HR `[70, 80, 90, 100]` at `0..3 s` with `{"A": 2, "B": 0}`: A/B were
+  75/95 bpm, now 80/100 bpm). Infinite and non-increasing
+  times raise a `ValueError` in the splitting and in `get_subphase_durations` alike; the end of an open-ended last
+  subphase is never before its start, and `hr_ensemble_plot` uses seconds instead of row counts for all markers. Its x-axis is validated (finite, strictly
+  increasing) and `DatetimeIndex` data (any resolution: ns, us, ms, s; also in `hr_ensemble_plot_df`) are drawn as elapsed seconds since the
+  first timestamp; explicitly named
+  non-time indices (e.g. `sample`, `time_ms`) raise a `ValueError`, unnamed numeric indices stay accepted as seconds.
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
   `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
   also catch it.
@@ -73,9 +113,107 @@
   error (`RPeakOutlierCorrection` appends "(after outlier removal)" to the count) if too few peaks remain. No
   partial results are published. Inputs with enough R-peaks are unchanged.
   `RPeakExtractionNeurokit` still returns typed empty results.
+- **Breaking** `biopsykit.signals.ecg.EcgProcessor`: Deprecated (the class since 0.13.1, the public
+  methods since 0.15.0). Creating an instance and calling its public methods (`ecg_process`, `outlier_corrections`, `outlier_params_default`, `correct_outlier`,
+  `correct_rpeaks`, `hrv_process`, `hrv_batch_process`, `ecg_estimate_rsp`, `rsa_process`) now emits a
+  `FutureWarning` since 0.15.0 (previously a `DeprecationWarning` on construction only) attributed to the calling code.
+  Migration: use `EcgProcessingPipeline`, `RPeakExtractionNeurokit`, the `outlier_correction` algorithms, and
+  `HrvExtraction`. No internal code calls `EcgProcessor` anymore.
+- **Breaking** `biopsykit.protocols.BaseProtocol.compute_hrv_results`: Computes HRV from the new R-peak schema
+  with `RPeakOutlierCorrectionHrvLipponen2019` and `HrvExtraction`, like `EcgProcessingPipeline`. `rpeak_data`
+  (`add_hr_data`) must contain the columns `r_peak_sample` (was `R_Peak_Idx`) and `rr_interval_ms` (was
+  `RR_Interval`, in seconds); `rpeaks_` of `EcgProcessingPipeline` can be passed as is. The parameter `hrv_params`
+  is removed; all parameters after `dict_levels` are keyword-only. New required `sampling_rate_hz` (previously
+  hidden default 256 Hz). Replace `hrv_params={"hrv_types": ...}` by `hrv_extraction_algo=HrvExtraction(hrv_types=...)`
+  and `hrv_params={"correct_rpeaks": False}` by `hrv_r_peak_correction_algo=None`. The default HRV types change
+  from time + nonlinear to time + frequency and the result gains `HRV_MeanHR`. Time-domain columns are unchanged,
+  nonlinear columns (their number depends on the recording length) now need `HrvExtraction("all")`, and
+  `HRV_MeanHR` plus the frequency-domain columns are added. Without R-peak correction the new and the old computation agree to numerical
+  precision for identical R-peaks;
+  with correction they differ slightly because of the rounding fix of `RPeakOutlierCorrectionHrvLipponen2019` (see
+  Bugfixes).
+  Phases (or subphases) with empty R-peaks or missing values give NaN in all columns of the configured HRV types;
+  non-empty phases with too few R-peaks raise `InsufficientRPeaksError`; non-positive RR intervals, complex or
+  infinite values, and non-increasing samples raise `ValueError`. Splitting into subphases uses the datetime column
+  `r_peak_time` (half-open `(start, end]`, see the boundary convention entry above, #131; a last subphase of duration 0 lasts until the last R-peak; a missing time
+  makes the neighboring subphases NaN, a missing time of the first R-peak (the origin of the subphase times) makes all
+  subphases of that recording NaN; non-increasing times raise `ValueError`).
+- **Breaking** `biopsykit.signals.ecg.plotting`: `hrv_plot`, `rr_distribution_plot`, `hrv_poincare_plot`, and
+  `hrv_frequency_plot` take R-peaks in the new schema (`r_peak_sample`; `hrv_plot` also `rr_interval_ms`) and the
+  required `sampling_rate_hz` (was `sampling_rate`, default 256). `hrv_plot` no longer accepts `ecg_processor`,
+  `key`, and `ecg_signal`; it has the new parameter `hrv_r_peak_correction_algo`. Replace
+  `hrv_plot(ecg_processor=ep, key=k)` by `hrv_plot(rpeaks, sampling_rate_hz)`. Invalid or missing R-peak values
+  raise `ValueError`, too few R-peaks `InsufficientRPeaksError`.
+- **Breaking** Heart rate schema: The heart rate column `Heart_Rate` was renamed to `heart_rate_bpm` (beats per
+  minute), like in `EcgProcessingPipeline.rpeaks_` and `CFT`. The time-based index (`time`) of heart rate data is
+  unchanged. Stored heart rate data keep their values: HR results, `hr_ensemble`, `mean_per_subject` and
+  above-baseline results computed from the stored example data are numerically identical to the previous version
+  (only the column name changes). Re-processing the raw ECG with `EcgProcessingPipeline` (as the example notebooks
+  now do instead of `EcgProcessor`) is not value-preserving: the beat sets differ (e.g., 875 vs. 874 R-peaks for one
+  recording) and so do the heart rates (e.g., Baseline mean heart rate +0.37 bpm for Vp01 and +0.89 bpm for Vp02).
+  Ambiguous frames containing both `Heart_Rate` and `heart_rate_bpm` are rejected consistently by the validators,
+  writers, loaders (within one sheet; separate legacy and migrated sheets of one file still load) and converters.
+
+  | Module | Old | New |
+  | --- | --- | --- |
+  | `biopsykit.utils.dtypes` | `HeartRateDataFrame` / `HeartRatePhaseDict` / `HeartRateSubjectDataDict` with column `Heart_Rate` | column `heart_rate_bpm` (`HEART_RATE_DATAFRAME_COLUMNS == ["heart_rate_bpm"]`) |
+  | `biopsykit.utils.dtypes` | `is_heart_rate_dataframe`, `is_hr_phase_dict`, `is_hr_subject_data_dict` accept `Heart_Rate` | raise `ValidationError` for `Heart_Rate` with a migration message |
+  | `biopsykit.io.ecg` | `write_hr_phase_dict`, `write_hr_phase_dict_csv` write `Heart_Rate` | write `heart_rate_bpm` (legacy or ambiguous data is rejected by the format check) |
+  | `biopsykit.io.ecg` | loaders read `Heart_Rate` files | `load_hr_phase_dict`, `load_hr_phase_dict_folder`, `load_hr_phase_dict_csv` rename `Heart_Rate` to `heart_rate_bpm` while loading and emit a `FutureWarning` (once per call); the legacy support will be removed in a future version |
+  | `biopsykit.protocols.BaseProtocol` | `hr_results` (`compute_hr_results` with `mean_per_subject`) and `hr_above_baseline_results` have the column `Heart_Rate` | column `heart_rate_bpm` (`hr_ensemble` has one column per subject and is unchanged) |
+  | `biopsykit.protocols.BaseProtocol.add_hr_data` | accepts `Heart_Rate` data | rejects `Heart_Rate` data (`ValidationError`); convert it with `legacy_convert_hr_data` |
+  | `biopsykit.signals.ecg.plotting` | `hr_plot`, `hr_distribution_plot` read the column `Heart_Rate` (`hr_distribution_plot` plotted all columns) | read the column `heart_rate_bpm` (only this column is plotted); `Heart_Rate` or ambiguous data and frames without any value raise `ValueError`. Partially missing values give gaps, nan-aware statistics, and the number of missing values is shown (legend label of `hr_plot`, `n = X of Y` in `hr_distribution_plot`). `hr_plot` no longer reads the column `R_Peak_Outlier`, pass the outlier times via `outlier` |
+  | `biopsykit.signals.ecg.plotting.ecg_plot` | `ecg_plot(ecg_processor, key)` or `ecg_plot(ecg_signal=..., heart_rate=..., sampling_rate=256)` with `ECG_Clean`, `ECG_Quality`, `ECG_R_Peaks`, `R_Peak_Outlier` | `ecg_plot(ecg_processed, rpeaks, sampling_rate_hz)` with `ecg_processed_` (columns `ecg`, `ecg_quality`, `r_peak_indicator`, `r_peak_outlier`) and `rpeaks_` (`r_peak_sample`, `heart_rate_bpm`) of `EcgProcessingPipeline`. The ECG panel marks the original detections and outliers (signal-level indicators), the heart rate panel the corrected peaks. Fractional, out-of-bounds, or missing R-peak positions raise `ValueError`. `ecg_processor`, `key`, `ecg_signal`, `heart_rate`, `sampling_rate` raise a `TypeError` with a migration message |
+  | `biopsykit.signals.ecg.plotting.individual_beats_plot` | `individual_beats_plot(ecg_signal, rpeaks, sampling_rate=256)` with `ECG_Clean` | `individual_beats_plot(ecg_processed, rpeaks, sampling_rate_hz)` with `ecg_processed_` (column `ecg`) and `rpeaks_` (or the R-peak samples); legacy arguments and columns raise a `TypeError` |
+  | `biopsykit.example_data` | `get_hr_subject_data_dict_example`, `get_hr_subject_data_dict_tuple_example`, `get_mist_hr_example` return `Heart_Rate` | return `heart_rate_bpm` (the example files are converted while loading; they are not modified) |
+
+  `ecg_plot` and `individual_beats_plot` raise `ValueError` for missing values in the used columns (`ecg`,
+  `ecg_quality`, `r_peak_sample`); they are not dropped silently. `CFT.cft_plot` uses `hr_plot` and therefore shows
+  partially missing heart rates as gaps.
+
+  The deprecated `EcgProcessor` keeps its legacy outputs, including the `Heart_Rate` column of failed phases.
+
+  Migration: convert in-memory legacy data with `biopsykit.utils.legacy_helper.legacy_convert_hr_data` (dataframes and
+  nested dicts, e.g., `EcgProcessor.heart_rate`), legacy R-peaks with `legacy_convert_rpeak_data` (`R_Peak_Idx` to
+  `r_peak_sample`, `RR_Interval` in seconds to `rr_interval_ms` in milliseconds, the time index to the column
+  `r_peak_time`, `Heart_Rate` to `heart_rate_bpm`; fractional `R_Peak_Idx` values of imputed peaks are rounded to the
+  nearest sample, ties to even; rounding collisions, missing samples and ambiguous legacy/new column pairs raise
+  `ValueError`; a missing RR interval stays NaN; other columns are preserved; numeric indices are kept and not
+  interpreted as times), and legacy files with `legacy_convert_hr_phase_dict`. Rounding can change uncorrected HRV
+  slightly (max. |Δ| 0.0048 ms SDNN, 0.091 ms RMSSD, 0.00015 HF; `HRV_MeanNN` and `HRV_MeanHR` unchanged); with the
+  default Lipponen correction the results are identical. Timestamps and imputed peak positions of legacy data can
+  disagree by about 2 s. Outputs of the deprecated `EcgProcessor`
+  (`ecg_result`, `heart_rate`, `rpeaks`) cannot be passed to `ecg_plot`, `individual_beats_plot`, `Protocol.add_hr_data`
+  and `compute_hrv_results` anymore without these conversions (and `ecg_result` has no conversion); use
+  `EcgProcessingPipeline` instead.
 
 ### Bugfixes
+- `biopsykit.utils.data_processing`, `biopsykit.protocols`: Splitting into subphases (`split_dict_into_subphases`,
+  `get_subphase_durations`, `BaseProtocol.compute_hr_results`, HR/HRV above baseline, `hr_ensemble_plot` subphase
+  markers) is now time-based and shares one implementation with the R-peak splitter. The open-ended last subphase
+  (duration 0) used the row count as seconds and dropped trailing samples for data with fewer rows than seconds (e.g.,
+  one row per heartbeat); it now ends at the last valid timestamp. Missing times (NaT/NaN) empty the neighboring
+  subphases and non-increasing times raise a `ValueError`; missing values (NaN) stay in their subphase (#129).
 
+- `biopsykit.signals.ecg`: `RPeakOutlierCorrectionHrvLipponen2019` (and therefore `EcgProcessingPipeline` with HRV
+  correction) rounds the R-peak positions rebuilt from the cumulative `rr_interval_ms` to the nearest sample instead of
+  truncating them. Truncation moved peaks by one sample wherever floating-point error left the sum slightly below an
+  integer, e.g., perfectly regular rhythms got RR intervals of N-1, N, and N+1 samples and a non-zero RMSSD/SDNN.
+  Corrected R-peaks, and HRV parameters computed from them (including frequency-domain measures), change. The
+  reconstruction step moves a peak by at most one sample, but NeuroKit's subsequent artifact classification can amplify
+  this (e.g., a beat is classified differently and its final position moves by several samples). On the example ECG
+  data, about 6-34 % of the corrected peaks of a phase move; the largest observed changes were 0.023 ms for
+  `HRV_MeanNN`, 0.132 ms for `HRV_SDNN`, and 0.360 ms for `HRV_RMSSD`. Results saved with earlier versions need
+  recomputation for exact agreement. The correction now raises a `ValueError` if reconstructed or corrected R-peak
+  positions are not strictly increasing (e.g., two peaks fall on the same sample, or RR intervals are not positive)
+  and if the first `r_peak_sample` or any used `rr_interval_ms` is missing or infinite (the unused last interval may be
+  missing); previously this gave duplicate peaks or a pandas `IntCastingNaNError`.
+  The legacy `EcgProcessor.correct_rpeaks` is unchanged.
+- `biopsykit.io`: Folder loaders (`PSGDataset.load_data_folder`, `FibionDataset.from_folder`,
+  `load_folder_nilspod`, `load_synced_session_nilspod`, `load_hr_phase_dict_folder`, `load_hr_phase_dict_csv`,
+  `load_logs_all_subjects`, `load_log_one_subject`, `load_withings_sleep_analyzer_raw_folder`) and
+  `biopsykit.utils.file_handling.get_subject_dirs` now ignore macOS AppleDouble files (names starting with `._`)
+  instead of failing or trying to parse them.
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
   default string and categorical ordering. Raise a descriptive `ValueError` for missing x or hue values before
@@ -150,6 +288,8 @@
   `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input. Signals too short for the
   filter (fewer than two ECG samples, or too few ICG samples for the selected filter) now give NaN output with the input
   index instead of a filter error. Results for signals long enough to filter are unchanged.
+- `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
+  pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
 
 ### Changes
 
@@ -180,6 +320,12 @@
 - `biopsykit` (optional `mne` extra): Raise the minimum MNE version to 1.10.0 (`mne>=1.10.0,<2`). Older releases
   do not work with the required NumPy 2 (MNE 1.2.1 calls the removed `np.in1d`), and MNE 1.8 and 1.9 cannot import
   `mne.io` (and thus read EDF files) with SciPy >= 1.17, which removed `scipy.special.sph_harm`.
+
+- `biopsykit.utils.dtypes`: Added `RPeakResultDataFrame` and `is_r_peak_result_dataframe` for the R-peak schema of the
+  ECG pipeline algorithms.
+- Docs: `ECG_Processing_Example`, `ECG_Analysis_Example`, and `Protocol_Example` use the `EcgProcessingPipeline`,
+  `HrvExtraction`, the new R-peak schema, and `heart_rate_bpm` instead of the deprecated `EcgProcessor`. The `README`
+  quick example and the `RspProcessor.rsp_compute_rate` docstring no longer use `EcgProcessor`.
 
 ### Internal Changes
 

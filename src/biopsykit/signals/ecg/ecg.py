@@ -1,7 +1,10 @@
 """Module for processing ECG data."""
 
+import functools
+import re
 import warnings
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from typing import Literal, Optional
 
 import neurokit2 as nk
@@ -14,7 +17,7 @@ from biopsykit.signals._base import _BaseProcessor
 from biopsykit.utils.array_handling import find_extrema_in_radius, remove_outlier_and_interpolate, sanitize_input_1d
 from biopsykit.utils.dtypes import (
     ECG_RESULT_DATAFRAME_COLUMNS,
-    HEART_RATE_DATAFRAME_COLUMNS,
+    LEGACY_HEART_RATE_COLUMN,
     R_PEAK_DATAFRAME_COLUMNS,
     EcgRawDataFrame,
     EcgResultDataFrame,
@@ -34,6 +37,54 @@ from biopsykit.utils.exceptions import EcgProcessingError
 ERROR_HANDLING = Literal["raise", "warn", "ignore"]
 """Available behavior types when dealing with ECG processing errors."""
 
+_IN_DEPRECATED_CALL: ContextVar[bool] = ContextVar("_IN_DEPRECATED_CALL", default=False)
+
+_REPLACEMENT_PIPELINE = ":class:`~biopsykit.signals.ecg.EcgProcessingPipeline`"
+_REPLACEMENT_OUTLIER = (
+    "the outlier detectors and :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrection` in "
+    ":mod:`biopsykit.signals.ecg.outlier_correction`"
+)
+_REPLACEMENT_HRV_CORRECTION = ":class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019`"
+_REPLACEMENT_HRV = (
+    f"{_REPLACEMENT_HRV_CORRECTION} and :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction` "
+    "(or the HRV steps of :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`)"
+)
+_REPLACEMENT_RSP = (
+    ":func:`neurokit2.ecg_rsp` and :func:`neurokit2.hrv_rsa` directly (no replacement in the new API yet)"
+)
+
+
+def _deprecation_message(name: str, replacement: str, since: str = "0.15.0") -> str:
+    plain = re.sub(r":\w+:`~?([^`]+)`", r"\1", replacement)
+    return (
+        f"{name} is deprecated since version {since} and will be removed in a future version. "
+        f"Please use {plain} instead."
+    )
+
+
+def _deprecated_method(replacement: str) -> Callable:
+    """Warn with a ``FutureWarning`` when a public ``EcgProcessor`` method is called directly.
+
+    Calls between ``EcgProcessor`` methods (e.g., ``hrv_process`` calling ``correct_rpeaks``) do not warn again.
+    """
+
+    def decorator(func: Callable) -> Callable:
+        message = _deprecation_message(f"EcgProcessor.{func.__name__}", replacement)
+
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            if not _IN_DEPRECATED_CALL.get():
+                warnings.warn(message, FutureWarning, stacklevel=2)
+            token = _IN_DEPRECATED_CALL.set(True)
+            try:
+                return func(*args, **kwargs)
+            finally:
+                _IN_DEPRECATED_CALL.reset(token)
+
+        return wrapper
+
+    return decorator
+
 
 def _hrv_process_get_hrv_types(hrv_types: str | Sequence[str]) -> Sequence[str]:
     if hrv_types is None:
@@ -52,7 +103,17 @@ def _hrv_process_get_hrv_types(hrv_types: str | Sequence[str]) -> Sequence[str]:
 
 
 class EcgProcessor(_BaseProcessor):
-    """Class for processing ECG data."""
+    """Class for processing ECG data.
+
+    .. deprecated:: 0.13.1
+        ``EcgProcessor`` is deprecated and will be removed in a future version. Use
+        :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` (with
+        :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`, the outlier detection and
+        correction algorithms in :mod:`biopsykit.signals.ecg.outlier_correction`, and
+        :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction`) instead. Creating an instance has emitted a
+        ``DeprecationWarning`` since 0.13.1. Since 0.15.0, creating an instance and calling its public methods
+        raise a ``FutureWarning``.
+    """
 
     def __init__(
         self,
@@ -62,6 +123,9 @@ class EcgProcessor(_BaseProcessor):
         include_start: bool | None = False,
     ):
         """Initialize a new ``EcgProcessor`` instance.
+
+        .. deprecated:: 0.13.1
+            Use :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` instead.
 
         To use this class simply pass data in form of a :class:`~pandas.DataFrame` (or a dict of such).
         If the data was recorded during a study that consists of multiple phases, the ECG data can be split into single
@@ -136,11 +200,10 @@ class EcgProcessor(_BaseProcessor):
         >>> ecg_processor = EcgProcessor(data=data, sampling_rate=sampling_rate, time_intervals=time_intervals)
 
         """
-        # issue deprecation warning that EcgProcessor is deprecated
         warnings.warn(
-            "EcgProcessor is deprecated and will be removed in a future version. "
-            "Please use the new ECG processing pipeline instead.",
-            DeprecationWarning,
+            _deprecation_message("EcgProcessor", _REPLACEMENT_PIPELINE, since="0.13.1"),
+            FutureWarning,
+            stacklevel=2,
         )
 
         if sampling_rate is None:
@@ -208,6 +271,7 @@ class EcgProcessor(_BaseProcessor):
         """
         return self.heart_rate
 
+    @_deprecated_method(_REPLACEMENT_PIPELINE)
     def ecg_process(
         self,
         outlier_correction: str | Sequence[str] | None = "all",
@@ -217,6 +281,9 @@ class EcgProcessor(_BaseProcessor):
         errors: ERROR_HANDLING | None = "raise",
     ) -> None:
         """Process ECG signal.
+
+        .. deprecated:: 0.15.0
+            Use :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` instead.
 
         The ECG processing pipeline consists of the following steps:
 
@@ -321,7 +388,7 @@ class EcgProcessor(_BaseProcessor):
                 ecg_result, rpeaks, heart_rate = (
                     pd.DataFrame(columns=ECG_RESULT_DATAFRAME_COLUMNS),
                     pd.DataFrame(columns=R_PEAK_DATAFRAME_COLUMNS),
-                    pd.DataFrame(columns=HEART_RATE_DATAFRAME_COLUMNS),
+                    pd.DataFrame(columns=[LEGACY_HEART_RATE_COLUMN]),
                 )
 
             self.ecg_result[name] = ecg_result
@@ -396,8 +463,15 @@ class EcgProcessor(_BaseProcessor):
         return _EcgResultDataFrame(ecg_result), _RPeakDataFrame(rpeaks)
 
     @classmethod
+    @_deprecated_method(_REPLACEMENT_OUTLIER)
     def outlier_corrections(cls) -> Sequence[str]:
         """Return all possible outlier correction methods.
+
+        .. deprecated:: 0.15.0
+            Use the outlier detection algorithms and
+            :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrection` from
+            :mod:`biopsykit.signals.ecg.outlier_correction` (as configured in
+            :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) instead.
 
         Currently available outlier correction methods are:
 
@@ -438,8 +512,15 @@ class EcgProcessor(_BaseProcessor):
         return list(_outlier_correction_methods.keys())
 
     @classmethod
+    @_deprecated_method(_REPLACEMENT_OUTLIER)
     def outlier_params_default(cls) -> dict[str, float | Sequence[float]]:
         """Return default parameter for all outlier correction methods.
+
+        .. deprecated:: 0.15.0
+            Use the outlier detection algorithms and
+            :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrection` from
+            :mod:`biopsykit.signals.ecg.outlier_correction` (as configured in
+            :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) instead.
 
         .. note::
             The outlier correction method ``artifact`` has no threshold, but ``0.0`` is the default parameter in order
@@ -461,6 +542,7 @@ class EcgProcessor(_BaseProcessor):
         return _outlier_correction_params_default
 
     @classmethod
+    @_deprecated_method(_REPLACEMENT_OUTLIER)
     def correct_outlier(
         cls,
         ecg_processor: Optional["EcgProcessor"] = None,
@@ -473,6 +555,12 @@ class EcgProcessor(_BaseProcessor):
         sampling_rate: float | None = 256.0,
     ) -> tuple[EcgResultDataFrame, RPeakDataFrame]:
         """Perform outlier correction on the detected R peaks.
+
+        .. deprecated:: 0.15.0
+            Use the outlier detection algorithms and
+            :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrection` from
+            :mod:`biopsykit.signals.ecg.outlier_correction` (as configured in
+            :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) instead.
 
         Different methods for outlier detection are available (see
         :meth:`~biopsykit.signals.ecg.EcgProcessor.outlier_corrections()` to get a list of possible outlier
@@ -626,6 +714,7 @@ class EcgProcessor(_BaseProcessor):
         return _EcgResultDataFrame(ecg_signal), _RPeakDataFrame(rpeaks)
 
     @classmethod
+    @_deprecated_method(_REPLACEMENT_HRV_CORRECTION)
     def correct_rpeaks(
         cls,
         ecg_processor: Optional["EcgProcessor"] = None,
@@ -634,6 +723,10 @@ class EcgProcessor(_BaseProcessor):
         sampling_rate: float | None = 256.0,
     ) -> pd.DataFrame:
         """Perform R peak correction algorithms to get less noisy HRV parameters.
+
+        .. deprecated:: 0.15.0
+            Use
+            :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019` instead.
 
         R peak correction comes from ``neurokit`` and is based on an algorithm by `Lipponen et al. (2019)`.
 
@@ -706,6 +799,7 @@ class EcgProcessor(_BaseProcessor):
         return rpeaks_result
 
     @classmethod
+    @_deprecated_method(_REPLACEMENT_HRV)
     def hrv_process(
         cls,
         ecg_processor: Optional["EcgProcessor"] = None,
@@ -718,6 +812,12 @@ class EcgProcessor(_BaseProcessor):
         sampling_rate: float | None = 256.0,
     ) -> pd.DataFrame:
         """Compute HRV parameters on the given data.
+
+        .. deprecated:: 0.15.0
+            Use
+            :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019` and
+            :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction` (or the HRV steps of
+            :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) instead.
 
         By default, it applies R peak correction (see :meth:`~biopsykit.signals.ecg.EcgProcessor.correct_rpeaks`)
         before computing HRV parameters.
@@ -797,8 +897,15 @@ class EcgProcessor(_BaseProcessor):
             hrv.index.name = index_name
         return hrv
 
+    @_deprecated_method(_REPLACEMENT_HRV)
     def hrv_batch_process(self, hrv_types: Sequence[str] | None = None) -> pd.DataFrame:
         """Compute HRV parameters over all phases.
+
+        .. deprecated:: 0.15.0
+            Use
+            :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019` and
+            :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction` (or the HRV steps of
+            :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) instead.
 
         This function computes HRV parameters over all phases using
         :meth:`~biopsykit.signals.ecg.EcgProcessor.hrv_process()`.
@@ -819,6 +926,7 @@ class EcgProcessor(_BaseProcessor):
         return pd.concat([self.hrv_process(self, key=key, index=key, hrv_types=hrv_types) for key in self.phases])
 
     @classmethod
+    @_deprecated_method(_REPLACEMENT_RSP)
     def ecg_estimate_rsp(
         cls,
         ecg_processor: Optional["EcgProcessor"] = None,
@@ -829,6 +937,10 @@ class EcgProcessor(_BaseProcessor):
         sampling_rate: float | None = 256,
     ) -> pd.DataFrame:
         """Estimate respiration signal from ECG (ECG-derived respiration, EDR).
+
+        .. deprecated:: 0.15.0
+            There is no replacement in the new ECG API yet; use :func:`neurokit2.ecg_rsp` and
+            :func:`neurokit2.hrv_rsa` directly.
 
         To use this function, either simply pass an :class:`~biopsykit.signals.ecg.EcgProcessor` object  together with
         a ``key`` indicating which phase needs to be processed should be processed or the two dataframes ``ecg_signal``
@@ -899,6 +1011,7 @@ class EcgProcessor(_BaseProcessor):
         return pd.DataFrame(edr_signal, index=ecg_signal.index, columns=["ECG_Resp"])
 
     @classmethod
+    @_deprecated_method(_REPLACEMENT_RSP)
     def rsa_process(
         cls,
         ecg_signal: EcgResultDataFrame,
@@ -906,6 +1019,10 @@ class EcgProcessor(_BaseProcessor):
         sampling_rate: float | None = 256,
     ) -> dict[str, float]:
         """Compute respiratory sinus arrhythmia (RSA) based on ECG and respiration signal.
+
+        .. deprecated:: 0.15.0
+            There is no replacement in the new ECG API yet; use :func:`neurokit2.ecg_rsp` and
+            :func:`neurokit2.hrv_rsa` directly.
 
         RSA is computed both via Peak-to-Trough (P2T) Porges-Bohrer method using :func:`~neurokit2.hrv.hrv_rsa`.
 

@@ -6,6 +6,7 @@ __all__ = [
     "EventExtractionError",
     "FeatureComputationError",
     "FileExtensionError",
+    "InsufficientSignalDurationError",
     "ValidationError",
     "ValueRangeError",
 ]
@@ -45,6 +46,15 @@ class InsufficientRPeaksError(EcgProcessingError, ValueError):
     Too few R-peaks are invalid input for steps that consume R-peaks (outlier detection and correction, HRV
     extraction, and the ECG processing pipeline). The error derives from :class:`EcgProcessingError` and
     :class:`ValueError`, so callers can handle it with either.
+    """
+
+
+class InsufficientSignalDurationError(ValueError):
+    """An error indicating that a signal is too short for a processing step.
+
+    Raised when a signal has fewer samples than the minimum duration a preprocessing or extraction step requires
+    (e.g., filter padding). Signals that are long enough but contain missing values are not affected; missing data
+    propagates as NaN. The error derives from :class:`ValueError`, so callers can handle it with ``except ValueError``.
     """
 
 

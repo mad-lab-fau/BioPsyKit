@@ -11,6 +11,7 @@ from pytz.exceptions import AmbiguousTimeError, NonExistentTimeError
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
 from biopsykit.utils._types_internal import path_t
+from biopsykit.utils.file_handling import _glob_files
 
 __all__ = ["PSGDataset"]
 
@@ -249,7 +250,7 @@ class PSGDataset:
         _assert_is_dir(folder_path)
 
         # look for all PSG .edf files in the folder
-        dataset_list = sorted(folder_path.glob("*.edf"))
+        dataset_list = _glob_files(folder_path, "*.edf")
         if len(dataset_list) == 0:
             raise FileNotFoundError(f"No PSG files found in folder {folder_path}!")
         if len(dataset_list) > 1:

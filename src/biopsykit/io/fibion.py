@@ -11,6 +11,7 @@ import pandas as pd
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
 from biopsykit.utils._types_internal import path_t, str_t
+from biopsykit.utils.file_handling import _glob_files
 
 __all__ = ["FibionDataset"]
 
@@ -164,8 +165,8 @@ class FibionDataset:
 
         """
         path = Path(path)
-        csv_files = sorted(path.glob("*.csv"))
-        edf_files = sorted(path.glob("*.edf"))
+        csv_files = _glob_files(path, "*.csv")
+        edf_files = _glob_files(path, "*.edf")
 
         if edf_files:
             files = edf_files

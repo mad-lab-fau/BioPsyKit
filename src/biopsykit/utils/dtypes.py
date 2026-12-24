@@ -20,6 +20,7 @@ from biopsykit.utils.exceptions import ValidationError
 __all__ = [
     "ECG_RESULT_DATAFRAME_COLUMNS",
     "HEART_RATE_DATAFRAME_COLUMNS",
+    "LEGACY_HEART_RATE_COLUMN",
     "R_PEAK_DATAFRAME_COLUMNS",
     "Acc1dDataFrame",
     "Acc3dDataFrame",
@@ -44,6 +45,7 @@ __all__ = [
     "PhaseDict",
     "QPeakDataFrame",
     "RPeakDataFrame",
+    "RPeakResultDataFrame",
     "SalivaFeatureDataFrame",
     "SalivaMeanSeDataFrame",
     "SalivaRawDataFrame",
@@ -76,6 +78,7 @@ __all__ = [
     "is_phase_dict",
     "is_q_peak_dataframe",
     "is_r_peak_dataframe",
+    "is_r_peak_result_dataframe",
     "is_saliva_feature_dataframe",
     "is_saliva_mean_se_dataframe",
     "is_saliva_raw_dataframe",
@@ -89,7 +92,9 @@ __all__ = [
 ]
 
 ECG_RESULT_DATAFRAME_COLUMNS = ["ECG_Raw", "ECG_Clean", "ECG_Quality", "ECG_R_Peaks", "R_Peak_Outlier"]
-HEART_RATE_DATAFRAME_COLUMNS = ["Heart_Rate"]
+HEART_RATE_DATAFRAME_COLUMNS = ["heart_rate_bpm"]
+LEGACY_HEART_RATE_COLUMN = "Heart_Rate"
+"""Name of the heart rate column used before version 0.15.0 (now ``heart_rate_bpm``)."""
 R_PEAK_DATAFRAME_COLUMNS = ["R_Peak_Quality", "R_Peak_Idx", "RR_Interval", "R_Peak_Outlier"]
 
 PEP_RESULT_DATAFRAME_COLUMNS = [
@@ -152,6 +157,10 @@ class _HeartRateDataFrame(pd.DataFrame):
 
 
 class _RPeakDataFrame(pd.DataFrame):
+    pass
+
+
+class _RPeakResultDataFrame(pd.DataFrame):
     pass
 
 
@@ -398,7 +407,7 @@ The dataframe is expected to have the following columns:
 * ``ECG_Quality``: ECG signal quality indicator in the range of [0, 1]
 * ``ECG_R_Peaks``: 1.0 where R peak was detected in the ECG signal, 0.0 else
 * ``R_Peak_Outlier``: 1.0 when a detected R peak was classified as outlier, 0.0 else
-* ``Heart_Rate``: Computed Heart rate interpolated to signal length
+* ``Heart_Rate``: Computed Heart rate interpolated to signal length (legacy ``EcgProcessor`` output)
 
 """
 
@@ -407,7 +416,13 @@ HeartRateDataFrame = _HeartRateDataFrame | pd.DataFrame
 
 The dataframe is expected to have the following columns:
 
-* ``Heart_Rate``: Heart rate data. Can either be instantaneous heart rate or resampled heart rate
+* ``heart_rate_bpm``: Heart rate in beats per minute. Can either be instantaneous heart rate or resampled heart rate
+
+The index is a :class:`pandas.DatetimeIndex` with the heart rate sample timestamps (index name: ``time``).
+
+.. versionchanged:: 0.15.0
+    The column was renamed from ``Heart_Rate`` to ``heart_rate_bpm``. Legacy data can be converted with
+    :func:`~biopsykit.utils.legacy_helper.legacy_convert_hr_data`.
 
 """
 
@@ -420,6 +435,35 @@ The dataframe is expected to have the following columns:
 * ``R_Peak_Idx``: Array index of detected R peak in the raw ECG signal
 * ``RR_Interval``: Interval between the current and the successive R peak in seconds
 * ``R_Peak_Outlier``: 1.0 when a detected R peak was classified as outlier, 0.0 else
+
+"""
+
+RPeakResultDataFrame = _RPeakResultDataFrame | pd.DataFrame
+""":class:`~pandas.DataFrame` containing R-peak locations as produced by the ECG pipeline algorithms.
+
+This is the format of ``points_`` of :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit` and
+of :attr:`~biopsykit.signals.ecg.EcgProcessingPipeline.rpeaks_`. It replaces the legacy
+:obj:`~biopsykit.utils.dtypes.RPeakDataFrame`.
+
+The dataframe is expected to have *at least* the following column:
+
+* ``r_peak_sample``: Sample index of the R-peak in the ECG signal (must be strictly increasing)
+
+Optionally, the dataframe can contain additional columns, such as:
+
+* ``rr_interval_ms``: Interval between the current and the successive R-peak in milliseconds (required by
+  :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019`)
+* ``r_peak_time``: Time stamp of the R-peak (a :class:`~pandas.Timestamp` if the ECG has a datetime index)
+* ``r_peak_quality``: Signal quality indicator in the range of [0, 1]
+* ``heart_rate_bpm``: Heart rate in beats per minute, derived from the RR interval
+
+The index level is named ``heartbeat_id``. Output of
+:class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrectionHrvLipponen2019` only contains
+``r_peak_sample``.
+
+.. note::
+    Legacy ``R_Peak_Idx`` (samples) and ``RR_Interval`` (seconds) columns map to ``r_peak_sample`` and
+    ``rr_interval_ms`` (milliseconds).
 
 """
 
@@ -590,7 +634,7 @@ A ``HeartRatePhaseDict`` is a dictionary with the following format:
 Each ``hr_dataframe`` is a :class:`~pandas.DataFrame` with the following format:
 
 * ``time`` Index: :class:`pandas.DatetimeIndex` with heart rate sample timestamps
-* ``Heart_Rate`` Column: heart rate values
+* ``heart_rate_bpm`` Column: heart rate values in beats per minute
 
 """
 
@@ -625,7 +669,7 @@ each containing data from different phases. It is expected to have the level ord
 Each ``hr_dataframe`` is a :class:`~pandas.DataFrame` with the following format:
 
 * ``time`` Index: :class:`pandas.DatetimeIndex` with heart rate sample timestamps
-* ``Heart_Rate`` Column: heart rate values
+* ``heart_rate_bpm`` Column: heart rate values in beats per minute
 
 This dictionary can, for instance, be rearranged to a :obj:`~biopsykit.utils.dtypes.HeartRateStudyDataDict`,
 where the level order is reversed: `phase`, `subject`.
@@ -664,7 +708,7 @@ each phase containing data from different subjects. It is expected to have the l
 Each ``hr_dataframe`` is a :class:`~pandas.DataFrame` with the following format:
 
 * ``time`` Index: :class:`pandas.DatetimeIndex` with heart rate sample timestamps
-* ``Heart_Rate`` Column: heart rate values
+* ``heart_rate_bpm`` Column: heart rate values in beats per minute
 
 This dict results from rearranging a :obj:`~biopsykit.utils.dtypes.HeartRateSubjectDataDict` by calling
 :func:`~biopsykit.utils.data_processing.rearrange_subject_data_dict`.
@@ -903,8 +947,9 @@ def is_hr_phase_dict(data: HeartRatePhaseDict, raise_exception: bool | None = Tr
             raise ValidationError(
                 "The passed object does not seem to be a HeartRatePhaseDict. "
                 f"The validation failed with the following error:\n\n{e!s}\n"
-                "HeartRatePhaseDicts in an old format can be converted into the new format using "
-                "`biopsykit.utils.legacy_helper.legacy_convert_hr_phase_dict()`"
+                "HeartRatePhaseDicts with the legacy column 'Heart_Rate' can be converted into the new format "
+                "('heart_rate_bpm') using `biopsykit.utils.legacy_helper.legacy_convert_hr_data()` (objects) or "
+                "`biopsykit.utils.legacy_helper.legacy_convert_hr_phase_dict()` (files)."
             ) from e
         return False
     return True
@@ -1480,7 +1525,7 @@ def is_ecg_result_dataframe(data: EcgRawDataFrame, raise_exception: bool | None 
             data,
             column_sets=[
                 ECG_RESULT_DATAFRAME_COLUMNS,
-                ECG_RESULT_DATAFRAME_COLUMNS + HEART_RATE_DATAFRAME_COLUMNS,
+                [*ECG_RESULT_DATAFRAME_COLUMNS, LEGACY_HEART_RATE_COLUMN],
             ],
         )
     except ValidationError as e:
@@ -1521,6 +1566,17 @@ def is_heart_rate_dataframe(data: HeartRateDataFrame, raise_exception: bool | No
     """
     try:
         _assert_is_dtype(data, pd.DataFrame)
+        if LEGACY_HEART_RATE_COLUMN in data.columns and HEART_RATE_DATAFRAME_COLUMNS[0] in data.columns:
+            raise ValidationError(
+                f"Ambiguous heart rate columns: found both the legacy column '{LEGACY_HEART_RATE_COLUMN}' and "
+                f"'{HEART_RATE_DATAFRAME_COLUMNS[0]}'. Remove one of them."
+            )
+        if LEGACY_HEART_RATE_COLUMN in data.columns:
+            raise ValidationError(
+                f"Found the legacy heart rate column '{LEGACY_HEART_RATE_COLUMN}'. The heart rate column is now "
+                f"named '{HEART_RATE_DATAFRAME_COLUMNS[0]}' (beats per minute). Rename the column or convert the "
+                "data with `biopsykit.utils.legacy_helper.legacy_convert_hr_data()`."
+            )
         _assert_has_columns(data, column_sets=[HEART_RATE_DATAFRAME_COLUMNS])
         _assert_has_multiindex(data, expected=False)
         _assert_has_column_multiindex(data, expected=False)
@@ -1575,6 +1631,69 @@ def is_r_peak_dataframe(data: EcgRawDataFrame, raise_exception: bool | None = Tr
         if raise_exception is True:
             raise ValidationError(
                 "The passed object does not seem to be a RPeakDataFrame. "
+                f"The validation failed with the following error:\n\n{e!s}"
+            ) from e
+        return False
+    return True
+
+
+def is_r_peak_result_dataframe(
+    data: RPeakResultDataFrame, require_rr_interval: bool | None = False, raise_exception: bool | None = True
+) -> bool | None:
+    """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`.
+
+    Only the structure is validated (columns and real-valued numeric dtypes). Values (e.g., missing, infinite, or
+    non-increasing samples) are checked by the consumers.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        data to check if it is a ``RPeakResultDataFrame``
+    require_rr_interval : bool, optional
+        ``True`` to additionally require the column ``rr_interval_ms``. Default: ``False``
+    raise_exception : bool, optional
+        whether to raise an exception or return a bool value
+
+    Returns
+    -------
+    ``True`` if ``data`` is a ``RPeakResultDataFrame``
+    ``False`` otherwise (if ``raise_exception`` is ``False``)
+
+    Raises
+    ------
+    ValidationError
+        if ``raise_exception`` is ``True`` and ``data`` is not a ``RPeakResultDataFrame``
+
+    See Also
+    --------
+    :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+        dataframe format
+
+    """
+    try:
+        _assert_is_dtype(data, pd.DataFrame)
+        if {"R_Peak_Idx", "RR_Interval"}.issubset(data.columns):
+            raise ValidationError(
+                "Found the legacy R-peak columns 'R_Peak_Idx' and 'RR_Interval' (in seconds). "
+                "Convert them to 'r_peak_sample' and 'rr_interval_ms' (in milliseconds) or use R-peaks from "
+                "RPeakExtractionNeurokit / EcgProcessingPipeline."
+            )
+        columns = ["r_peak_sample", "rr_interval_ms"] if require_rr_interval else ["r_peak_sample"]
+        _assert_has_columns(data, column_sets=[columns])
+        for col in columns:
+            if list(data.columns).count(col) > 1:
+                raise ValidationError(f"Column '{col}' is duplicated!")
+            dtype = data[col].dtype
+            if (
+                not pd.api.types.is_numeric_dtype(dtype)
+                or pd.api.types.is_bool_dtype(dtype)
+                or pd.api.types.is_complex_dtype(dtype)
+            ):
+                raise ValidationError(f"Column '{col}' is not real-valued numeric!")
+    except ValidationError as e:
+        if raise_exception is True:
+            raise ValidationError(
+                "The passed object does not seem to be a RPeakResultDataFrame. "
                 f"The validation failed with the following error:\n\n{e!s}"
             ) from e
         return False
