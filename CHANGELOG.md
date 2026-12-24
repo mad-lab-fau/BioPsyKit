@@ -10,6 +10,8 @@
   transition. The default `"raise"` keeps the previous `ValueError`.
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
+- `biopsykit.io.ecg`: New `write_rpeak_phase_dict` and `load_rpeak_phase_dict` to save and reload R-peak dicts in the new
+  schema (Excel; `r_peak_time` keeps millisecond resolution).
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
@@ -109,30 +111,43 @@
   raise `ValueError`, too few R-peaks `InsufficientRPeaksError`.
 - **Breaking** Heart rate schema: The heart rate column `Heart_Rate` was renamed to `heart_rate_bpm` (beats per
   minute), like in `EcgProcessingPipeline.rpeaks_` and `CFT`. The time-based index (`time`) of heart rate data is
-  unchanged. Values are unchanged; results computed on the example data are numerically identical.
+  unchanged. Stored heart rate data keep their values: HR results, `hr_ensemble`, `mean_per_subject` and
+  above-baseline results computed from the stored example data are numerically identical to the previous version
+  (only the column name changes). Re-processing the raw ECG with `EcgProcessingPipeline` (as the example notebooks
+  now do instead of `EcgProcessor`) is not value-preserving: the beat sets differ (e.g., 875 vs. 874 R-peaks for one
+  recording) and so do the heart rates (e.g., Baseline mean heart rate +0.37 bpm for Vp01 and +0.89 bpm for Vp02).
+  Ambiguous frames containing both `Heart_Rate` and `heart_rate_bpm` are rejected consistently by the validators,
+  writers, loaders (within one sheet; separate legacy and migrated sheets of one file still load) and converters.
 
   | Module | Old | New |
   | --- | --- | --- |
   | `biopsykit.utils.dtypes` | `HeartRateDataFrame` / `HeartRatePhaseDict` / `HeartRateSubjectDataDict` with column `Heart_Rate` | column `heart_rate_bpm` (`HEART_RATE_DATAFRAME_COLUMNS == ["heart_rate_bpm"]`) |
   | `biopsykit.utils.dtypes` | `is_heart_rate_dataframe`, `is_hr_phase_dict`, `is_hr_subject_data_dict` accept `Heart_Rate` | raise `ValidationError` for `Heart_Rate` with a migration message |
-  | `biopsykit.io.ecg` | `write_hr_phase_dict`, `write_hr_phase_dict_csv` write `Heart_Rate` | write `heart_rate_bpm` (legacy data is rejected by the format check) |
+  | `biopsykit.io.ecg` | `write_hr_phase_dict`, `write_hr_phase_dict_csv` write `Heart_Rate` | write `heart_rate_bpm` (legacy or ambiguous data is rejected by the format check) |
   | `biopsykit.io.ecg` | loaders read `Heart_Rate` files | `load_hr_phase_dict`, `load_hr_phase_dict_folder`, `load_hr_phase_dict_csv` rename `Heart_Rate` to `heart_rate_bpm` while loading and emit a `FutureWarning` (once per call); the legacy support will be removed in a future version |
   | `biopsykit.protocols.BaseProtocol` | `hr_results` (`compute_hr_results` with `mean_per_subject`) and `hr_above_baseline_results` have the column `Heart_Rate` | column `heart_rate_bpm` (`hr_ensemble` has one column per subject and is unchanged) |
   | `biopsykit.protocols.BaseProtocol.add_hr_data` | accepts `Heart_Rate` data | rejects `Heart_Rate` data (`ValidationError`); convert it with `legacy_convert_hr_data` |
-  | `biopsykit.signals.ecg.plotting` | `hr_plot`, `hr_distribution_plot` read the column `Heart_Rate` (`hr_distribution_plot` plotted all columns) | read the column `heart_rate_bpm` (only this column is plotted); `Heart_Rate` data and missing values raise `ValueError`. `hr_plot` no longer reads the column `R_Peak_Outlier`, pass the outlier times via `outlier` |
-  | `biopsykit.signals.ecg.plotting.ecg_plot` | `ecg_plot(ecg_processor, key)` or `ecg_plot(ecg_signal=..., heart_rate=..., sampling_rate=256)` with `ECG_Clean`, `ECG_Quality`, `ECG_R_Peaks`, `R_Peak_Outlier` | `ecg_plot(ecg_processed, rpeaks, sampling_rate_hz)` with `ecg_processed_` (columns `ecg`, `ecg_quality`) and `rpeaks_` (`r_peak_sample`, `heart_rate_bpm`, optional `r_peak_outlier`) of `EcgProcessingPipeline`. `ecg_processor`, `key`, `ecg_signal`, `heart_rate`, `sampling_rate` raise a `TypeError` with a migration message |
+  | `biopsykit.signals.ecg.plotting` | `hr_plot`, `hr_distribution_plot` read the column `Heart_Rate` (`hr_distribution_plot` plotted all columns) | read the column `heart_rate_bpm` (only this column is plotted); `Heart_Rate` or ambiguous data and frames without any value raise `ValueError`. Partially missing values give gaps, nan-aware statistics, and the number of missing values is shown (legend label of `hr_plot`, `n = X of Y` in `hr_distribution_plot`). `hr_plot` no longer reads the column `R_Peak_Outlier`, pass the outlier times via `outlier` |
+  | `biopsykit.signals.ecg.plotting.ecg_plot` | `ecg_plot(ecg_processor, key)` or `ecg_plot(ecg_signal=..., heart_rate=..., sampling_rate=256)` with `ECG_Clean`, `ECG_Quality`, `ECG_R_Peaks`, `R_Peak_Outlier` | `ecg_plot(ecg_processed, rpeaks, sampling_rate_hz)` with `ecg_processed_` (columns `ecg`, `ecg_quality`, `r_peak_indicator`, `r_peak_outlier`) and `rpeaks_` (`r_peak_sample`, `heart_rate_bpm`) of `EcgProcessingPipeline`. The ECG panel marks the original detections and outliers (signal-level indicators), the heart rate panel the corrected peaks. Fractional, out-of-bounds, or missing R-peak positions raise `ValueError`. `ecg_processor`, `key`, `ecg_signal`, `heart_rate`, `sampling_rate` raise a `TypeError` with a migration message |
   | `biopsykit.signals.ecg.plotting.individual_beats_plot` | `individual_beats_plot(ecg_signal, rpeaks, sampling_rate=256)` with `ECG_Clean` | `individual_beats_plot(ecg_processed, rpeaks, sampling_rate_hz)` with `ecg_processed_` (column `ecg`) and `rpeaks_` (or the R-peak samples); legacy arguments and columns raise a `TypeError` |
   | `biopsykit.example_data` | `get_hr_subject_data_dict_example`, `get_hr_subject_data_dict_tuple_example`, `get_mist_hr_example` return `Heart_Rate` | return `heart_rate_bpm` (the example files are converted while loading; they are not modified) |
 
-  Plots raise `ValueError` for missing values in the used columns (`ecg`, `ecg_quality`, `r_peak_sample`,
-  `heart_rate_bpm`); they are not dropped silently. `CFT.cft_plot` uses `hr_plot` and therefore needs the column
-  `heart_rate_bpm`, too.
+  `ecg_plot` and `individual_beats_plot` raise `ValueError` for missing values in the used columns (`ecg`,
+  `ecg_quality`, `r_peak_sample`); they are not dropped silently. `CFT.cft_plot` uses `hr_plot` and therefore shows
+  partially missing heart rates as gaps.
+
+  The deprecated `EcgProcessor` keeps its legacy outputs, including the `Heart_Rate` column of failed phases.
 
   Migration: convert in-memory legacy data with `biopsykit.utils.legacy_helper.legacy_convert_hr_data` (dataframes and
   nested dicts, e.g., `EcgProcessor.heart_rate`), legacy R-peaks with `legacy_convert_rpeak_data` (`R_Peak_Idx` to
   `r_peak_sample`, `RR_Interval` in seconds to `rr_interval_ms` in milliseconds, the time index to the column
   `r_peak_time`, `Heart_Rate` to `heart_rate_bpm`; fractional `R_Peak_Idx` values of imputed peaks are rounded to the
-  nearest sample), and legacy files with `legacy_convert_hr_phase_dict`. Outputs of the deprecated `EcgProcessor`
+  nearest sample, ties to even; rounding collisions, missing samples and ambiguous legacy/new column pairs raise
+  `ValueError`; a missing RR interval stays NaN; other columns are preserved; numeric indices are kept and not
+  interpreted as times), and legacy files with `legacy_convert_hr_phase_dict`. Rounding can change uncorrected HRV
+  slightly (max. |Δ| 0.0048 ms SDNN, 0.091 ms RMSSD, 0.00015 HF; `HRV_MeanNN` and `HRV_MeanHR` unchanged); with the
+  default Lipponen correction the results are identical. Timestamps and imputed peak positions of legacy data can
+  disagree by about 2 s. Outputs of the deprecated `EcgProcessor`
   (`ecg_result`, `heart_rate`, `rpeaks`) cannot be passed to `ecg_plot`, `individual_beats_plot`, `Protocol.add_hr_data`
   and `compute_hrv_results` anymore without these conversions (and `ecg_result` has no conversion); use
   `EcgProcessingPipeline` instead.

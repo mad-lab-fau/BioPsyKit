@@ -17,7 +17,7 @@ from biopsykit.signals._base import _BaseProcessor
 from biopsykit.utils.array_handling import find_extrema_in_radius, remove_outlier_and_interpolate, sanitize_input_1d
 from biopsykit.utils.dtypes import (
     ECG_RESULT_DATAFRAME_COLUMNS,
-    HEART_RATE_DATAFRAME_COLUMNS,
+    LEGACY_HEART_RATE_COLUMN,
     R_PEAK_DATAFRAME_COLUMNS,
     EcgRawDataFrame,
     EcgResultDataFrame,
@@ -388,7 +388,7 @@ class EcgProcessor(_BaseProcessor):
                 ecg_result, rpeaks, heart_rate = (
                     pd.DataFrame(columns=ECG_RESULT_DATAFRAME_COLUMNS),
                     pd.DataFrame(columns=R_PEAK_DATAFRAME_COLUMNS),
-                    pd.DataFrame(columns=HEART_RATE_DATAFRAME_COLUMNS),
+                    pd.DataFrame(columns=[LEGACY_HEART_RATE_COLUMN]),
                 )
 
             self.ecg_result[name] = ecg_result

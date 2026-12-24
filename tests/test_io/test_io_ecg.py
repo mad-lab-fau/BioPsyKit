@@ -11,8 +11,10 @@ from biopsykit.io.ecg import (
     load_hr_phase_dict,
     load_hr_phase_dict_csv,
     load_hr_phase_dict_folder,
+    load_rpeak_phase_dict,
     write_hr_phase_dict,
     write_hr_phase_dict_csv,
+    write_rpeak_phase_dict,
 )
 from biopsykit.utils.dtypes import is_hr_phase_dict
 from biopsykit.utils.exceptions import FileExtensionError, ValidationError
@@ -294,3 +296,46 @@ class TestLegacyHeartRateColumn:
             warnings.simplefilter("error", FutureWarning)
             loaded = load_hr_phase_dict_csv(tmp_path, r"hr_(\w+).csv")
         np.testing.assert_array_equal(loaded["Baseline"]["heart_rate_bpm"].to_numpy(), [60.0, 61.5])
+
+
+class TestRPeakPhaseDict:
+    @staticmethod
+    def _rpeaks():
+        times = pd.date_range("2020-01-01 12:00:00.1234", periods=4, freq="800ms", tz="Europe/Berlin")
+        return pd.DataFrame(
+            {
+                "r_peak_time": times,
+                "r_peak_sample": pd.array([100, 300, 500, 700], dtype="Int64"),
+                "rr_interval_ms": pd.array([781.25, 781.25, 781.25, np.nan], dtype="Float64"),
+                "heart_rate_bpm": [76.8, 76.8, 76.8, np.nan],
+            },
+            index=pd.RangeIndex(4, name="heartbeat_id"),
+        )
+
+    def test_roundtrip_new_schema(self, tmp_path):
+        data = {"Baseline": self._rpeaks(), "Stress": self._rpeaks()}
+        write_rpeak_phase_dict(data, tmp_path / "rpeaks.xlsx")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            loaded = load_rpeak_phase_dict(tmp_path / "rpeaks.xlsx")
+        assert list(loaded) == ["Baseline", "Stress"]
+        df = loaded["Baseline"]
+        assert df.index.name == "heartbeat_id"
+        assert str(df["r_peak_time"].dt.tz) == "Europe/Berlin"
+        diff = (df["r_peak_time"] - data["Baseline"]["r_peak_time"]).abs()
+        assert (diff < pd.Timedelta("1ms")).all()
+        np.testing.assert_array_equal(df["r_peak_sample"], [100, 300, 500, 700])
+        np.testing.assert_allclose(df["rr_interval_ms"], [781.25, 781.25, 781.25, np.nan])
+
+    def test_write_rejects_invalid_and_load_rejects_legacy(self, tmp_path):
+        with pytest.raises(ValidationError):
+            write_rpeak_phase_dict({"p": pd.DataFrame({"x": [1]})}, tmp_path / "x.xlsx")
+        with pytest.raises(FileExtensionError):
+            write_rpeak_phase_dict({"p": self._rpeaks()}, tmp_path / "x.csv")
+        legacy = pd.DataFrame(
+            {"R_Peak_Idx": [1.0, 2.0], "RR_Interval": [1.0, 1.0]}, index=pd.Index([0, 1], name="heartbeat_id")
+        )
+        with pd.ExcelWriter(tmp_path / "legacy.xlsx") as writer:
+            legacy.to_excel(writer, sheet_name="p")
+        with pytest.raises(ValidationError, match="legacy"):
+            load_rpeak_phase_dict(tmp_path / "legacy.xlsx")

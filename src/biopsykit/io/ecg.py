@@ -16,6 +16,7 @@ from biopsykit.utils.dtypes import (
     HeartRatePhaseDict,
     HeartRateSubjectDataDict,
     is_hr_phase_dict,
+    is_r_peak_result_dataframe,
 )
 from biopsykit.utils.file_handling import _glob_files, get_subject_dirs, is_excel_file
 from biopsykit.utils.time import tz
@@ -24,8 +25,10 @@ __all__ = [
     "load_hr_phase_dict",
     "load_hr_phase_dict_csv",
     "load_hr_phase_dict_folder",
+    "load_rpeak_phase_dict",
     "write_hr_phase_dict",
     "write_hr_phase_dict_csv",
+    "write_rpeak_phase_dict",
 ]
 
 _LEGACY_HR_WARNING = (
@@ -44,7 +47,12 @@ def _rename_legacy_hr_columns(dict_hr: dict[str, pd.DataFrame]) -> tuple[dict[st
     renamed = {}
     converted = False
     for key, df in dict_hr.items():
-        if LEGACY_HEART_RATE_COLUMN in df.columns and HEART_RATE_DATAFRAME_COLUMNS[0] not in df.columns:
+        if LEGACY_HEART_RATE_COLUMN in df.columns and HEART_RATE_DATAFRAME_COLUMNS[0] in df.columns:
+            raise ValueError(
+                f"Ambiguous heart rate columns in '{key}': found both the legacy column '{LEGACY_HEART_RATE_COLUMN}' "
+                f"and '{HEART_RATE_DATAFRAME_COLUMNS[0]}'. Remove one of them."
+            )
+        if LEGACY_HEART_RATE_COLUMN in df.columns:
             df = df.rename(columns={LEGACY_HEART_RATE_COLUMN: HEART_RATE_DATAFRAME_COLUMNS[0]})  # noqa: PLW2901
             converted = True
         renamed[key] = df
@@ -447,3 +455,89 @@ def _assert_phase_names(folder_path, phase_order, dict_keys):
             f"Phases provided by 'phase_order' do not match the phases of the files in {folder_path}. "
             f"Expected {phase_order}, got {list(dict_keys)}."
         )
+
+
+def write_rpeak_phase_dict(rpeak_phase_dict: dict[str, pd.DataFrame], file_path: path_t):
+    """Write R-peaks of one subject, split into phases, to an Excel file.
+
+    Each phase (a :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`, e.g., ``rpeaks_`` of
+    :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) is written to a separate sheet. The index
+    (``heartbeat_id``) is written as column. Since Excel does not support timezone-aware dates, time columns
+    (``r_peak_time``) are written as local times without timezone (with the millisecond resolution of Excel) and
+    are localized again by :func:`load_rpeak_phase_dict`.
+
+    .. versionadded:: 0.15.0
+
+    Parameters
+    ----------
+    rpeak_phase_dict : dict
+        dictionary with phase names as keys and R-peak dataframes as values
+    file_path : :class:`~pathlib.Path` or str
+        path to export file
+
+    Raises
+    ------
+    :exc:`~biopsykit.utils.exceptions.ValidationError`
+        if a dataframe is not a :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+    :exc:`~biopsykit.utils.exceptions.FileExtensionError`
+        if ``file_path`` is not an Excel file
+
+    See Also
+    --------
+    load_rpeak_phase_dict : Load R-peaks written to file
+
+    """
+    from biopsykit.io import write_pandas_dict_excel  # noqa: PLC0415
+
+    is_excel_file(file_path)
+    export = {}
+    for phase, df in rpeak_phase_dict.items():
+        is_r_peak_result_dataframe(df)
+        export[phase] = df.apply(
+            lambda col: col.dt.tz_localize(None) if isinstance(col.dtype, pd.DatetimeTZDtype) else col
+        )
+    write_pandas_dict_excel(export, file_path)
+
+
+def load_rpeak_phase_dict(file_path: path_t) -> dict[str, pd.DataFrame]:
+    """Load an Excel file with R-peaks of one subject, split into phases (see :func:`write_rpeak_phase_dict`).
+
+    Time columns (``r_peak_time``) are localized to the BioPsyKit default timezone, like
+    :func:`load_hr_phase_dict`. Files with the legacy R-peak columns (``R_Peak_Idx``, ...) are not supported, convert
+    them with :func:`~biopsykit.utils.legacy_helper.legacy_convert_rpeak_data`.
+
+    .. versionadded:: 0.15.0
+
+    Parameters
+    ----------
+    file_path : :class:`~pathlib.Path` or str
+        path to file
+
+    Returns
+    -------
+    dict
+        dictionary with phase names as keys and :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame` as values
+
+    Raises
+    ------
+    :exc:`~biopsykit.utils.exceptions.ValidationError`
+        if a sheet is not a :obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`
+    :exc:`~biopsykit.utils.exceptions.FileExtensionError`
+        if file is no Excel file (`.xls` or `.xlsx`)
+
+    See Also
+    --------
+    write_rpeak_phase_dict : Write R-peaks to file
+
+    """
+    file_path = Path(file_path)
+    _assert_file_extension(file_path, (".xls", ".xlsx"))
+    is_excel_file(file_path)
+
+    dict_rpeaks = pd.read_excel(file_path, index_col="heartbeat_id", sheet_name=None)
+    for phase, df in dict_rpeaks.items():
+        is_r_peak_result_dataframe(df)
+        if "r_peak_time" in df.columns:
+            df["r_peak_time"] = pd.to_datetime(df["r_peak_time"]).dt.tz_localize(tz)
+        dict_rpeaks[phase] = df
+    return dict_rpeaks
