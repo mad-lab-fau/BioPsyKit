@@ -296,3 +296,37 @@ def test_icg_sos_methods_spread_nan_to_whole_output(method):
     data[50] = np.nan
     out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(data), sampling_rate_hz=100).icg_clean_
     assert out["icg_der"].isna().all()
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("n", [61, 200])
+@pytest.mark.parametrize("nullable, numpy_dtype", [("Float32", np.float32), ("Float64", np.float64)])
+def test_icg_nullable_all_na_gives_all_nan(method, n, nullable, numpy_dtype):
+    """ICG: all-NA input with nullable Float32/Float64 does not raise and gives all-NaN output."""
+    icg_df = pd.DataFrame({"icg_der": pd.Series([pd.NA] * n, dtype=nullable)}, index=pd.RangeIndex(n, name="sample"))
+    out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
+    pd.testing.assert_index_equal(out.index, icg_df.index)
+    assert out["icg_der"].isna().all()
+    # short input and savgol return NaN without filtering (numpy dtype of the input); long sosfiltfilt gives float64
+    expected_dtype = np.float64 if (method != "savgol" and n >= 100) else numpy_dtype
+    assert out["icg_der"].dtype == expected_dtype
+
+
+@pytest.mark.parametrize("nullable, numpy_dtype", [("Float32", np.float32), ("Float64", np.float64)])
+@pytest.mark.parametrize("method", ICG_METHODS)
+def test_icg_nullable_partly_na_and_finite_match_numpy_dtypes(method, nullable, numpy_dtype):
+    """ICG: nullable Float32/Float64 give the same results as the corresponding NumPy dtypes (NA = NaN)."""
+    rng = np.random.default_rng(3)
+    values = rng.normal(size=200).astype(numpy_dtype)
+    for na_positions in [[], [5, 100]]:
+        np_data = values.copy()
+        np_data[na_positions] = np.nan
+        nullable_series = pd.Series(np_data, dtype=nullable)
+        nullable_series[na_positions] = pd.NA
+        out_np = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np_data), sampling_rate_hz=100)
+        out_nu = IcgPreprocessingBandpass(method=method).clean(
+            icg=pd.DataFrame({"icg_der": nullable_series}), sampling_rate_hz=100
+        )
+        res_np, res_nu = out_np.icg_clean_["icg_der"], out_nu.icg_clean_["icg_der"]
+        assert res_nu.dtype == res_np.dtype
+        np.testing.assert_array_equal(res_nu.to_numpy(), res_np.to_numpy())

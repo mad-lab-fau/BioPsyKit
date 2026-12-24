@@ -33,6 +33,17 @@ def _validate_icg_sampling_rate_hz(value: object) -> float:
     return rate
 
 
+def _numpy_float_dtype(dtype: object) -> np.dtype:
+    """Return the NumPy float dtype (float32 or float64) matching a pandas/NumPy dtype, float64 for all others.
+
+    Nullable pandas dtypes ``Float32`` and ``Float64`` map to ``float32`` and ``float64``.
+    """
+    numpy_dtype = getattr(dtype, "numpy_dtype", dtype)
+    if pd.api.types.is_float_dtype(dtype) and np.dtype(numpy_dtype) in (np.dtype(np.float32), np.dtype(np.float64)):
+        return np.dtype(numpy_dtype)
+    return np.dtype(np.float64)
+
+
 def _savgol_filter_nan_safe(icg: pd.Series) -> np.ndarray:
     """Apply the Savitzky-Golay filter (window 61, polyorder 3, ``mode="interp"``) and propagate NaN locally.
 
@@ -42,9 +53,7 @@ def _savgol_filter_nan_safe(icg: pd.Series) -> np.ndarray:
     the interior outputs ``[30, n - 31]`` by convolution with the window ``[i - 30, i + 30]``, the first 30 outputs
     from a polynomial fit of the first 61 samples, and the last 30 outputs from a fit of the last 61 samples.
     """
-    values = icg.to_numpy()
-    if values.dtype not in (np.float32, np.float64):
-        values = values.astype(np.float64)
+    values = icg.to_numpy(dtype=_numpy_float_dtype(icg.dtype), na_value=np.nan)
     nan_mask = np.isnan(values)
     if not nan_mask.any():
         return signal.savgol_filter(icg, window_length=_SAVGOL_WINDOW_LENGTH, polyorder=3)
@@ -105,7 +114,7 @@ class IcgPreprocessingBandpass(Algorithm):
 
     def _set_all_nan_result(self, icg: pd.Series) -> None:
         """Store an all-NaN result with the index of ``icg`` and its floating dtype (float64 otherwise)."""
-        dtype = icg.dtype if pd.api.types.is_float_dtype(icg.dtype) else np.float64
+        dtype = _numpy_float_dtype(icg.dtype)
         self.icg_clean_ = pd.DataFrame({"icg_der": np.full(len(icg), np.nan, dtype=dtype)}, index=icg.index)
 
     def clean(self, *, icg: pd.DataFrame, sampling_rate_hz: float):
@@ -151,8 +160,9 @@ class IcgPreprocessingBandpass(Algorithm):
         exactly the outputs that depend on a NaN sample are NaN (interior outputs whose window of 61 samples contains
         a NaN; the first 30 outputs if a NaN lies in the first 61 samples; the last 30 outputs if a NaN lies in the
         last 61 samples). All other outputs are unchanged. For ``butterworth`` and ``elliptic``, NaN samples spread
-        to the whole output (``sosfiltfilt``), as before. Fully finite signals and entirely NaN signals that are long
-        enough are filtered exactly as before.
+        to the whole output (``sosfiltfilt``), as before. All finite output values of signals that are long enough are
+        bit-identical to the previous implementation; only the sign bit of NaN values may differ (entirely NaN
+        ``savgol`` input). Nullable ``Float32``/``Float64`` input behaves like the NumPy float dtypes.
 
         """
         is_icg_raw_dataframe(icg)
