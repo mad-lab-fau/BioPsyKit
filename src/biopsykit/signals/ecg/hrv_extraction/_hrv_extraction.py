@@ -11,6 +11,7 @@ from typing_extensions import Self
 
 from biopsykit.signals.ecg._rpeak_validation import (
     _assert_min_rpeaks,
+    _call_backend,
     _check_rpeak_values,
     _validate_rpeaks_schema,
     _validate_sampling_rate_hz,
@@ -93,6 +94,10 @@ class HrvExtraction(Algorithm):
                 raise ValueError(f"Invalid hrv_type: {hrv_type}. Must be one of {self.HRV_TYPES}.")
         return hrv_types
 
+    def _assert_params(self) -> None:
+        """Raise ``ValueError`` if ``hrv_types`` is invalid."""
+        self._sanitize_hrv_types()
+
     def _required_rpeaks(self) -> int:
         return max((self.MIN_RPEAKS[hrv_type] for hrv_type in self._sanitize_hrv_types()), default=0)
 
@@ -118,7 +123,10 @@ class HrvExtraction(Algorithm):
             If ``hrv_types`` is invalid, or if ``r_peak_sample`` contains infinite values or is not strictly
             increasing.
         EcgProcessingError
-            If ``sampling_rate_hz`` is not a finite positive number.
+            If ``sampling_rate_hz`` is not a finite positive number, or if NeuroKit fails on valid input. The latter
+            includes recordings without any variability (all RR intervals identical), for which the nonlinear
+            parameters are undefined (NeuroKit raises ``ZeroDivisionError``). This is a backend failure, not a "too few
+            R-peaks" case: it does not depend on the number of R-peaks.
         ValidationError
             If ``rpeaks`` is not a valid R-peak result dataframe (dataframe with a real-valued ``r_peak_sample``
             column).
@@ -138,7 +146,12 @@ class HrvExtraction(Algorithm):
         hrv_methods = {key: self.HRV_METHODS[key] for key in hrv_types if key in self.HRV_METHODS}
 
         # compute HRV parameters
-        hrv_data = [hrv_methods[key](rpeaks["r_peak_sample"], sampling_rate=sampling_rate_hz) for key in hrv_methods]
+        hrv_data = [
+            _call_backend(
+                f"HRV extraction ({key})", hrv_methods[key], rpeaks["r_peak_sample"], sampling_rate=sampling_rate_hz
+            )
+            for key in hrv_methods
+        ]
         hrv_data = pd.concat(hrv_data, axis=1)
 
         if "HRV_MeanNN" in hrv_data.columns:

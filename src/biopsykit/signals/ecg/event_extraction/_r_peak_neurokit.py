@@ -8,7 +8,7 @@ import pandas as pd
 from typing_extensions import Self
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, CanHandleMissingEventsMixin
-from biopsykit.signals.ecg._rpeak_validation import _validate_sampling_rate_hz
+from biopsykit.signals.ecg._rpeak_validation import _call_backend, _validate_sampling_rate_hz
 from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction
 from biopsykit.utils.dtypes import EcgRawDataFrame, is_ecg_raw_dataframe
 from biopsykit.utils.exceptions import (
@@ -30,13 +30,14 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
 
     Invalid parameters and invalid input are always errors: an unsupported ``method`` or an invalid
     ``handle_missing_events`` raise :class:`ValueError`, an invalid ``sampling_rate_hz`` raises
-    :class:`~biopsykit.utils.exceptions.EcgProcessingError`, and an ``ecg`` that is not a valid ECG dataframe with
-    exactly one column raises :class:`~biopsykit.utils.exceptions.ValidationError`. These errors do not depend on
-    ``handle_missing_events``.
+    :class:`~biopsykit.utils.exceptions.EcgProcessingError`, an ``ecg`` that is not a valid ECG dataframe with
+    exactly one real-valued numeric column raises :class:`~biopsykit.utils.exceptions.ValidationError`, and infinite
+    ECG values raise :class:`ValueError`. These errors do not depend on ``handle_missing_events``.
 
     The following cases of unavailable R-peaks follow ``handle_missing_events``:
 
-    * a signal shorter than ``MIN_DURATION_S`` seconds (including empty signals and a single sample):
+    * a signal shorter than the minimum duration of the method (``MIN_DURATION_S`` = 1 s, or the larger value in
+      ``METHOD_MIN_DURATION_S``; including empty signals and a single sample):
       :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError`
     * a signal that contains only missing values, or a detection with fewer than four R-peaks:
       :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` (a subclass of
@@ -47,12 +48,18 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
     indicators and missing quality/heart rate. Results are cleared before every call, including failed reruns.
     Consumers must handle empty R-peak results before applying outlier correction or HRV extraction.
 
-    Failures of the NeuroKit peak detection on valid input are never swallowed: they raise
-    :class:`~biopsykit.utils.exceptions.EcgProcessingError` (with the NeuroKit error as ``__cause__``). Other
-    detector methods than the default ``"neurokit"`` may fail on short but sufficiently long signals this way
-    (e.g., ``"manikandan2012"`` needs more than 2.25 s). If only the NeuroKit signal quality estimation fails
-    (it needs about 4 s of signal), the detected R-peaks are kept, ``r_peak_quality`` and ``ecg_quality`` are NaN, and
-    a warning is emitted (unless ``handle_missing_events`` is ``"ignore"``).
+    **Duration limits.** The default method ``"neurokit"`` fails inside NeuroKit for signals of up to 0.74 s (all
+    sampling rates from 50 to 2000 Hz), hence ``MIN_DURATION_S = 1`` s. Two other methods fail for longer signals
+    and have their own minimum in ``METHOD_MIN_DURATION_S`` (a shorter signal follows the duration policy above):
+    ``"manikandan2012"`` fails for up to 2.48 s on the example ECGs (3 s minimum), and ``"khamis2016"`` fails for up
+    to 1.85 s at 1000 Hz and 3.7 s at 2000 Hz (4 s minimum). ``"khamis2016"`` does not work at 50 Hz at all. These
+    measurements used NeuroKit 0.2.13 on simulated ECG and the two example ECGs. Other failures inside NeuroKit are
+    not predictable from the duration (e.g., ``"gamboa2008"`` fails for the example ECG of any duration and
+    ``"manikandan2012"`` fails sporadically for some simulated signal lengths); they raise
+    :class:`~biopsykit.utils.exceptions.EcgProcessingError` (with the NeuroKit error as ``__cause__``) and are never
+    swallowed. If only the NeuroKit signal quality estimation fails (it needs about 4 s of signal), the detected
+    R-peaks are kept, ``r_peak_quality`` and ``ecg_quality`` are NaN, and a warning is emitted. Like the warning for
+    missing samples, it is not emitted with ``handle_missing_events="ignore"``.
 
     If the signal contains some missing values, a warning names the number of missing samples (unless
     ``handle_missing_events`` is ``"ignore"``). NeuroKit detects no R-peaks after the first missing sample, so the
@@ -73,15 +80,16 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
     Raises
     ------
     ValueError
-        If ``method`` or ``handle_missing_events`` is invalid.
+        If ``method`` or ``handle_missing_events`` is invalid, or ``ecg`` contains infinite values.
     EcgProcessingError
-        If ``sampling_rate_hz`` is invalid, or if the NeuroKit peak detection fails on valid input.
+        If ``sampling_rate_hz`` is invalid, or if the NeuroKit peak detection fails on valid input (also malformed
+        detection output).
     ValidationError
-        If ``ecg`` is not an ECG dataframe with exactly one column.
+        If ``ecg`` is not an ECG dataframe with exactly one real-valued numeric column.
     InsufficientSignalDurationError
-        If the signal is shorter than ``MIN_DURATION_S`` seconds and ``handle_missing_events="raise"``.
+        If the signal is shorter than the minimum duration of the method and ``handle_missing_events="raise"``.
     InsufficientRPeaksError
-        If the signal contains only missing values or fewer than four R-peaks are detected and
+        If the signal contains only missing values or at most three distinct R-peaks are detected and
         ``handle_missing_events="raise"``.
 
     References
@@ -95,6 +103,14 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
     #: Minimum signal duration in seconds. The default NeuroKit detector fails for signals of 0.5 s or less (smoothing
     #: windows), measured for sampling rates from 50 to 2000 Hz.
     MIN_DURATION_S: ClassVar[float] = 1.0
+
+    #: Minimum signal duration in seconds for detector methods that need more than ``MIN_DURATION_S`` (measured on
+    #: simulated ECG and the two example ECGs for sampling rates from 50 to 2000 Hz, plus a safety margin, rounded up
+    #: to 0.5 s). See the class docstring.
+    METHOD_MIN_DURATION_S: ClassVar[dict[str, float]] = {
+        **dict.fromkeys(("manikandan", "manikandan2012"), 3.0),
+        **dict.fromkeys(("khamis", "khamis2016", "unsw"), 4.0),
+    }
 
     #: Minimum number of detected R-peaks (exclusive): detections with this many or fewer peaks are "too few".
     _MAX_TOO_FEW_RPEAKS: ClassVar[int] = 3
@@ -170,6 +186,15 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         self.method = method
         super().__init__(handle_missing_events=handle_missing_events)
 
+    def _assert_params(self) -> None:
+        """Raise ``ValueError`` if ``handle_missing_events`` or ``method`` is invalid."""
+        self._check_valid_missing_handling()
+        self._check_valid_method()
+
+    def _min_duration_s(self) -> float:
+        """Minimum signal duration in seconds for the configured method."""
+        return max(self.MIN_DURATION_S, self.METHOD_MIN_DURATION_S.get(str(self.method).lower(), 0.0))
+
     def _check_valid_method(self) -> None:
         if not isinstance(self.method, str) or self.method.lower() not in self.SUPPORTED_METHODS:
             raise ValueError(f"Invalid method {self.method!r}. Must be one of {list(self.SUPPORTED_METHODS)}.")
@@ -197,35 +222,37 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         Raises
         ------
         ValueError
-            If ``method`` or ``handle_missing_events`` is invalid.
+            If ``method`` or ``handle_missing_events`` is invalid, or ``ecg`` contains infinite values.
         EcgProcessingError
-            If ``sampling_rate_hz`` is invalid, or if the NeuroKit peak detection fails on valid input.
+            If ``sampling_rate_hz`` is invalid, or if the NeuroKit peak detection fails on valid input (also malformed
+            detection output).
         ValidationError
-            If ``ecg`` is not an ECG dataframe with exactly one column.
+            If ``ecg`` is not an ECG dataframe with exactly one real-valued numeric column.
         InsufficientSignalDurationError
-            If the signal is shorter than ``MIN_DURATION_S`` seconds and ``handle_missing_events="raise"``.
+            If the signal is shorter than the minimum duration of the method and ``handle_missing_events="raise"``.
         InsufficientRPeaksError
-            If the signal contains only missing values or fewer than four R-peaks are detected and
+            If the signal contains only missing values or at most three distinct R-peaks are detected and
             ``handle_missing_events="raise"``.
 
         """
         self.__dict__.pop("points_", None)
         self.__dict__.pop("ecg_processed_", None)
-        self._check_valid_missing_handling()
-        self._check_valid_method()
+        self._assert_params()
         sampling_rate_hz = _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
         is_ecg_raw_dataframe(ecg)
         if len(ecg.columns) > 1:
             raise ValidationError("Dataframe must have only one column to be converted to a Series!")
         ecg = ecg["ecg"]
+        self._validate_signal_values(ecg)
 
-        min_samples = math.ceil(self.MIN_DURATION_S * sampling_rate_hz)
+        min_duration_s = self._min_duration_s()
+        min_samples = math.ceil(min_duration_s * sampling_rate_hz)
         if len(ecg) < min_samples:
             return self._handle_unavailable(
                 InsufficientSignalDurationError(
                     f"The ECG signal has {len(ecg)} samples ({len(ecg) / sampling_rate_hz:.3g} s at "
-                    f"{sampling_rate_hz:g} Hz), but R-peak extraction requires at least {self.MIN_DURATION_S:g} s "
-                    f"({min_samples} samples)."
+                    f"{sampling_rate_hz:g} Hz), but R-peak extraction with method '{self.method}' requires at least "
+                    f"{min_duration_s:g} s ({min_samples} samples)."
                 ),
                 ecg,
             )
@@ -251,15 +278,20 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         else:
             ecg_detect = ecg
 
-        instant_peaks, rpeak_idx = self._detect_r_peaks(ecg_detect, sampling_rate_hz, missing)
+        instant_peaks, rpeak_idx, positions = self._detect_r_peaks(ecg_detect, sampling_rate_hz, missing)
 
-        if len(rpeak_idx) <= self._MAX_TOO_FEW_RPEAKS:
+        n_distinct = len(np.unique(positions))
+        if n_distinct <= self._MAX_TOO_FEW_RPEAKS:
             return self._handle_unavailable(
                 InsufficientRPeaksError(
-                    f"Too few R peaks detected ({len(rpeak_idx)}; more than {self._MAX_TOO_FEW_RPEAKS} are "
+                    f"Too few R peaks detected ({n_distinct}; more than {self._MAX_TOO_FEW_RPEAKS} are "
                     "required). Please check your ECG signal."
                 ),
                 ecg,
+            )
+        if len(positions) != n_distinct or (np.diff(positions) <= 0).any():
+            raise EcgProcessingError(
+                f"R-peak detection with method '{self.method}' returned non-unique or non-increasing R-peak positions."
             )
 
         ecg_processed = self._build_ecg_processed(ecg, ecg_detect, instant_peaks, rpeak_idx, sampling_rate_hz, missing)
@@ -275,27 +307,32 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
 
     def _detect_r_peaks(
         self, ecg_detect: pd.Series, sampling_rate_hz: float, missing: np.ndarray
-    ) -> tuple[np.ndarray, pd.DataFrame]:
+    ) -> tuple[np.ndarray, pd.DataFrame, np.ndarray]:
         """Run the NeuroKit R-peak detection and discard R-peaks at missing samples."""
-        try:
-            instant_peaks, rpeak_idx = nk.ecg_peaks(ecg_detect, sampling_rate=int(sampling_rate_hz), method=self.method)
-            rpeak_idx = pd.DataFrame(rpeak_idx["ECG_R_Peaks"], columns=["r_peak_sample"])
-        except Exception as e:
-            raise EcgProcessingError(f"R-peak detection with method '{self.method}' failed: {e}") from e
-        rpeak_idx.index.name = "heartbeat_id"
+        instant_peaks, rpeak_idx = _call_backend(
+            f"R-peak detection with method '{self.method}'",
+            nk.ecg_peaks,
+            ecg_detect,
+            sampling_rate=int(sampling_rate_hz),
+            method=self.method,
+        )
+        positions = self._validate_positions(rpeak_idx, len(ecg_detect))
         instant_peaks = np.squeeze(instant_peaks.to_numpy())
         if missing.any():
             instant_peaks = np.where(missing, 0, instant_peaks)
-            rpeak_idx = rpeak_idx.loc[~missing[rpeak_idx["r_peak_sample"].to_numpy()]].reset_index(drop=True)
-            rpeak_idx.index.name = "heartbeat_id"
-        return instant_peaks, rpeak_idx
+            positions = positions[~missing[positions]]
+        rpeak_idx = pd.DataFrame(positions, columns=["r_peak_sample"])
+        rpeak_idx.index.name = "heartbeat_id"
+        return instant_peaks, rpeak_idx, positions
 
     @staticmethod
     def _interpolate_heart_rate(rpeaks: pd.DataFrame, missing: np.ndarray) -> np.ndarray:
         """Interpolate the heart rate of the R-peaks to all samples; NaN at missing samples."""
         x_new = np.arange(0, len(missing))
         if not missing.any():
-            return nk.signal_interpolate(
+            return _call_backend(
+                "Heart rate interpolation",
+                nk.signal_interpolate,
                 x_values=np.squeeze(rpeaks["r_peak_sample"].values),
                 y_values=np.squeeze(rpeaks["heart_rate_bpm"].values),
                 x_new=x_new,
@@ -304,7 +341,9 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         if len(hr_valid) < 2:
             return np.full(len(missing), np.nan)
         heart_rate = np.asarray(
-            nk.signal_interpolate(
+            _call_backend(
+                "Heart rate interpolation",
+                nk.signal_interpolate,
                 x_values=hr_valid["r_peak_sample"].to_numpy(),
                 y_values=hr_valid["heart_rate_bpm"].to_numpy(),
                 x_new=x_new,
@@ -313,6 +352,30 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
         )
         heart_rate[missing] = np.nan
         return heart_rate
+
+    @staticmethod
+    def _validate_signal_values(ecg: pd.Series) -> None:
+        """Check that the ECG is real-valued numeric (ValidationError) and finite or missing (ValueError)."""
+        dtype = ecg.dtype
+        if len(ecg) > 0 and (
+            not pd.api.types.is_numeric_dtype(dtype)
+            or pd.api.types.is_bool_dtype(dtype)
+            or pd.api.types.is_complex_dtype(dtype)
+        ):
+            raise ValidationError("The column 'ecg' must be real-valued numeric.")
+        if np.isinf(ecg.to_numpy(dtype=float, na_value=np.nan)).any():
+            raise ValueError("The ECG signal must not contain infinite values.")
+
+    def _validate_positions(self, rpeak_idx: object, n_samples: int) -> np.ndarray:
+        """Return the detected positions as integer array or raise ``EcgProcessingError`` for malformed output."""
+        try:
+            positions = np.asarray(rpeak_idx["ECG_R_Peaks"])
+            valid = positions.ndim == 1 and (len(positions) == 0 or np.issubdtype(positions.dtype, np.integer))
+        except Exception as e:
+            raise EcgProcessingError(f"R-peak detection with method '{self.method}' returned malformed output.") from e
+        if not valid or (len(positions) > 0 and (positions.min() < 0 or positions.max() >= n_samples)):
+            raise EcgProcessingError(f"R-peak detection with method '{self.method}' returned malformed output.")
+        return positions.astype(int)
 
     def _handle_unavailable(self, error: ValueError, ecg: pd.Series) -> Self:
         """Apply ``handle_missing_events`` to an unavailable-R-peaks error: raise, or warn and return empty results."""

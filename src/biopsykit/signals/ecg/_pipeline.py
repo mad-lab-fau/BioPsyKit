@@ -75,22 +75,32 @@ class EcgProcessingPipeline(Pipeline):
     The pipeline's ``handle_missing_events`` policy is forwarded to all supporting cloned steps.
     Results are replaced together on success and cleared before each run, including failed reruns.
 
-    Too few R-peaks follow ``handle_missing_events``. Right after extraction, the pipeline checks the extracted
-    R-peaks against the largest minimum of the configured outlier detection, outlier correction, and HRV steps (at
-    least 3 for outlier correction, more for e.g. the correlation detector or frequency-domain HRV). Outlier
-    correction can leave fewer R-peaks, so the same check applies mid-run.
+    Parameters of all steps are validated before any processing, in every ``handle_missing_events`` mode: an invalid
+    parameter value or type raises :class:`ValueError`.
 
-    * ``"raise"``: :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` is raised (no partial results are
-      published).
-    * ``"warn"`` and ``"ignore"``: the pipeline returns empty, typed R-peaks (``rpeaks_``, ``rpeaks_hrv_``;
-      ``rpeaks_raw_`` keeps the extracted R-peaks), an ``outlier_mask_`` without outliers, and an ``ecg_processed_``
-      without R-peak indicators. ``hrv_extracted_`` is one row with NaN for all HRV parameters (``None`` if HRV
-      extraction is disabled). ``"warn"`` additionally emits a warning. If only the HRV steps lack R-peaks, the other
-      results are kept and ``hrv_extracted_`` is NaN.
+    Too few R-peaks follow ``handle_missing_events``. The outlier detection and correction need at least 4 R-peaks
+    (more for e.g. the correlation detector), the HRV steps need at least 4 (more for e.g. frequency-domain HRV).
 
-    The same extractor error class is used in every mode. An empty ECG raises
-    :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError` with ``"raise"``; otherwise the extractor
-    decides (see :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`).
+    * ``"raise"``: right after the extraction, the extracted R-peaks are checked against the largest minimum of all
+      configured steps; :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` is raised (no partial results are
+      published). The same error is raised if the outlier correction leaves too few R-peaks for the HRV steps.
+    * ``"warn"`` and ``"ignore"``: if the detection itself yields too few R-peaks (or the outlier detection or
+      correction cannot run), ``rpeaks_`` and ``rpeaks_hrv_`` are empty typed frames, ``ecg_processed_`` has no
+      R-peak indicators, ``outlier_mask_`` is returned without outliers (or as computed if only the correction
+      failed), ``rpeaks_raw_`` keeps the detected R-peaks, and ``hrv_extracted_`` is one row of NaN (``None`` if HRV
+      extraction is disabled). If the detection and correction succeed but too few R-peaks remain for the HRV
+      steps, the detected R-peaks, outlier mask and corrected R-peaks are kept and only ``hrv_extracted_`` is NaN
+      (e.g. the first 1024 samples of ``get_ecg_example()`` at 256 Hz: 5 detected, 3 corrected R-peaks, NaN HRV).
+      ``"warn"`` additionally emits a warning that states which of these results were kept; ``"ignore"`` is silent.
+      The same holds for the warnings of the extractor on partly missing samples or a failed quality estimation:
+      they are emitted with ``"warn"`` and ``"raise"`` and suppressed with ``"ignore"``.
+
+    An ECG shorter than the minimum of a step raises
+    :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError`. For the R-peak extraction, the policy
+    applies (empty results with ``"warn"``/``"ignore"``; see
+    :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`). The correlation outlier detector
+    (4 s) raises in every mode, because the pipeline cannot continue without its outlier mask. An empty ECG raises
+    with ``"raise"``; otherwise the extractor decides.
 
     See :doc:`/guides/outlier_detection_chain` for detector configuration and
     :doc:`/guides/ecg_pipeline_results` for stage outputs and result lifecycle.
@@ -228,8 +238,9 @@ class EcgProcessingPipeline(Pipeline):
             If the ECG is empty and ``handle_missing_events="raise"``, or (with ``"raise"``) too short for a step.
         InsufficientRPeaksError
             If too few R-peaks are available for a configured step and ``handle_missing_events="raise"``.
-        TypeError
-            If ``outlier_detection_algo`` is not a detector, a chain, or None.
+        ValueError
+            Also if ``outlier_detection_algo`` is not a detector, a chain, or None, or the parameters of a configured
+            step are invalid (all steps are validated before any processing, in every mode).
         """
         # A failed rerun must not expose outputs from the previous recording.
         for name in self._RESULT_ATTRS:
@@ -239,7 +250,7 @@ class EcgProcessingPipeline(Pipeline):
         if self.outlier_detection_algo is not None and not isinstance(
             self.outlier_detection_algo, BaseRPeakOutlierDetection
         ):
-            raise TypeError(
+            raise ValueError(
                 "outlier_detection_algo must be a detector, an explicit RPeakOutlierDetectionChain, or None."
             )
         sampling_rate = self._get_sampling_rate(datapoint)
@@ -256,12 +267,14 @@ class EcgProcessingPipeline(Pipeline):
             raise InsufficientSignalDurationError("The given ECG data is empty.")
 
         ecg_raw = ecg.copy(deep=True)
-        preprocessing_algo = self._clone_step(self.preprocessing_algo)
-        r_peak_algo = self._clone_step(self.r_peak_algo)
-        outlier_detection_algo = self._clone_step(self.outlier_detection_algo)
-        outlier_correction_algo = self._clone_step(self.outlier_correction_algo)
-        hrv_r_peak_correction_algo = self._clone_step(self.hrv_r_peak_correction_algo)
-        hrv_extraction_algo = self._clone_step(self.hrv_extraction_algo)
+        (
+            preprocessing_algo,
+            r_peak_algo,
+            outlier_detection_algo,
+            outlier_correction_algo,
+            hrv_r_peak_correction_algo,
+            hrv_extraction_algo,
+        ) = self._clone_and_validate_steps()
 
         preprocessing_algo.clean(ecg=ecg_raw.copy(deep=True), sampling_rate_hz=sampling_rate)
         ecg_clean = preprocessing_algo.ecg_clean_.copy(deep=True)
@@ -270,49 +283,18 @@ class EcgProcessingPipeline(Pipeline):
         # Some custom extractors only return points; NeuroKit also provides useful ECG annotations.
         ecg_with_events = getattr(r_peak_algo, "ecg_processed_", ecg_clean).copy(deep=True)
 
-        try:
-            _assert_min_rpeaks(
-                rpeaks_raw,
-                max(
-                    getattr(step, "_required_rpeaks", lambda: 0)()
-                    for step in (
-                        outlier_detection_algo,
-                        outlier_correction_algo,
-                        hrv_r_peak_correction_algo,
-                        hrv_extraction_algo,
-                    )
-                    if step is not None
-                ),
-                type(self).__name__,
-            )
-            outlier_mask = pd.DataFrame(False, index=rpeaks_raw.index, columns=["is_outlier"])
-            if outlier_detection_algo is not None:
-                outlier_detection_algo.detect_outlier(
-                    ecg=ecg_with_events.copy(deep=True),
-                    rpeaks=rpeaks_raw.copy(deep=True),
-                    sampling_rate_hz=sampling_rate,
-                )
-                outlier_mask = _validate_outlier_mask(
-                    outlier_detection_algo.points_, rpeaks_raw.index, "outlier_detection_algo"
-                ).to_frame("is_outlier")
-            # Correct R-peak outliers
-            outlier_correction_algo.correct_outlier(
-                ecg=ecg_with_events.copy(deep=True),
-                rpeaks=rpeaks_raw.copy(deep=True),
-                outlier_detection_results=outlier_mask.copy(deep=True),
-            )
-            rpeaks = outlier_correction_algo.points_.copy(deep=True)
-            ecg_processed = outlier_correction_algo.ecg_processed_.copy(deep=True)
-        except InsufficientRPeaksError as e:
-            self._handle_too_few_rpeaks(e)
-            outlier_mask = pd.DataFrame(False, index=rpeaks_raw.index, columns=["is_outlier"])
-            rpeaks = self._empty_rpeaks(ecg_clean.index)
-            ecg_processed = self._empty_ecg_processed(ecg_with_events)
-            rpeaks_hrv, hrv_extracted = self._empty_hrv(hrv_r_peak_correction_algo, hrv_extraction_algo)
-        else:
-            rpeaks_hrv, hrv_extracted = self._run_hrv(
-                rpeaks, sampling_rate, hrv_r_peak_correction_algo, hrv_extraction_algo
-            )
+        outlier_mask, rpeaks, ecg_processed, rpeaks_hrv, hrv_extracted = self._process_rpeaks(
+            rpeaks_raw,
+            ecg_clean.index,
+            ecg_with_events,
+            sampling_rate,
+            (
+                outlier_detection_algo,
+                outlier_correction_algo,
+                hrv_r_peak_correction_algo,
+                hrv_extraction_algo,
+            ),
+        )
 
         # Publish one complete result set only after all enabled steps have succeeded.
         self.__dict__.update(
@@ -332,6 +314,56 @@ class EcgProcessingPipeline(Pipeline):
             hrv_extraction_algo_=hrv_extraction_algo,
         )
         return self
+
+    def _process_rpeaks(self, rpeaks_raw, ecg_index, ecg_with_events, sampling_rate, steps):
+        """Outlier detection, correction and HRV for the extracted R-peaks (see the class docstring for too few)."""
+        outlier_detection_algo, outlier_correction_algo, hrv_r_peak_correction_algo, hrv_extraction_algo = steps
+        # Under "raise", the largest minimum of all steps is checked right after the extraction (before any step runs).
+        # Otherwise too few R-peaks for the HRV steps only give NaN HRV and keep the (valid) R-peaks.
+        detection_steps = (outlier_detection_algo, outlier_correction_algo)
+        hrv_steps = (hrv_r_peak_correction_algo, hrv_extraction_algo)
+        required = self._required_rpeaks(
+            detection_steps + hrv_steps if self.handle_missing_events == "raise" else detection_steps
+        )
+        outlier_mask = pd.DataFrame(False, index=rpeaks_raw.index, columns=["is_outlier"])
+        try:
+            _assert_min_rpeaks(rpeaks_raw, required, type(self).__name__)
+        except InsufficientRPeaksError as e:
+            self._handle_too_few_rpeaks(e, "The pipeline returns empty R-peaks (rpeaks_raw_ keeps the detected ones).")
+            rpeaks = self._empty_rpeaks(ecg_index)
+            ecg_processed = self._empty_ecg_processed(ecg_with_events)
+            rpeaks_hrv, hrv_extracted = self._empty_hrv(hrv_r_peak_correction_algo, hrv_extraction_algo)
+        else:
+            try:
+                if outlier_detection_algo is not None:
+                    outlier_detection_algo.detect_outlier(
+                        ecg=ecg_with_events.copy(deep=True),
+                        rpeaks=rpeaks_raw.copy(deep=True),
+                        sampling_rate_hz=sampling_rate,
+                    )
+                    outlier_mask = _validate_outlier_mask(
+                        outlier_detection_algo.points_, rpeaks_raw.index, "outlier_detection_algo"
+                    ).to_frame("is_outlier")
+                # Correct R-peak outliers
+                outlier_correction_algo.correct_outlier(
+                    ecg=ecg_with_events.copy(deep=True),
+                    rpeaks=rpeaks_raw.copy(deep=True),
+                    outlier_detection_results=outlier_mask.copy(deep=True),
+                )
+                rpeaks = outlier_correction_algo.points_.copy(deep=True)
+                ecg_processed = outlier_correction_algo.ecg_processed_.copy(deep=True)
+            except InsufficientRPeaksError as e:
+                self._handle_too_few_rpeaks(
+                    e, "rpeaks_ is empty; rpeaks_raw_ and outlier_mask_ keep the detected R-peaks and outliers."
+                )
+                rpeaks = self._empty_rpeaks(ecg_index)
+                ecg_processed = self._empty_ecg_processed(ecg_with_events)
+                rpeaks_hrv, hrv_extracted = self._empty_hrv(hrv_r_peak_correction_algo, hrv_extraction_algo)
+            else:
+                rpeaks_hrv, hrv_extracted = self._run_hrv(
+                    rpeaks, sampling_rate, hrv_r_peak_correction_algo, hrv_extraction_algo
+                )
+        return outlier_mask, rpeaks, ecg_processed, rpeaks_hrv, hrv_extracted
 
     @staticmethod
     def _get_sampling_rate(datapoint: EcgDatapoint) -> float:
@@ -353,17 +385,37 @@ class EcgProcessingPipeline(Pipeline):
             raise EcgProcessingError(f"Conflicting ECG sampling rate attributes: {rates}.")
         return sampling_rate
 
-    def _handle_too_few_rpeaks(self, error: InsufficientRPeaksError) -> None:
-        """Apply ``handle_missing_events``: raise the error, or warn (``"warn"``); the caller returns empty R-peaks."""
+    def _clone_and_validate_steps(self) -> tuple:
+        """Clone all steps and validate the parameters of every step (invalid parameters are errors in every mode)."""
+        steps = tuple(
+            self._clone_step(step)
+            for step in (
+                self.preprocessing_algo,
+                self.r_peak_algo,
+                self.outlier_detection_algo,
+                self.outlier_correction_algo,
+                self.hrv_r_peak_correction_algo,
+                self.hrv_extraction_algo,
+            )
+        )
+        for step in steps:
+            getattr(step, "_assert_params", lambda: None)()
+        return steps
+
+    def _handle_too_few_rpeaks(self, error: InsufficientRPeaksError, consequence: str) -> None:
+        """Apply ``handle_missing_events``: raise the error, or warn (``"warn"``); the caller continues as described."""
         if self.handle_missing_events == "raise":
             raise error
         if self.handle_missing_events == "warn":
             warnings.warn(
-                f"{error} The pipeline returns empty R-peaks. If you want to ignore this warning, set "
-                "handle_missing_events to 'ignore'.",
+                f"{error} {consequence} If you want to ignore this warning, set handle_missing_events to 'ignore'.",
                 UserWarning,
                 stacklevel=3,
             )
+
+    @staticmethod
+    def _required_rpeaks(steps) -> int:
+        return max((getattr(step, "_required_rpeaks", lambda: 0)() for step in steps if step is not None), default=0)
 
     @staticmethod
     def _empty_rpeaks(index: pd.Index) -> pd.DataFrame:
@@ -416,7 +468,9 @@ class EcgProcessingPipeline(Pipeline):
                 extraction.extract(rpeaks=rpeaks_hrv.copy(deep=True), sampling_rate_hz=sampling_rate)
                 hrv_extracted = extraction.hrv_extracted_.copy(deep=True)
         except InsufficientRPeaksError as e:
-            self._handle_too_few_rpeaks(e)
+            self._handle_too_few_rpeaks(
+                e, "The detected R-peaks, outliers and corrected R-peaks are kept; hrv_extracted_ is NaN."
+            )
             if hrv_extracted is None and extraction is not None:
                 hrv_extracted = self._nan_hrv(extraction)
             if correction is not None and getattr(correction, "points_", None) is None:

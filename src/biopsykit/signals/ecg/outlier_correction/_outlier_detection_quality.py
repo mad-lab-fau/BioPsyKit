@@ -4,6 +4,7 @@ from typing import ClassVar
 import pandas as pd
 from typing_extensions import Self
 
+from biopsykit.signals.ecg._rpeak_validation import _check_real_parameter
 from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
 from biopsykit.utils.exceptions import ValidationError
 
@@ -25,6 +26,7 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
     quality_threshold: float
 
     _MIN_RPEAKS: ClassVar[int] = 2
+    _REQUIRED_COLUMNS: ClassVar[tuple[str, ...]] = ("r_peak_quality",)
 
     def __init__(self, quality_threshold: float = 0.4) -> None:
         """Initialize new ``RPeakOutlierDetectionQuality`` algorithm instance.
@@ -40,8 +42,7 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
         super().__init__()
 
     def _assert_params(self):
-        if not 0 <= self.quality_threshold <= 1:
-            raise ValueError(f"quality_threshold must be a float between 0 and 1. Got {self.quality_threshold}.")
+        _check_real_parameter("quality_threshold", self.quality_threshold, minimum=0, maximum=1)
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:  # noqa: ARG002
         """Detect outliers in the R-peak data.
@@ -73,7 +74,7 @@ class RPeakOutlierDetectionQuality(BaseRPeakOutlierDetection):
             If there are fewer than 2 R-peaks.
 
         """
-        self._validate_inputs(rpeaks, sampling_rate_hz, ("r_peak_quality",))
+        self._validate_inputs(rpeaks, sampling_rate_hz)
 
         quality = rpeaks["r_peak_quality"]
         if not pd.api.types.is_numeric_dtype(quality.dtype) or pd.api.types.is_bool_dtype(quality.dtype):

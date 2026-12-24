@@ -1,3 +1,4 @@
+import math
 from typing import ClassVar
 
 import neurokit2 as nk
@@ -5,6 +6,7 @@ import numpy as np
 import pandas as pd
 from typing_extensions import Self
 
+from biopsykit.signals.ecg._rpeak_validation import _call_backend, _check_real_parameter
 from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import (
     BaseRPeakOutlierDetection,
     _validate_ecg_column,
@@ -31,7 +33,8 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
     correlation_threshold: float
 
     _MIN_RPEAKS: ClassVar[int] = 4
-    _MIN_DURATION_S: ClassVar[int] = 4
+    _REQUIRED_COLUMNS: ClassVar[tuple[str, ...]] = ("r_peak_sample",)
+    _MIN_DURATION_S: ClassVar[float] = 4.0
 
     def __init__(self, correlation_threshold: float = 0.3) -> None:
         """Initialize new ``RPeakOutlierDetectionCorrelation`` algorithm instance.
@@ -47,10 +50,7 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
         super().__init__()
 
     def _assert_params(self):
-        if not 0 <= self.correlation_threshold <= 1:
-            raise ValueError(
-                f"correlation_threshold must be a float between 0 and 1. Got {self.correlation_threshold}."
-            )
+        _check_real_parameter("correlation_threshold", self.correlation_threshold, minimum=0, maximum=1)
 
     def detect_outlier(self, *, ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> Self:
         """Detect outliers in the R-peak data.
@@ -79,23 +79,35 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
         ValidationError
             If ``rpeaks`` is not a dataframe with the column ``r_peak_sample``, its index is not unique, or ``ecg``
             is not a dataframe with the column ``ecg``.
+        EcgProcessingError
+            If the NeuroKit heartbeat segmentation fails on valid input.
         InsufficientRPeaksError
             If there are fewer than 4 R-peaks.
         InsufficientSignalDurationError
-            If the ECG is shorter than 4 s.
+            If the ECG is shorter than 4 s (``ceil(4 * sampling_rate_hz)`` samples).
 
         """
-        self._validate_inputs(rpeaks, sampling_rate_hz, ("r_peak_sample",))
+        self._validate_inputs(rpeaks, sampling_rate_hz)
 
         _validate_ecg_column(ecg)
-        if len(ecg) < int(sampling_rate_hz) * self._MIN_DURATION_S:
+        min_samples = math.ceil(self._MIN_DURATION_S * sampling_rate_hz)
+        if len(ecg) < min_samples:
             raise InsufficientSignalDurationError(
                 f"{type(self).__name__} requires an ECG of at least {self._MIN_DURATION_S} s "
-                f"({int(sampling_rate_hz) * self._MIN_DURATION_S} samples at {sampling_rate_hz:g} Hz), "
-                f"got {len(ecg)} samples."
+                f"({min_samples} samples at {sampling_rate_hz:g} Hz), got {len(ecg)} samples."
             )
 
-        # signal outlier
+        corr_coeff = _call_backend(
+            "Heartbeat segmentation and correlation", self._correlate_beats, ecg, rpeaks, sampling_rate_hz
+        )
+        outlier_beats = corr_coeff[corr_coeff < self.correlation_threshold]
+        outlier = rpeaks["r_peak_sample"].isin(outlier_beats.index)
+        outlier = outlier.to_frame(name="is_outlier")
+        self.points_ = outlier
+        return self
+
+    @staticmethod
+    def _correlate_beats(ecg: pd.DataFrame, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> pd.Series:
         # segment individual heart beats
         rpeaks_arr = rpeaks["r_peak_sample"].to_numpy()
         # plain float array: NeuroKit cannot handle pd.NA of nullable dtypes (missing samples)
@@ -115,9 +127,4 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
         corr_coeff = heartbeats_pivoted.corr()["mean"].abs().sort_values(ascending=True)
         corr_coeff = corr_coeff.drop(index="mean")
         corr_coeff.index.name = "r_peak_sample"
-
-        outlier_beats = corr_coeff[corr_coeff < self.correlation_threshold]
-        outlier = rpeaks["r_peak_sample"].isin(outlier_beats.index)
-        outlier = outlier.to_frame(name="is_outlier")
-        self.points_ = outlier
-        return self
+        return corr_coeff

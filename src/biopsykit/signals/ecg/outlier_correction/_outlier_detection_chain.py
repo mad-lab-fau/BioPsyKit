@@ -62,15 +62,14 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
 
         Raises
         ------
-        TypeError
-            If ``detectors`` is not a sequence of ``(name, detector)`` pairs of outlier detectors.
         ValueError
-            If the detector names are invalid or a detector parameter is invalid.
+            If ``detectors`` is not a sequence of ``(name, detector)`` pairs of outlier detectors, a detector name is
+            invalid, or a detector parameter is invalid.
         EcgProcessingError
             If ``sampling_rate_hz`` is not a finite positive number.
         ValidationError
-            If ``rpeaks`` is not a dataframe, its index is not unique, or a detector returns an
-            invalid mask.
+            If ``ecg`` or ``rpeaks`` is not a dataframe, a column a detector needs is missing, the index of
+            ``rpeaks`` is not unique, or a detector returns an invalid mask.
         InsufficientRPeaksError
             If there are fewer R-peaks than the most demanding detector requires.
 
@@ -78,8 +77,9 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
         for name in ("points_", "outlier_masks_", "detectors_"):
             self.__dict__.pop(name, None)
         self._validate_detectors()
-        # the children validate the columns they need (they receive the same R-peaks)
-        self._validate_inputs(rpeaks, sampling_rate_hz, columns=())
+        if not isinstance(ecg, pd.DataFrame):
+            raise ValidationError(f"The ECG data must be a dataframe, got {type(ecg).__name__}.")
+        self._validate_inputs(rpeaks, sampling_rate_hz)
 
         masks = {}
         executed = []
@@ -101,22 +101,29 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
         for _, detector in self.detectors:
             detector._assert_params()
 
+    def _required_columns(self) -> tuple[str, ...]:
+        self._validate_detectors()
+        columns: list[str] = []
+        for _, detector in self.detectors:
+            columns.extend(col for col in detector._required_columns() if col not in columns)
+        return tuple(columns)
+
     def _required_rpeaks(self) -> int:
         self._validate_detectors()
         return max((detector._required_rpeaks() for _, detector in self.detectors), default=0)
 
     def _validate_detectors(self) -> None:
         if not isinstance(self.detectors, Sequence) or isinstance(self.detectors, (str, bytes)):
-            raise TypeError("detectors must be a sequence of (name, detector) pairs.")
+            raise ValueError("detectors must be a sequence of (name, detector) pairs.")  # noqa: TRY004
         names = set()
         for entry in self.detectors:
             if not isinstance(entry, (tuple, list)) or len(entry) != 2:
-                raise TypeError("Each detector entry must be a (name, detector) pair.")
+                raise ValueError("Each detector entry must be a (name, detector) pair.")
             name, detector = entry
             if not isinstance(name, str) or not name or "__" in name or name in names:
                 raise ValueError("Detector names must be unique, nonempty strings without '__'.")
             if not isinstance(detector, BaseRPeakOutlierDetection):
-                raise TypeError(f"Detector '{name}' must inherit BaseRPeakOutlierDetection.")
+                raise ValueError(f"Detector '{name}' must inherit BaseRPeakOutlierDetection.")  # noqa: TRY004
             names.add(name)
 
 
