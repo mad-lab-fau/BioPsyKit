@@ -20,11 +20,13 @@
 
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` uses one fixed minimum for all methods (class constants
   `MIN_DURATION_S = 1.0` and `MIN_SAMPLING_RATE_HZ = 100.0`), aligned with ECG (#138, #100). A signal with fewer than
-  `ceil(1 s * sampling_rate_hz)` samples raises `InsufficientSignalDurationError` (a `ValueError`) instead of returning
-  all-NaN output, and a sampling rate below 100 Hz raises a `ValueError` (before, `butterworth` needed more than
+  `ceil(1 s * sampling_rate_hz)` samples raises `InsufficientSignalDurationError` (a `ValueError`). This affects short
+  finite signals that were filtered before (e.g., 99 samples at 100 Hz, for all methods) and short signals that #127
+  returned as all-NaN. A sampling rate below 100 Hz raises a `ValueError` (before, `butterworth` needed more than
   50 Hz and `elliptic` more than 80 Hz). `sampling_rate_hz` must be a finite positive real number (not `bool`) and is
   validated first, also for empty and one-sample input; `method` is validated before the empty-input shortcut. Empty
-  input still returns an empty frame, entirely NaN input still gives all-NaN output, and results for signals that are
+  input still returns an empty frame, entirely NaN input is still processed as before (short all-NaN input gives
+  all-NaN output of the same dtype), and results for signals that are
   long enough are bit-for-bit unchanged.
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin

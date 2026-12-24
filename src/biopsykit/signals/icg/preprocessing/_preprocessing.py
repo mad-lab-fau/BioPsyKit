@@ -1,5 +1,6 @@
 """ICG preprocessing algorithms."""
 
+import datetime
 import math
 from numbers import Real
 from typing import ClassVar
@@ -16,10 +17,12 @@ from biopsykit.utils.exceptions import InsufficientSignalDurationError
 _SAVGOL_WINDOW_LENGTH = 61
 
 
-def _validate_icg_sampling_rate_hz(value: object) -> float:
-    """Return ``value`` as float after checking that it is a finite positive real number (booleans are invalid)."""
+    """Return ``value`` as float if it is a finite positive real number (booleans and date/time values are invalid)."""
+    """Return ``value`` as float after checking that it is a finite positive real number (booleans and date/time values are invalid)."""
     message = f"Invalid ICG sampling rate: expected a finite positive real number in Hz, got {value!r}."
-    if not isinstance(value, Real) or isinstance(value, (bool, np.bool_)):
+    if not isinstance(value, Real) or isinstance(
+        value, (bool, np.bool_, np.datetime64, np.timedelta64, datetime.date, datetime.timedelta)
+    ):
         raise ValueError(message)  # noqa: TRY004
     try:
         rate = float(value)
@@ -70,14 +73,14 @@ class IcgPreprocessingBandpass(Algorithm):
         """
         self.method = method
 
-    def clean(self, *, icg: pd.DataFrame, sampling_rate_hz: int):
+    def clean(self, *, icg: pd.DataFrame, sampling_rate_hz: float):
         """Clean ICG signal using a band-pass filter.
 
         Parameters
         ----------
         icg : :class:`~pandas.DataFrame`
             pandas DataFrame containing the raw ICG signal
-        sampling_rate_hz : int
+        sampling_rate_hz : float
             Sampling rate of the ICG signal in Hz. Must be at least ``MIN_SAMPLING_RATE_HZ`` (100 Hz).
 
         Returns
@@ -104,10 +107,11 @@ class IcgPreprocessingBandpass(Algorithm):
         * ``elliptic`` (order 2, 0.75-40 Hz): at least 16 samples and a sampling rate above 80 Hz
         * ``savgol`` (window 61, polyorder 3): at least 61 samples
 
-        The arguments are validated in this order: ``sampling_rate_hz``, ``method``, minimum sampling rate. Empty
-        input then returns an empty ``icg_clean_`` frame (as for ECG), and an entirely NaN signal returns all-NaN
-        output of the same length for any length, without filtering. Partly NaN signals and signals that are long
-        enough are processed as before.
+        ``icg`` is validated first (as for ECG), then ``sampling_rate_hz``, ``method`` and the minimum sampling
+        rate. Empty input then returns an empty ``icg_clean_`` frame (as for ECG). An entirely NaN signal that is
+        shorter than the minimum duration returns NaN of the same length and dtype instead of raising (missing data).
+        An entirely NaN signal that is long enough, partly NaN signals and all other long signals are filtered exactly
+        as before.
 
         """
         is_icg_raw_dataframe(icg)
@@ -119,21 +123,22 @@ class IcgPreprocessingBandpass(Algorithm):
             raise ValueError("Filter type can only be 'butterworth', 'elliptic', or 'savgol'")
         if rate < self.MIN_SAMPLING_RATE_HZ:
             raise ValueError(
-                f"Sampling rate {rate:g} Hz is too low for ICG preprocessing with method '{self.method}'. "
+                f"Sampling rate {rate:.10g} Hz is too low for ICG preprocessing with method '{self.method}'. "
                 f"The minimum is {self.MIN_SAMPLING_RATE_HZ:g} Hz."
             )
 
         if icg.empty:
             self.icg_clean_ = pd.DataFrame(index=icg.index, columns=["icg_der"])
             return self
-        if icg.isna().all():
-            self.icg_clean_ = pd.DataFrame(np.nan, index=icg.index, columns=["icg_der"])
-            return self
 
         min_samples = math.ceil(self.MIN_DURATION_S * rate)
         if len(icg) < min_samples:
+            if icg.isna().all():
+                # Missing data, not a too-short signal: return NaN (input dtype kept) without filtering.
+                self.icg_clean_ = pd.DataFrame({"icg_der": icg.to_numpy(copy=True)}, index=icg.index)
+                return self
             raise InsufficientSignalDurationError(
-                f"Signal has {len(icg)} samples at {rate:g} Hz, but ICG preprocessing with method '{self.method}' "
+                f"Signal has {len(icg)} samples at {rate:.10g} Hz, but ICG preprocessing with method '{self.method}' "
                 f"requires at least {self.MIN_DURATION_S:g} s ({min_samples} samples)."
             )
 

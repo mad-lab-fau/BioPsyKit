@@ -1,5 +1,6 @@
 """Single-sample and short Series inputs keep their shape through sanitization and preprocessing."""
 
+import datetime
 import math
 from pathlib import Path
 
@@ -152,7 +153,23 @@ def test_icg_rate_below_minimum_raises(method, n):
 
 
 @pytest.mark.parametrize("method", ICG_METHODS)
-@pytest.mark.parametrize("rate", [0, -1, np.nan, np.inf, True, np.bool_(True), "100", None])
+@pytest.mark.parametrize(
+    "rate",
+    [
+        0,
+        -1,
+        np.nan,
+        np.inf,
+        True,
+        np.bool_(True),
+        "100",
+        None,
+        np.timedelta64(100, "ns"),
+        np.datetime64("2020-01-01"),
+        datetime.timedelta(seconds=100),
+        datetime.date(2020, 1, 1),
+    ],
+)
 @pytest.mark.parametrize("n", [0, 1, 500])
 def test_icg_invalid_rate_raises(method, rate, n):
     """ICG: invalid sampling rates raise a ValueError, also for empty and one-sample input."""
@@ -161,14 +178,30 @@ def test_icg_invalid_rate_raises(method, rate, n):
 
 
 @pytest.mark.parametrize("method", ICG_METHODS)
-@pytest.mark.parametrize("n", [1, 5, 1000])
+@pytest.mark.parametrize("n", [1, 5, 99, 100, 1000])
 def test_icg_all_nan_gives_all_nan(method, n):
-    """ICG: entirely NaN input gives all-NaN output with the input index for any length."""
-    icg_df = _icg_frame(np.full(n, np.nan))
-    out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
-    pd.testing.assert_index_equal(out.index, icg_df.index)
-    assert list(out.columns) == ["icg_der"]
-    assert out["icg_der"].isna().all()
+    """ICG: entirely NaN input gives all-NaN output with the input index and dtype for any length."""
+    for dtype in [np.float64, np.float32]:
+        icg_df = _icg_frame(np.full(n, np.nan, dtype=dtype))
+        out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
+        pd.testing.assert_index_equal(out.index, icg_df.index)
+        assert list(out.columns) == ["icg_der"]
+        assert out["icg_der"].isna().all()
+        if n < 100:
+            assert out["icg_der"].dtype == dtype
+        else:
+            # long enough: filtered exactly as with a direct SciPy call (dtype and NaN bits included)
+            if method == "savgol":
+                exp = signal.savgol_filter(icg_df["icg_der"], window_length=61, polyorder=3)
+            else:
+                sos = (
+                    signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=100)
+                    if method == "butterworth"
+                    else signal.ellip(N=2, rp=1.0, rs=80.0, Wn=[0.75, 40], btype="bandpass", output="sos", fs=100)
+                )
+                exp = signal.sosfiltfilt(sos, icg_df["icg_der"])
+            assert out["icg_der"].to_numpy().dtype == exp.dtype
+            assert out["icg_der"].to_numpy().tobytes() == exp.tobytes()
 
 
 @pytest.mark.parametrize("method", ICG_METHODS)
