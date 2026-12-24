@@ -20,6 +20,7 @@ from biopsykit.utils.exceptions import ValidationError
 __all__ = [
     "ECG_RESULT_DATAFRAME_COLUMNS",
     "HEART_RATE_DATAFRAME_COLUMNS",
+    "LEGACY_HEART_RATE_COLUMN",
     "R_PEAK_DATAFRAME_COLUMNS",
     "Acc1dDataFrame",
     "Acc3dDataFrame",
@@ -91,7 +92,9 @@ __all__ = [
 ]
 
 ECG_RESULT_DATAFRAME_COLUMNS = ["ECG_Raw", "ECG_Clean", "ECG_Quality", "ECG_R_Peaks", "R_Peak_Outlier"]
-HEART_RATE_DATAFRAME_COLUMNS = ["Heart_Rate"]
+HEART_RATE_DATAFRAME_COLUMNS = ["heart_rate_bpm"]
+LEGACY_HEART_RATE_COLUMN = "Heart_Rate"
+"""Name of the heart rate column used before version 0.15.0 (now ``heart_rate_bpm``)."""
 R_PEAK_DATAFRAME_COLUMNS = ["R_Peak_Quality", "R_Peak_Idx", "RR_Interval", "R_Peak_Outlier"]
 
 PEP_RESULT_DATAFRAME_COLUMNS = [
@@ -404,7 +407,7 @@ The dataframe is expected to have the following columns:
 * ``ECG_Quality``: ECG signal quality indicator in the range of [0, 1]
 * ``ECG_R_Peaks``: 1.0 where R peak was detected in the ECG signal, 0.0 else
 * ``R_Peak_Outlier``: 1.0 when a detected R peak was classified as outlier, 0.0 else
-* ``Heart_Rate``: Computed Heart rate interpolated to signal length
+* ``Heart_Rate``: Computed Heart rate interpolated to signal length (legacy ``EcgProcessor`` output)
 
 """
 
@@ -413,7 +416,13 @@ HeartRateDataFrame = _HeartRateDataFrame | pd.DataFrame
 
 The dataframe is expected to have the following columns:
 
-* ``Heart_Rate``: Heart rate data. Can either be instantaneous heart rate or resampled heart rate
+* ``heart_rate_bpm``: Heart rate in beats per minute. Can either be instantaneous heart rate or resampled heart rate
+
+The index is a :class:`pandas.DatetimeIndex` with the heart rate sample timestamps (index name: ``time``).
+
+.. versionchanged:: 0.15.0
+    The column was renamed from ``Heart_Rate`` to ``heart_rate_bpm``. Legacy data can be converted with
+    :func:`~biopsykit.utils.legacy_helper.legacy_convert_hr_data`.
 
 """
 
@@ -625,7 +634,7 @@ A ``HeartRatePhaseDict`` is a dictionary with the following format:
 Each ``hr_dataframe`` is a :class:`~pandas.DataFrame` with the following format:
 
 * ``time`` Index: :class:`pandas.DatetimeIndex` with heart rate sample timestamps
-* ``Heart_Rate`` Column: heart rate values
+* ``heart_rate_bpm`` Column: heart rate values in beats per minute
 
 """
 
@@ -660,7 +669,7 @@ each containing data from different phases. It is expected to have the level ord
 Each ``hr_dataframe`` is a :class:`~pandas.DataFrame` with the following format:
 
 * ``time`` Index: :class:`pandas.DatetimeIndex` with heart rate sample timestamps
-* ``Heart_Rate`` Column: heart rate values
+* ``heart_rate_bpm`` Column: heart rate values in beats per minute
 
 This dictionary can, for instance, be rearranged to a :obj:`~biopsykit.utils.dtypes.HeartRateStudyDataDict`,
 where the level order is reversed: `phase`, `subject`.
@@ -699,7 +708,7 @@ each phase containing data from different subjects. It is expected to have the l
 Each ``hr_dataframe`` is a :class:`~pandas.DataFrame` with the following format:
 
 * ``time`` Index: :class:`pandas.DatetimeIndex` with heart rate sample timestamps
-* ``Heart_Rate`` Column: heart rate values
+* ``heart_rate_bpm`` Column: heart rate values in beats per minute
 
 This dict results from rearranging a :obj:`~biopsykit.utils.dtypes.HeartRateSubjectDataDict` by calling
 :func:`~biopsykit.utils.data_processing.rearrange_subject_data_dict`.
@@ -938,8 +947,9 @@ def is_hr_phase_dict(data: HeartRatePhaseDict, raise_exception: bool | None = Tr
             raise ValidationError(
                 "The passed object does not seem to be a HeartRatePhaseDict. "
                 f"The validation failed with the following error:\n\n{e!s}\n"
-                "HeartRatePhaseDicts in an old format can be converted into the new format using "
-                "`biopsykit.utils.legacy_helper.legacy_convert_hr_phase_dict()`"
+                "HeartRatePhaseDicts with the legacy column 'Heart_Rate' can be converted into the new format "
+                "('heart_rate_bpm') using `biopsykit.utils.legacy_helper.legacy_convert_hr_data()` (objects) or "
+                "`biopsykit.utils.legacy_helper.legacy_convert_hr_phase_dict()` (files)."
             ) from e
         return False
     return True
@@ -1515,7 +1525,7 @@ def is_ecg_result_dataframe(data: EcgRawDataFrame, raise_exception: bool | None 
             data,
             column_sets=[
                 ECG_RESULT_DATAFRAME_COLUMNS,
-                ECG_RESULT_DATAFRAME_COLUMNS + HEART_RATE_DATAFRAME_COLUMNS,
+                [*ECG_RESULT_DATAFRAME_COLUMNS, LEGACY_HEART_RATE_COLUMN],
             ],
         )
     except ValidationError as e:
@@ -1556,6 +1566,12 @@ def is_heart_rate_dataframe(data: HeartRateDataFrame, raise_exception: bool | No
     """
     try:
         _assert_is_dtype(data, pd.DataFrame)
+        if LEGACY_HEART_RATE_COLUMN in data.columns and HEART_RATE_DATAFRAME_COLUMNS[0] not in data.columns:
+            raise ValidationError(
+                f"Found the legacy heart rate column '{LEGACY_HEART_RATE_COLUMN}'. The heart rate column is now "
+                f"named '{HEART_RATE_DATAFRAME_COLUMNS[0]}' (beats per minute). Rename the column or convert the "
+                "data with `biopsykit.utils.legacy_helper.legacy_convert_hr_data()`."
+            )
         _assert_has_columns(data, column_sets=[HEART_RATE_DATAFRAME_COLUMNS])
         _assert_has_multiindex(data, expected=False)
         _assert_has_column_multiindex(data, expected=False)
