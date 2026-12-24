@@ -218,17 +218,19 @@ def test_pipeline_failure_clears_previous_results(datapoint):
 
 @pytest.mark.parametrize("compute_hrv", [True, False])
 @pytest.mark.parametrize("policy", ["warn", "ignore"])
-def test_pipeline_with_no_detectable_peaks_raises_uniform_error(compute_hrv, policy, datapoint):
+def test_pipeline_with_no_detectable_peaks_returns_empty_results(compute_hrv, policy, datapoint):
+    # re-pinned: warn/ignore used to raise InsufficientRPeaksError("EcgProcessingPipeline requires at least ...");
+    # they now return empty typed R-peaks (see test_ecg_error_contract.py for the full contract)
     flat = SimpleNamespace(ecg=datapoint.ecg.iloc[:1000].assign(ecg=0.0), sampling_rate_hz=FS)
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(
         compute_hrv=compute_hrv, handle_missing_events=policy
     )
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        with pytest.raises(InsufficientRPeaksError) as err:
-            pipeline.run(flat)
-    assert_uniform_error(err, "EcgProcessingPipeline", 4, 0)
-    assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        pipeline.run(flat)
+    assert (len(caught) >= 1) == (policy == "warn")
+    assert pipeline.rpeaks_.empty
+    assert pipeline.rpeaks_raw_.empty
 
 
 def test_pipeline_with_raise_policy_raises_uniform_error_from_extractor(datapoint):

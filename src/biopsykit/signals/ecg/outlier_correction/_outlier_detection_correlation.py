@@ -8,6 +8,7 @@ from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import (
     BaseRPeakOutlierDetection,
     _validate_ecg_column,
 )
+from biopsykit.utils.exceptions import InsufficientSignalDurationError
 
 __all__ = ["RPeakOutlierDetectionCorrelation"]
 
@@ -21,13 +22,15 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
     considered an outlier.
 
     Requires at least 4 R-peaks (the NeuroKit heartbeat segmentation fails with fewer). Fewer R-peaks
-    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+    raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`. The NeuroKit heartbeat segmentation also needs
+    an ECG of at least 4 s; shorter signals raise :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError`.
 
     """
 
     correlation_threshold: float
 
     _MIN_RPEAKS: ClassVar[int] = 4
+    _MIN_DURATION_S: ClassVar[int] = 4
 
     def __init__(self, correlation_threshold: float = 0.3) -> None:
         """Initialize new ``RPeakOutlierDetectionCorrelation`` algorithm instance.
@@ -52,6 +55,12 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
         self._validate_inputs(rpeaks, sampling_rate_hz, ("r_peak_sample",))
 
         _validate_ecg_column(ecg)
+        if len(ecg) < int(sampling_rate_hz) * self._MIN_DURATION_S:
+            raise InsufficientSignalDurationError(
+                f"{type(self).__name__} requires an ECG of at least {self._MIN_DURATION_S} s "
+                f"({int(sampling_rate_hz) * self._MIN_DURATION_S} samples at {sampling_rate_hz:g} Hz), "
+                f"got {len(ecg)} samples."
+            )
 
         # signal outlier
         # segment individual heart beats

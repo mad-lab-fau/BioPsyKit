@@ -499,3 +499,154 @@ def test_hrv_extraction_infinite_rpeaks_raise_value_error(bad, extracted):
         HrvExtraction().extract(rpeaks=inf_peaks, sampling_rate_hz=fs)
     with pytest.raises(ValueError, match="increasing"):
         HrvExtraction().extract(rpeaks=rpeaks.iloc[::-1], sampling_rate_hz=fs)
+
+
+# --- EcgProcessingPipeline ---------------------------------------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from biopsykit.signals.ecg import EcgProcessingPipeline  # noqa: E402
+from biopsykit.signals.ecg.preprocessing import BaseEcgPreprocessing  # noqa: E402
+
+RESULT_ATTRS = EcgProcessingPipeline._RESULT_ATTRS  # noqa: SLF001
+
+
+class _IdentityPreprocessing(BaseEcgPreprocessing):
+    """Stub that passes the signal through (the real cleaning has its own error contract, see PR #127)."""
+
+    def clean(self, *, ecg, sampling_rate_hz):  # noqa: ARG002
+        self.ecg_clean_ = ecg.copy()
+        return self
+
+
+def _pipeline(mode, compute_hrv=True, identity_preprocessing=False):
+    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=compute_hrv, handle_missing_events=mode)
+    if identity_preprocessing:
+        pipeline.set_params(preprocessing_algo=_IdentityPreprocessing())
+    return pipeline
+
+
+def _run(pipeline, ecg, fs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        pipeline.run(SimpleNamespace(ecg=ecg, sampling_rate_hz=fs))
+    return caught
+
+
+def _assert_empty_pipeline_results(pipeline, ecg, compute_hrv):
+    assert pipeline.rpeaks_.empty
+    assert list(pipeline.rpeaks_.columns) == [
+        "r_peak_time",
+        "r_peak_sample",
+        "rr_interval_ms",
+        "heart_rate_bpm",
+        "r_peak_quality",
+        "r_peak_outlier",
+    ]
+    assert pipeline.rpeaks_.index.name == "heartbeat_id"
+    assert str(pipeline.rpeaks_["r_peak_sample"].dtype) == "Int64"
+    assert pipeline.rpeaks_raw_.empty
+    assert pipeline.outlier_mask_["is_outlier"].dtype == bool
+    assert not pipeline.outlier_mask_["is_outlier"].any()
+    assert len(pipeline.ecg_processed_) == len(ecg)
+    assert pipeline.ecg_processed_["r_peak_indicator"].eq(0).all()
+    assert pipeline.ecg_processed_["heart_rate_bpm"].isna().all()
+    if compute_hrv:
+        assert pipeline.rpeaks_hrv_.empty
+        assert len(pipeline.hrv_extracted_) == 1
+        assert pipeline.hrv_extracted_.isna().all(axis=None)
+    else:
+        assert pipeline.rpeaks_hrv_ is None
+        assert pipeline.hrv_extracted_ is None
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("kind", ["ndarray", "series", "list", "none"])
+def test_pipeline_non_dataframe_ecg_raises_validation_error(mode, kind, example_ecg):
+    ecg, fs = example_ecg
+    bad = {"ndarray": ecg["ecg"].to_numpy(), "series": ecg["ecg"], "list": [1.0, 2.0], "none": None}[kind]
+    pipeline = _pipeline(mode)
+    with pytest.raises(ValidationError) as err:
+        pipeline.run(SimpleNamespace(ecg=bad, sampling_rate_hz=fs))
+    assert isinstance(err.value, ValueError)
+    assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("fs", [np.nan, 0, -1, True, "256"])
+def test_pipeline_invalid_sampling_rate_raises_in_every_mode(mode, fs, example_ecg):
+    ecg, _ = example_ecg
+    with pytest.raises(EcgProcessingError):
+        _pipeline(mode).run(SimpleNamespace(ecg=_crop(ecg, 20, 256), sampling_rate_hz=fs))
+
+
+def test_pipeline_invalid_handle_missing_events_raises_value_error(example_ecg):
+    ecg, fs = example_ecg
+    with pytest.raises(ValueError, match="handle_missing_events"):
+        _pipeline("foo").run(SimpleNamespace(ecg=ecg, sampling_rate_hz=fs))
+
+
+@pytest.mark.parametrize("compute_hrv", [True, False])
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("case", ["empty", "too_short", "flat", "all_nan_stub", "too_few_peaks"], ids=lambda c: c)
+def test_pipeline_unavailable_rpeaks_follow_handle_missing_events(case, mode, compute_hrv, example_ecg):
+    ecg, fs = example_ecg
+    ecg = {
+        "empty": _crop(ecg, 0, fs),
+        "too_short": _crop(ecg, 0.5, fs),
+        "flat": _crop(ecg, 20, fs).assign(ecg=0.0),
+        "all_nan_stub": _crop(ecg, 20, fs).assign(ecg=np.nan),
+        "too_few_peaks": _crop(ecg, 2, fs),
+    }[case]
+    expected_error = InsufficientSignalDurationError if case in ("empty", "too_short") else InsufficientRPeaksError
+    pipeline = _pipeline(mode, compute_hrv, identity_preprocessing=case == "all_nan_stub")
+    if mode == "raise":
+        with pytest.raises(expected_error) as err:
+            _run(pipeline, ecg, fs)
+        assert isinstance(err.value, ValueError)
+        assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
+        return
+    caught = _run(pipeline, ecg, fs)
+    assert (len(caught) > 0) == (mode == "warn")
+    _assert_empty_pipeline_results(pipeline, ecg, compute_hrv)
+
+
+class _FlagEverything(RPeakOutlierDetectionBerntson1990):
+    def detect_outlier(self, *, ecg, rpeaks, sampling_rate_hz):  # noqa: ARG002
+        self.points_ = pd.DataFrame({"is_outlier": True}, index=rpeaks.index)
+        return self
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_pipeline_too_few_valid_peaks_after_outlier_removal(mode, example_ecg):
+    ecg, fs = example_ecg
+    ecg = _crop(ecg, 20, fs)
+    pipeline = _pipeline(mode)
+    pipeline.set_params(outlier_detection_algo=_FlagEverything())
+    if mode == "raise":
+        with pytest.raises(InsufficientRPeaksError, match="after outlier removal"):
+            _run(pipeline, ecg, fs)
+        return
+    caught = _run(pipeline, ecg, fs)
+    assert (len(caught) > 0) == (mode == "warn")
+    assert pipeline.rpeaks_.empty
+    assert len(pipeline.rpeaks_raw_) > 3  # the extracted peaks stay available
+    assert pipeline.hrv_extracted_.isna().all(axis=None)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_pipeline_valid_ecg_shorter_than_correlation_minimum_raises_duration_error(mode, example_ecg):
+    # 3.5 s: the extractor finds 4 peaks, but the correlation detector (heartbeat segmentation) needs 4 s
+    ecg, fs = example_ecg
+    with pytest.raises(InsufficientSignalDurationError) as err:
+        _run(_pipeline(mode), _crop(ecg, 3.5, fs), fs)
+    assert isinstance(err.value, ValueError)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_pipeline_normal_recording_is_unaffected_by_mode(mode, example_ecg):
+    ecg, fs = example_ecg
+    caught = _run(pipeline := _pipeline(mode), ecg, fs)
+    assert not [w for w in caught if "R-peak" in str(w.message) or "R peak" in str(w.message)]
+    assert len(pipeline.rpeaks_) > 100
+    assert pipeline.hrv_extracted_[["HRV_MeanNN", "HRV_SDNN"]].notna().all(axis=None)
