@@ -153,9 +153,11 @@ def compute_hrv_from_rpeaks(
     Returns
     -------
     :class:`~pandas.DataFrame`
-        dataframe with one row of HRV parameters. If the R-peak data contain missing values, there are no R-peaks, or
-        there are too few R-peaks for the correction or the requested HRV types, all parameters of the configured HRV
-        types are NaN. A warning (naming ``label``) is emitted for no or too few R-peaks, not for missing values.
+        dataframe with one row of HRV parameters. If ``r_peak_sample`` contains missing values, there are no R-peaks,
+        or there are too few R-peaks for the correction or the requested HRV types, all parameters of the configured
+        HRV types are NaN. A warning (naming ``label``) is emitted for no or too few R-peaks, not for missing values.
+        Missing ``rr_interval_ms`` values mark RR intervals that span gaps in the ECG; they are excluded from the HRV
+        (see :class:`~biopsykit.signals.ecg.hrv_extraction.HrvExtraction`).
 
     Raises
     ------
@@ -167,10 +169,11 @@ def compute_hrv_from_rpeaks(
 
     """
     sampling_rate_hz = _check_sampling_rate(sampling_rate_hz)
-    has_missing = _check_rpeaks(rpeaks, require_rr_interval=correction is not None)
+    _check_rpeaks(rpeaks, require_rr_interval=correction is not None)
     where = f" for {label}" if label else ""
-    if has_missing:
-        # missing values: NaN for every HRV parameter
+    if rpeaks["r_peak_sample"].isna().any():
+        # missing R-peaks: NaN for every HRV parameter. Missing RR intervals (gaps in the ECG) are handled by the
+        # correction and the extraction.
         return extraction._nan_result()
     if len(rpeaks) == 0:
         warnings.warn(f"HRV is NaN{where}: there are no R-peaks.", UserWarning, stacklevel=2)

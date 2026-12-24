@@ -572,11 +572,13 @@ def test_non_positive_rr_intervals_raise(protocol, rpeak_data):
     assert np.isfinite(protocol.hrv_results["nocorr"].filter(regex="MeanNN|MeanHR").to_numpy(float)).all()
 
 
-def test_nan_rr_interval_gives_nan_not_error(protocol, rpeak_data):
+def test_nan_rr_interval_is_excluded_as_gap(protocol, rpeak_data):
+    # a missing RR interval spans a gap in the ECG: it is excluded from the HRV instead of making the phase NaN
     base = rpeak_data["Vp01"]["Baseline"]
     _with_phase(protocol, base.assign(rr_interval_ms=np.where(base.index == 10, np.nan, base["rr_interval_ms"])))
     protocol.compute_hrv_results("x", sampling_rate_hz=FS)
-    assert protocol.hrv_results["x"].isna().all(axis=None)
+    result = protocol.hrv_results["x"]
+    assert np.isfinite(result[["HRV_MeanNN", "HRV_SDNN", "HRV_RMSSD"]].to_numpy(float)).all()
 
 
 def test_complex_values_are_rejected(protocol, rpeak_data):
