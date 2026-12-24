@@ -16,6 +16,15 @@
 
 ### Breaking changes
 
+- `biopsykit.utils.data_processing`: `split_dict_into_subphases` and `get_subphase_durations` no longer interpret
+  subphase boundaries as row positions (#129). Data without time information (neither `DatetimeIndex` nor numeric index
+  with time in seconds; a `RangeIndex` does not count) now raise a `ValueError` instead of being sliced by rows.
+  `get_subphase_durations` takes an optional `time_column`, never returns row counts, and raises a `ValueError` for an
+  open-ended last subphase (duration 0) if `data` has no time information. Numeric indices are read as seconds since the
+  start of the phase and split inclusively at both ends like `DatetimeIndex` data, so for data resampled to 1 Hz
+  (`resample_sec`, default of `compute_hr_results`) a sample exactly on a boundary now belongs to both adjacent
+  subphases (previously half-open `iloc` slices). This changes subphase means by a fraction of a bpm; the open-ended
+  last subphase now includes the last sample.
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
   `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
   also catch it.
@@ -138,6 +147,12 @@
   `EcgProcessingPipeline` instead.
 
 ### Bugfixes
+- `biopsykit.utils.data_processing`, `biopsykit.protocols`: Splitting into subphases (`split_dict_into_subphases`,
+  `get_subphase_durations`, `BaseProtocol.compute_hr_results`, HR/HRV above baseline, `hr_ensemble_plot` subphase
+  markers) is now time-based and shares one implementation with the R-peak splitter. The open-ended last subphase
+  (duration 0) used the row count as seconds and dropped trailing samples for data with fewer rows than seconds (e.g.,
+  one row per heartbeat); it now ends at the last valid timestamp. Missing times (NaT/NaN) empty the neighboring
+  subphases and non-increasing times raise a `ValueError`; missing values (NaN) stay in their subphase (#129).
 
 - `biopsykit.signals.ecg`: `RPeakOutlierCorrectionHrvLipponen2019` (and therefore `EcgProcessingPipeline` with HRV
   correction) rounds the R-peak positions rebuilt from the cumulative `rr_interval_ms` to the nearest sample instead of
