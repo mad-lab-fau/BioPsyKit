@@ -91,8 +91,11 @@ class RPeakOutlierCorrection(Algorithm):
             not isinstance(window_size, (int, np.integer))
             or isinstance(window_size, (bool, np.bool_))
             or window_size < 1
+            or window_size > np.iinfo(np.int32).max
         ):
-            raise ValueError(f"imputation_params['window_size'] must be a positive integer. Got {window_size!r}.")
+            raise ValueError(
+                f"imputation_params['window_size'] must be a positive integer below 2**31. Got {window_size!r}."
+            )
 
     @staticmethod
     def _combine_detection_results(rpeaks: pd.DataFrame, results: pd.DataFrame | Sequence[pd.DataFrame]) -> pd.Series:

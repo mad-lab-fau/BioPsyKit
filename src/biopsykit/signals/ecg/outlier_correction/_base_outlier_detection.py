@@ -81,4 +81,3 @@ class BaseRPeakOutlierDetection(Algorithm):
         sampling_rate_hz: float,
     ):
         raise NotImplementedError("Method 'detect_outlier' must be implemented in a subclass!")
-

@@ -18,10 +18,10 @@ __all__ = [
     "_check_real_parameter",
     "_check_rpeak_values",
     "_validate_ecg_input",
-    "_validate_step",
     "_validate_rpeak_columns",
     "_validate_rpeaks_schema",
     "_validate_sampling_rate_hz",
+    "_validate_step",
 ]
 
 

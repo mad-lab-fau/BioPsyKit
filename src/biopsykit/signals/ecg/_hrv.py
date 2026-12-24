@@ -66,7 +66,10 @@ def resolve_hrv_algos(
 
 
 def _check_hrv_algos(
-    correction: RPeakOutlierCorrectionHrvLipponen2019 | None, extraction: HrvExtraction | None, *, optional: bool = False
+    correction: RPeakOutlierCorrectionHrvLipponen2019 | None,
+    extraction: HrvExtraction | None,
+    *,
+    optional: bool = False,
 ) -> None:
     """Validate type and parameters of both HRV algorithms; must run before any correction is executed.
 
@@ -77,7 +80,11 @@ def _check_hrv_algos(
 
     """
     _validate_step(
-        "hrv_r_peak_correction_algo", correction, RPeakOutlierCorrectionHrvLipponen2019, "correct_outlier", optional=True
+        "hrv_r_peak_correction_algo",
+        correction,
+        RPeakOutlierCorrectionHrvLipponen2019,
+        "correct_outlier",
+        optional=True,
     )
     _validate_step("hrv_extraction_algo", extraction, HrvExtraction, "extract", optional=optional)
     if extraction is not None:

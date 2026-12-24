@@ -94,7 +94,7 @@
   warning, `"ignore"` is silent): if the detection yields too few R-peaks, `rpeaks_`/`rpeaks_hrv_` are empty typed
   frames, `rpeaks_raw_` keeps the detected R-peaks and HRV is NaN; if only the HRV steps lack R-peaks, detected and
   corrected R-peaks and the outlier mask are kept and only HRV is NaN. The extractor's quality-failure and
-  partly-missing-sample warnings are suppressed with `"ignore"`. Round-1 review additions: all step parameters of the
+  partly-missing-sample warnings are suppressed with `"ignore"`. All step parameters of the
   pipeline are validated before any processing in every mode (before: invalid `quality_threshold`, `imputation_type`,
   `hrv_types` were ignored under `"warn"`/`"ignore"` when no R-peaks were found), and every invalid parameter,
   including a wrong Python type, raises `ValueError` (before: `TypeError`/`AttributeError`, e.g. for
@@ -111,7 +111,23 @@
   peaks are an `EcgProcessingError`). Remaining NeuroKit calls (HRV extraction, correlation segmentation, Lipponen
   correction, interpolations) raise `EcgProcessingError` with the cause chained; constant RR intervals make the
   nonlinear HRV fail in NeuroKit and raise `EcgProcessingError` for any number of R-peaks.
-  `RPeakOutlierDetectionCorrelation` checks `ceil(4 * sampling_rate_hz)` samples (before: `int(4 * fs)`-based).
+  `RPeakOutlierDetectionCorrelation` checks `ceil(4 * sampling_rate_hz)` samples (before: `int(fs) * 4`, which is shorter
+  than 4 s at a non-integer rate).
+  The pipeline checks every step's class (`ValueError` for a missing step such as `r_peak_algo=None`, or an algorithm of
+  another step such as a `HrvExtraction` as `outlier_correction_algo`) before cloning or running anything; one shared
+  numeric validator covers all thresholds (`ValueError` for timedelta/datetime values, bools, NaN/inf, numbers too large
+  for a float, and wrong types), and `handle_missing_events` is validated for any object (`pd.NA`, `None`, lists).
+  `HrvExtraction` parameters and algorithm types are validated before the Lipponen correction runs in
+  `compute_hrv_results` and `compute_hrv_from_rpeaks`. One shared ECG validator (dataframe, exactly one non-MultiIndex
+  numeric non-boolean column `ecg`, NaN allowed) is applied at the pipeline input (before preprocessing), in
+  `RPeakExtractionNeurokit`, `RPeakOutlierDetectionCorrelation`, `RPeakOutlierDetectionChain` and
+  `RPeakOutlierCorrection`: `ValidationError` for strings, dicts, booleans, complex values and MultiIndex columns,
+  `ValueError` for infinite values (before: `TypeError`, `IndexError`, `AttributeError`, or silent acceptance); a
+  duplicate `r_peak_time` column in `RPeakOutlierCorrection` is a `ValidationError`. `RPeakExtractionNeurokit` derives
+  `r_peak_time` from the detected positions and raises `EcgProcessingError` if NeuroKit's indicator array does not mark
+  exactly these positions (before: shifted or all-zero indicators gave wrong or fabricated times); R-peaks of the example
+  ECGs are unchanged. `RPeakOutlierDetectionQuality` has a new parameter `handle_missing_events` (default `"warn"`,
+  unchanged behavior); the pipeline forwards its policy, so `"ignore"` is silent.
   A phase without any R-peak in `compute_hrv_results` now also warns.
   `BaseProtocol.compute_hrv_results` and `compute_hrv_from_rpeaks` return a NaN row and a warning naming subject and
   phase (and subphase) for a phase with too few R-peaks instead of aborting the whole run with

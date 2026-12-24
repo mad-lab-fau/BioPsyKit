@@ -80,11 +80,18 @@ class EcgProcessingPipeline(Pipeline):
     The pipeline's ``handle_missing_events`` policy is forwarded to all supporting cloned steps.
     Results are replaced together on success and cleared before each run, including failed reruns.
 
-    Parameters of all steps are validated before any processing, in every ``handle_missing_events`` mode: an invalid
-    parameter value or type raises :class:`ValueError`.
+    The configuration and the ECG are validated before any processing (also before the preprocessing), in every
+    ``handle_missing_events`` mode: a missing or wrongly typed step (e.g., ``r_peak_algo=None`` or a
+    ``HrvExtraction`` as ``outlier_correction_algo``), an invalid parameter value or type of any step (including
+    nested detectors), and an invalid ``handle_missing_events`` raise :class:`ValueError`. An ECG that is not a
+    dataframe with exactly one real-valued numeric column ``ecg`` (strings, booleans, MultiIndex columns, ...) raises
+    :class:`~biopsykit.utils.exceptions.ValidationError`, infinite ECG values raise :class:`ValueError`; NaN is
+    allowed.
 
-    Too few R-peaks follow ``handle_missing_events``. The outlier detection and correction need at least 4 R-peaks
-    (more for e.g. the correlation detector), the HRV steps need at least 4 (more for e.g. frequency-domain HRV).
+    Too few R-peaks follow ``handle_missing_events``. The minimum depends on the configured steps: the outlier
+    correction needs 3 R-peaks, the Lipponen HRV correction, time-domain HRV and most outlier detectors need 2, and
+    the correlation detector and frequency-domain or nonlinear HRV need 4. The largest minimum of all configured
+    steps applies (with ``"raise"``, all steps; otherwise the detection and correction steps, see below).
 
     * ``"raise"``: right after the extraction, the extracted R-peaks are checked against the largest minimum of all
       configured steps; :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError` is raised (no partial results are
@@ -100,9 +107,9 @@ class EcgProcessingPipeline(Pipeline):
       The same holds for the warnings of the extractor on partly missing samples or a failed quality estimation:
       they are emitted with ``"warn"`` and ``"raise"`` and suppressed with ``"ignore"``.
 
-    An ECG shorter than the minimum of a step raises
-    :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError`. For the R-peak extraction, the policy
-    applies (empty results with ``"warn"``/``"ignore"``; see
+    An ECG shorter than the minimum duration of a step raises
+    :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError`, except for the R-peak extraction, where the
+    policy applies (an error with ``"raise"``, empty results with ``"warn"``/``"ignore"``; see
     :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`). The correlation outlier detector
     (4 s) raises in every mode, because the pipeline cannot continue without its outlier mask. An empty ECG raises
     with ``"raise"``; otherwise the extractor decides.
@@ -233,19 +240,20 @@ class EcgProcessingPipeline(Pipeline):
         Raises
         ------
         ValueError
-            If ``handle_missing_events`` is invalid.
+            If a step is missing or has the wrong type (e.g., ``r_peak_algo=None``), a parameter of any step is invalid
+            (all steps are validated before any processing, in every mode), ``handle_missing_events`` is invalid, or
+            the ECG contains infinite values.
         EcgProcessingError
             If no ECG sampling rate is supplied, any supplied rate is invalid (including booleans),
-            aliases disagree, or the ECG attribute is missing.
+            aliases disagree, the ECG attribute is missing, or a backend (e.g., NeuroKit) fails on valid input.
         ValidationError
-            If the ECG is not a dataframe (e.g., a NumPy array).
+            If the ECG is not a dataframe with exactly one real-valued numeric column ``ecg`` (e.g., a NumPy array,
+            strings, booleans, MultiIndex columns).
         InsufficientSignalDurationError
-            If the ECG is empty and ``handle_missing_events="raise"``, or (with ``"raise"``) too short for a step.
+            If the ECG is empty and ``handle_missing_events="raise"``, or too short for the correlation detector (every
+            mode) or for the R-peak extraction (``"raise"``).
         InsufficientRPeaksError
             If too few R-peaks are available for a configured step and ``handle_missing_events="raise"``.
-        ValueError
-            Also if ``outlier_detection_algo`` is not a detector, a chain, or None, or the parameters of a configured
-            step are invalid (all steps are validated before any processing, in every mode).
         """
         # A failed rerun must not expose outputs from the previous recording.
         for name in self._RESULT_ATTRS:
