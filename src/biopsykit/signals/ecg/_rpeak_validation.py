@@ -185,24 +185,12 @@ _ACTION_NAMES = {"extract_rpeaks": "extract", "extract_hrv": "extract", "correct
 
 
 def _accepts_exactly(method: object, keywords: tuple[str, ...]) -> bool:
-    """Whether ``method`` can be called with exactly the keyword arguments ``keywords`` and nothing else required."""
+    """Whether ``method`` can be called with exactly the keyword arguments ``keywords`` (nothing else required)."""
     try:
-        params = inspect.signature(method).parameters  # type: ignore[arg-type]
+        inspect.signature(method).bind(**dict.fromkeys(keywords))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return False
-    has_var_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
-    named = {
-        name
-        for name, p in params.items()
-        if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    }
-    required = {
-        name
-        for name, p in params.items()
-        if p.default is inspect.Parameter.empty
-        and p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    }
-    return required <= set(keywords) and (has_var_kwargs or set(keywords) <= named)
+    return True
 
 
 def _validate_step(

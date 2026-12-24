@@ -6,7 +6,7 @@ import pandas as pd
 from tpcp import Parameter
 from typing_extensions import Self
 
-from biopsykit.signals.ecg._rpeak_validation import _validate_ecg_input
+from biopsykit.signals.ecg._rpeak_validation import _validate_ecg_input, _validate_step
 from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
 from biopsykit.utils.exceptions import ValidationError
 
@@ -124,6 +124,7 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
                 raise ValueError("Detector names must be unique, nonempty strings without '__'.")
             if not isinstance(detector, BaseRPeakOutlierDetection):
                 raise ValueError(f"Detector '{name}' must inherit BaseRPeakOutlierDetection.")  # noqa: TRY004
+            _validate_step(f"detectors[{name!r}]", detector, BaseRPeakOutlierDetection, "detect_outlier")
             names.add(name)
 
 

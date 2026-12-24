@@ -119,7 +119,9 @@
   for a float, and wrong types), and `handle_missing_events` is validated for any object (`pd.NA`, `None`, lists).
   The step check compares the signature of the action method with the keyword arguments the pipeline passes
   (`extract(ecg, sampling_rate_hz)`, `detect_outlier(ecg, rpeaks, sampling_rate_hz)`, ...), also in
-  `compute_hrv_from_rpeaks`, `correct_rpeaks_for_hrv` and `resolve_hrv_algos`: an incompatible algorithm such as
+  `compute_hrv_from_rpeaks`, `correct_rpeaks_for_hrv` and `resolve_hrv_algos` (via `inspect.signature(...).bind`, so required
+  positional-only parameters are rejected too), and for every detector inside an `RPeakOutlierDetectionChain`, including
+  nested chains: an incompatible algorithm such as
   `QPeakExtractionVanLien2013` as `r_peak_algo` or `hrv_extraction_algo` is a `ValueError` before any processing
   (before: a raw `TypeError` during the run, or silently accepted when no R-peaks were found); compatible custom
   algorithms (e.g., an extractor that only sets `points_`) keep working. `imputation_params["window_size"]` rejects

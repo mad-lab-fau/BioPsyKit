@@ -21,6 +21,8 @@ from biopsykit.signals.ecg.outlier_correction import (
     BaseRPeakOutlierDetection,
     RPeakOutlierCorrection,
     RPeakOutlierCorrectionHrvLipponen2019,
+    RPeakOutlierDetectionBerntson1990,
+    RPeakOutlierDetectionChain,
 )
 from biopsykit.signals.ecg.preprocessing import EcgPreprocessingNeurokit
 
@@ -230,3 +232,110 @@ def test_invalid_window_size_is_rejected_before_any_processing(window, example, 
 @pytest.mark.parametrize("window", [1, 21, np.int64(5), np.int32(7), 2**31 - 1])
 def test_valid_window_sizes_are_accepted(window):
     RPeakOutlierCorrection(imputation_type="moving_average", imputation_params={"window_size": window})._assert_params()
+
+
+# --- positional-only parameters and detectors inside chains -----------------------------------------------------------
+
+
+class _PosOnlyBeforeKeywords(_PointsOnlyExtractor):
+    def extract(self, beats, /, *, ecg, sampling_rate_hz):  # noqa: ARG002
+        return self
+
+
+class _PosOnlyWithKwargs(HrvExtraction):
+    def extract(self, rpeaks, /, **kwargs):  # noqa: ARG002
+        return self
+
+
+class _PosOnlyCorrection(RPeakOutlierCorrectionHrvLipponen2019):
+    def correct_outlier(self, rpeaks, /, **kwargs):  # noqa: ARG002
+        return self
+
+
+class _BadDetector(BaseRPeakOutlierDetection):
+    def detect_outlier(self, *, rpeaks):  # noqa: ARG002
+        return self
+
+
+class _PosOnlyDetector(BaseRPeakOutlierDetection):
+    def detect_outlier(self, ecg, /, **kwargs):  # noqa: ARG002
+        return self
+
+
+def _chains(detector):
+    return {
+        "chain": RPeakOutlierDetectionChain(detectors=[("bad", detector)]),
+        "nested": RPeakOutlierDetectionChain(
+            detectors=[("inner", RPeakOutlierDetectionChain(detectors=[("bad", detector)]))]
+        ),
+        "mixed": RPeakOutlierDetectionChain(detectors=[("ok", RPeakOutlierDetectionBerntson1990()), ("bad", detector)]),
+    }
+
+
+POSITIONAL_SLOTS = {
+    "r_peak_algo": _PosOnlyBeforeKeywords(),
+    "hrv_extraction_algo": _PosOnlyWithKwargs(),
+    "hrv_r_peak_correction_algo": _PosOnlyCorrection(),
+    "outlier_detection_algo": _PosOnlyDetector(),
+}
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("data", ["flat", "example"])
+@pytest.mark.parametrize("slot", list(POSITIONAL_SLOTS))
+def test_pipeline_rejects_positional_only_parameters(slot, data, mode, flat, example, guards):
+    ecg, fs = flat if data == "flat" else example
+    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(handle_missing_events=mode)
+    pipeline.set_params(**{slot: POSITIONAL_SLOTS[slot]})
+    error = _raises_value_error(pipeline.run, SimpleNamespace(ecg=ecg, sampling_rate_hz=fs))
+    assert slot in str(error)
+    assert guards == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("data", ["flat", "example"])
+@pytest.mark.parametrize("detector", [_BadDetector, _PosOnlyDetector], ids=["wrong-keywords", "positional-only"])
+@pytest.mark.parametrize("shape", ["chain", "nested", "mixed"])
+def test_pipeline_validates_detectors_inside_chains(shape, detector, data, mode, flat, example, guards):
+    ecg, fs = flat if data == "flat" else example
+    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(handle_missing_events=mode)
+    pipeline.set_params(outlier_detection_algo=_chains(detector())[shape])
+    _raises_value_error(pipeline.run, SimpleNamespace(ecg=ecg, sampling_rate_hz=fs))
+    assert guards == []
+
+
+@pytest.mark.parametrize("detector", [_BadDetector, _PosOnlyDetector], ids=["wrong-keywords", "positional-only"])
+@pytest.mark.parametrize("shape", ["chain", "nested", "mixed"])
+def test_chain_validates_children_in_its_own_assert_params(shape, detector, example, guards):
+    ecg, fs = example
+    chain = _chains(detector())[shape]
+    _raises_value_error(chain._assert_params)
+    rpeaks = _rpeaks(fs=int(fs))
+    _raises_value_error(chain.detect_outlier, ecg=ecg, rpeaks=rpeaks, sampling_rate_hz=fs)
+    assert guards == []
+
+
+def test_hrv_helpers_reject_positional_only_algorithms(guards):
+    _raises_value_error(
+        compute_hrv_from_rpeaks, _rpeaks(), 250, RPeakOutlierCorrectionHrvLipponen2019(), _PosOnlyWithKwargs()
+    )
+    _raises_value_error(compute_hrv_from_rpeaks, _rpeaks(), 250, _PosOnlyCorrection(), HrvExtraction())
+    _raises_value_error(correct_rpeaks_for_hrv, _rpeaks(), 250, _PosOnlyCorrection())
+    _raises_value_error(resolve_hrv_algos, _PosOnlyCorrection(), HrvExtraction())
+    _raises_value_error(resolve_hrv_algos, "default", _PosOnlyWithKwargs())
+    assert guards == []
+
+
+def test_compatible_detector_in_chain_still_works(example):
+    class Compatible(BaseRPeakOutlierDetection):
+        def detect_outlier(self, **kwargs):
+            self.points_ = pd.DataFrame({"is_outlier": False}, index=kwargs["rpeaks"].index)
+            return self
+
+    ecg, fs = example
+    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(handle_missing_events="ignore")
+    pipeline.set_params(outlier_detection_algo=RPeakOutlierDetectionChain(detectors=[("c", Compatible())]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        pipeline.run(SimpleNamespace(ecg=ecg, sampling_rate_hz=fs))
+    assert not pipeline.outlier_mask_["is_outlier"].any()
