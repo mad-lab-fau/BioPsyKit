@@ -80,6 +80,12 @@ Before finishing a task, run the relevant tests and `poe ci_check`, and report w
   attributes with a trailing underscore, and must not modify constructor parameters.
 - Do not change numerical behavior of published algorithms without being asked. If a change alters results, say so
   explicitly and add or update a test that pins the expected values.
+  - If a change can alter numerical results, check whether the example/test data actually exercise the changed code
+    path (e.g., a sample exactly on a subphase boundary). If not, add a small synthetic case that does, and report
+    the effect on it.
+  - When reporting numbers, name the exact data source and configuration (loader function or file, subjects, phases,
+    parameters) so others can reproduce them. Example: in #131/#134 the example data never hit a boundary, and numbers
+    from the Protocol_Example files were reported as "example data", which led to a wrong CHANGELOG count.
 - Missing data propagates as NaN and never raises for results that have one value per subject, phase, or feature:
   NaN values or NaN time points give NaN for the affected outputs and leave all other results unchanged. Exception:
   operations that cannot produce a defined output from incomplete input (e.g., plots) raise `ValueError` with a
