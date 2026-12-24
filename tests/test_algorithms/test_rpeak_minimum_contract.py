@@ -230,12 +230,12 @@ def test_pipeline_with_no_detectable_peaks_raises_uniform_error(compute_hrv, pol
     assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
 
 
-def test_pipeline_with_raise_policy_keeps_extractor_error(datapoint):
+def test_pipeline_with_raise_policy_raises_uniform_error_from_extractor(datapoint):
+    # re-pinned: plain EcgProcessingError -> InsufficientRPeaksError (the same class as with warn/ignore)
     flat = SimpleNamespace(ecg=datapoint.ecg.iloc[:1000].assign(ecg=0.0), sampling_rate_hz=FS)
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline()
-    with pytest.raises(EcgProcessingError) as err:
+    with pytest.raises(InsufficientRPeaksError, match="Too few R peaks"):
         pipeline.run(flat)
-    assert not isinstance(err.value, InsufficientRPeaksError)
 
 
 @pytest.mark.parametrize("imputation_type", ["linear_interpolation", "moving_average"])
