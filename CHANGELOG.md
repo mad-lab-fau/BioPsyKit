@@ -281,6 +281,27 @@
   stay literal (e.g. `^il6_(\d+)$`), and other regex characters are escaped. Suggested patterns therefore change from
   `(\d)` to `(\d+)`. `extract_saliva_columns` raises a `ValueError` that names the candidate patterns for ambiguous
   column names, and a `ValueError` instead of an `IndexError` if no saliva column is found.
+- `biopsykit.saliva`: `auc` and `slope` match saliva samples to their sample times by identity (#114). Sample times
+  given as pandas `Series` or `DataFrame` are matched by participant and sample label: a `Series` indexed by sample
+  label (shared times), a long-format `Series` (or one-column `DataFrame`) with participant and `sample` index levels
+  (e.g., from `saliva.utils.sample_times_datetime_to_minute`), or a wide `DataFrame` with one row per participant and
+  one column per sample. Before, they were used by position, so shuffled labels gave wrong results or a "must be
+  increasing" error, and wide `DataFrame`s raised. Every sample and participant of `data` needs an entry (otherwise a
+  `ValueError` names the missing labels), duplicate labels raise a `ValueError`, additional labels are ignored, and
+  missing times (NaN, or an absent participant-sample pair) give NaN. A pandas `Series` without sample labels (e.g., a
+  default `RangeIndex`) now raises; pass `.to_numpy()` for positional times. Lists and arrays stay positional (columns
+  in sample order, rows in sorted participant order); per-participant times for a single sample (shape
+  `(n_participants, 1)`) no longer raise. Duplicate samples in `data` raise a `ValueError` that names them.
+- `biopsykit.saliva`: `auc` and `slope` sort string sample labels with numbers compared by value (`"S2"` before
+  `"S10"`, `"2"` before `"10"`); `slope(sample_idx=...)` refers to this order (#114). Before, labels with numbers of
+  different width were sorted lexicographically, so positional sample times were assigned to the wrong samples and a
+  `time` column raised "must be increasing". Example: one subject with samples `S1`, ..., `S11`, times 0, 10, ..., 100,
+  and cortisol `(t / 10) ** 2` gave `auc_g` 3530 instead of 3350. `slope` now unstacks the `sample` index level (before:
+  the last index level), and with `remove_s0=True` the time of the removed sample is dropped by label, so data without
+  an `S0`/`0` sample no longer lose their first sample time. Results for integer labels or labels whose numbers have
+  equal width (e.g., `0`, ..., `6` or `S0`, ..., `S9`) are unchanged: all `auc`, `slope`, `standard_features`, and
+  `max_increase` results on `get_saliva_example()` (with and without a `time` column) and
+  `get_saliva_example_plate_format()` are bit-identical to before.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN

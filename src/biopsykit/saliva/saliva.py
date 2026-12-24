@@ -13,6 +13,7 @@ from biopsykit.saliva.utils import (
     _get_saliva_idx_labels,
     _get_sample_times,
     _remove_s0,
+    _unstack_samples,
 )
 from biopsykit.utils.dtypes import (
     SalivaFeatureDataFrame,
@@ -252,7 +253,7 @@ def auc(
     saliva_type: str | Sequence[str] | None = "cortisol",
     remove_s0: bool | None = False,
     compute_auc_post: bool | None = False,
-    sample_times: np.ndarray | Sequence[int] | str | None = None,
+    sample_times: np.ndarray | Sequence[int] | pd.Series | pd.DataFrame | None = None,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     r"""Compute area-under-the-curve (AUC) for saliva samples.
 
@@ -287,6 +288,12 @@ def auc(
         (e.g., ``[-30, nan, -10]``). For per-subject (2D) sample times, ``auc_i_post`` is not computed (a warning
         is issued).
 
+    .. note::
+        Saliva samples are matched to their sample times by label (`time` column, or pandas ``sample_times``) or by
+        sample order (list or array ``sample_times``), see ``sample_times``. The AUC is computed over the samples in
+        sample order, i.e., sorted by sample label, with numbers in string labels compared by value
+        (``"S2"`` before ``"S10"``).
+
     Parameters
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
@@ -299,14 +306,26 @@ def auc(
         whether to additionally compute :math:`AUC_I` only for saliva samples *post* stressor.
         Saliva samples *post* stressor are defined as all samples with non-negative ``sample_times``.
         Default: ``False``
-    sample_times: :any:`numpy.ndarray` or list, optional
-        Saliva sampling times (corresponding to x-axis values for computing AUC). By default
-        (``sample_times`` is ``None``) sample times are expected to be part of the dataframe (in the `time` column).
-        Alternatively, sample times can be specified by passing a list or a numpy array to this argument.
-        If ``sample_times`` is a 1D array, it is assumed that saliva times are the same for all subjects.
-        Then, ``sample_times`` needs to have the shape (n_samples,).
-        If ``sample_times`` is a 2D array, it is assumed that saliva times are individual for all subjects.
-        Then, ``saliva_times`` needs to have the shape (n_subjects, n_samples).
+    sample_times: :any:`numpy.ndarray`, list, :class:`~pandas.Series`, or :class:`~pandas.DataFrame`, optional
+        Saliva sampling times (corresponding to x-axis values for computing AUC). By default (``None``),
+        sample times are taken from the `time` column of ``data`` (matched by participant and sample).
+        Alternatively, sample times can be passed to this argument:
+
+        * list or :any:`numpy.ndarray` (matched by **position**): shape (n_samples,) if saliva times are the same
+          for all participants, or (n_participants, n_samples) if saliva times are individual for all participants.
+          Samples (columns) are in *sample order*, i.e., the sorted sample labels of ``data``, where numbers in
+          string labels are compared by value (``"S2"`` before ``"S10"``). Participants (rows) are in the sorted
+          order of the other index levels of ``data`` (as returned by ``data.unstack("sample")``).
+        * :class:`~pandas.Series` or :class:`~pandas.DataFrame` (matched by **label**): a Series indexed by sample
+          labels (same times for all participants), a Series with participant and `sample` index levels (long format,
+          e.g., the output of :func:`~biopsykit.saliva.utils.sample_times_datetime_to_minute`), or a DataFrame with
+          one row per participant and one column per sample label (wide format). The participant index levels must be
+          index levels of ``data``. Every sample and participant of ``data`` needs an entry, additional entries are
+          ignored.
+
+        List or array sample times always include the first sample, also if ``remove_s0`` is ``True`` (pandas sample
+        times need no entry for the removed sample). Missing sample times (NaN) give NaN for the affected features.
+        Per-participant sample times of a single participant are treated as shared sample times.
 
     Returns
     -------
@@ -318,8 +337,9 @@ def auc(
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
     ValueError
-        if ``sample_times`` contain infinite values, or if ``compute_auc_post`` is ``True`` and no sample time is
-        ``>= 0``
+        if ``sample_times`` contain infinite values, if ``compute_auc_post`` is ``True`` and no sample time is
+        ``>= 0``, if ``sample_times`` do not match the samples of ``data`` (shape, or missing or duplicate labels),
+        or if ``data`` contains duplicate samples
 
     References
     ----------
@@ -354,7 +374,8 @@ def auc(
         # We have a S0 sample => drop it
         data = _remove_s0(data)
 
-    data = data[[saliva_type]].unstack(level="sample")
+    # one row per participant, one column per sample (in sample order, matching ``sample_times``)
+    data = _unstack_samples(data[saliva_type])
 
     auc_data = {
         "auc_g": _trapezoid(data, sample_times),
@@ -401,7 +422,7 @@ def slope(
     sample_labels: tuple | Sequence | None = None,
     sample_idx: tuple[int, int] | Sequence[int] | None = None,
     saliva_type: str | Sequence[str] | None = "cortisol",
-    sample_times: Sequence[int] | None = None,
+    sample_times: np.ndarray | Sequence[int] | pd.Series | pd.DataFrame | None = None,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     """Compute the slope between two saliva samples.
 
@@ -423,16 +444,26 @@ def slope(
         Labels correspond to the names in the `sample` column of the dataframe.
         An error will the raised if not exactly 2 samples are specified.
     sample_idx : list or tuple
-        pair of saliva sample indices to compute slope between.
-        An error will the raised if not exactly 2 sample are specified
-    sample_times: :any:`numpy.ndarray` or list, optional
-        Saliva sampling times (corresponding to x-axis values for computing slope). By default
-        (``sample_times`` is ``None``) sample times are expected to be part of the dataframe (in the `time` column).
-        Alternatively, sample times can be specified by passing a list or a numpy array to this argument.
-        If ``sample_times`` is a 1D array, it is assumed that saliva times are the same for all subjects.
-        Then, ``sample_times`` needs to have the shape (n_samples,).
-        If ``sample_times`` is a 2D array, it is assumed that saliva times are individual for all subjects.
-        Then, ``saliva_times`` needs to have the shape (n_subjects, n_samples).
+        pair of saliva sample indices to compute slope between. Indices refer to the sample order (see
+        ``sample_times``). An error will the raised if not exactly 2 sample are specified
+    sample_times: :any:`numpy.ndarray`, list, :class:`~pandas.Series`, or :class:`~pandas.DataFrame`, optional
+        Saliva sampling times (corresponding to x-axis values for computing slope). By default (``None``),
+        sample times are taken from the `time` column of ``data`` (matched by participant and sample).
+        Alternatively, sample times can be passed to this argument:
+
+        * list or :any:`numpy.ndarray` (matched by **position**): shape (n_samples,) if saliva times are the same
+          for all participants, or (n_participants, n_samples) if saliva times are individual for all participants.
+          Samples (columns) are in *sample order*, i.e., the sorted sample labels of ``data``, where numbers in
+          string labels are compared by value (``"S2"`` before ``"S10"``). Participants (rows) are in the sorted
+          order of the other index levels of ``data`` (as returned by ``data.unstack("sample")``).
+        * :class:`~pandas.Series` or :class:`~pandas.DataFrame` (matched by **label**): a Series indexed by sample
+          labels (same times for all participants), a Series with participant and `sample` index levels (long format,
+          e.g., the output of :func:`~biopsykit.saliva.utils.sample_times_datetime_to_minute`), or a DataFrame with
+          one row per participant and one column per sample label (wide format). The participant index levels must be
+          index levels of ``data``. Every sample and participant of ``data`` needs an entry, additional entries are
+          ignored.
+
+        Missing sample times (NaN) give NaN for the affected features.
 
     Returns
     -------
@@ -444,7 +475,8 @@ def slope(
     IndexError
         if invalid `sample_labels` or `sample_idx` is provided
     ValueError
-        if ``sample_times`` contain infinite values
+        if ``sample_times`` contain infinite values, if ``sample_times`` do not match the samples of ``data`` (shape,
+        or missing or duplicate labels), or if ``data`` contains duplicate samples
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
 
@@ -476,11 +508,10 @@ def slope(
     sample_times = _get_sample_times(data, saliva_type, sample_times)
     _check_sample_times(sample_times)
 
-    data = data[[saliva_type]].unstack()
+    # one row per participant, one column per sample (in sample order, matching ``sample_times``)
+    data = _unstack_samples(data[saliva_type])
 
-    sample_labels, sample_idx = _get_saliva_idx_labels(
-        data[saliva_type].columns, sample_labels=sample_labels, sample_idx=sample_idx
-    )
+    sample_labels, sample_idx = _get_saliva_idx_labels(data.columns, sample_labels=sample_labels, sample_idx=sample_idx)
 
     out = pd.DataFrame(
         np.diff(data.iloc[:, sample_idx]) / np.diff(sample_times[..., sample_idx]),
