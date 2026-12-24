@@ -275,6 +275,12 @@
   sample times with a NaN in the `time` column are now recognized as shared, so `auc_i_post` is no longer silently dropped.
 - `biopsykit.saliva.slope`: Infinite sample times raise a `ValueError`. Sample times must be strictly increasing
   among the non-missing times.
+- `biopsykit.saliva`: `get_saliva_column_suggestions` matches each run of digits in a column name with one `(\d+)`
+  group, so multi-digit sample IDs work (#114). Before, every digit got its own `(\d)` group, so `cortisol1` and
+  `cortisol10` gave two patterns and `extract_saliva_columns` raised. Digits in the analyte name (`il6`, `IL-6`, ...)
+  stay literal (e.g. `^il6_(\d+)$`), and other regex characters are escaped. Suggested patterns therefore change from
+  `(\d)` to `(\d+)`. `extract_saliva_columns` raises a `ValueError` that names the candidate patterns for ambiguous
+  column names, and a `ValueError` instead of an `IndexError` if no saliva column is found.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN

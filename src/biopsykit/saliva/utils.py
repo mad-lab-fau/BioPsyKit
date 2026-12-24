@@ -57,10 +57,17 @@ def saliva_feature_wide_to_long(
 
 
 def get_saliva_column_suggestions(data: pd.DataFrame, saliva_type: str | Sequence[str]) -> Sequence[str]:
-    """Automatically extract possible saliva data columns from a pandas dataframe.
+    r"""Automatically extract possible saliva data columns from a pandas dataframe.
 
     This is for example useful when one large dataframe is used to store demographic information,
     questionnaire data and saliva data.
+
+    Sample IDs in column names follow this convention: every run of digits in a column name is one number (e.g., the
+    sample number or a day number), and the suggested pattern matches it with the capture group ``(\d+)``. So
+    ``cortisol1``, ..., ``cortisol10`` share the single pattern ``^cortisol(\d+)$``. Digits that are part of the
+    analyte name (``il6``, ``IL6``, ``il-6``, ``IL-6``, ``il_6``, ``IL_6``) are kept literally, so ``il6_1``, ...,
+    ``il6_12`` give ``^il6_(\d+)$``. All other characters are matched literally (regex special characters are
+    escaped).
 
     Parameters
     ----------
@@ -72,7 +79,8 @@ def get_saliva_column_suggestions(data: pd.DataFrame, saliva_type: str | Sequenc
     Returns
     -------
     list or dict
-        list of suggested columns containing saliva data or dict of such if ``saliva_type`` is a list
+        list of suggested column patterns (regular expressions) or dict of such if ``saliva_type`` is a list.
+        More than one pattern means that the column names are ambiguous (e.g., ``amys0`` and ``amyls0``).
 
     """
     # check if input is dataframe
@@ -114,13 +122,31 @@ def get_saliva_column_suggestions(data: pd.DataFrame, saliva_type: str | Sequenc
             sugg_filt,
         )
     )
-    # replace il{} with il6 since this was removed out by the previous filter operation
-    sugg_filt = [re.sub(r"\d", "{}", s).replace("il{}", "il6").replace("IL{}", "IL6") for s in sugg_filt]
-    sugg_filt = sorted(filter(lambda s: "{}" in s, set(sugg_filt)))
+    # build one regex per column naming scheme: each run of digits (outside the analyte name) is one number
+    patterns = {_column_name_to_pattern(col) for col in sugg_filt}
+    return sorted(pattern for pattern in patterns if pattern is not None)
 
-    # build regex for column extraction
-    sugg_filt = ["^{}$".format(s.replace("{}", r"(\d)")) for s in sugg_filt]
-    return sugg_filt
+
+def _column_name_to_pattern(column: str) -> str | None:
+    r"""Convert a column name into a regex with one ``(\d+)`` group per run of digits.
+
+    Digits that are part of an analyte name (e.g., ``il6``) are kept literally.
+
+    Returns
+    -------
+    str or None
+        regex pattern, or ``None`` if the column name contains no number outside the analyte name
+
+    """
+    # splitting with a capture group gives the analyte names at the odd positions; they are kept literally
+    parts = _ANALYTE_NAMES_WITH_DIGITS.split(column)
+    pattern = "".join(
+        re.escape(part) if i % 2 else re.sub(r"\d+", lambda _: _NUMBER_GROUP, re.escape(part))
+        for i, part in enumerate(parts)
+    )
+    if _NUMBER_GROUP not in pattern:
+        return None
+    return f"^{pattern}$"
 
 
 def extract_saliva_columns(
@@ -157,10 +183,14 @@ def extract_saliva_columns(
 
     if col_pattern is None:
         col_suggs = get_saliva_column_suggestions(data, saliva_type)
+        if len(col_suggs) == 0:
+            raise ValueError(
+                f"No saliva columns for saliva type '{saliva_type}' were found! Please specify 'col_pattern' manually."
+            )
         if len(col_suggs) > 1:
             raise ValueError(
-                "More than one possible column pattern was found! "
-                f"Please check manually which pattern is correct: {col_suggs}"
+                f"Column names for saliva type '{saliva_type}' are ambiguous: more than one possible column pattern "
+                f"was found ({col_suggs}). Please specify the correct one via 'col_pattern'."
             )
         col_pattern = col_suggs[0]
     return data.filter(regex=col_pattern)
@@ -450,3 +480,19 @@ _dict_saliva_type_suggs: dict[str, Sequence[str]] = {
     "il6": ["il6", "IL6", "il-6", "IL-6", "il_6", "IL_6"],
 }
 """Dictionary containing possible column patterns for different saliva types."""
+
+_ANALYTE_NAMES_WITH_DIGITS = re.compile(
+    "({})".format(
+        "|".join(
+            re.escape(name)
+            for name in sorted(
+                {name for names in _dict_saliva_type_suggs.values() for name in names if re.search(r"\d", name)},
+                key=lambda name: (-len(name), name),
+            )
+        )
+    )
+)
+"""Regex matching analyte names that contain digits (e.g., ``il6``); these digits are no sample numbers."""
+
+_NUMBER_GROUP = r"(\d+)"
+"""Capture group that matches one number (e.g., a multi-digit sample ID) in a saliva column name."""
