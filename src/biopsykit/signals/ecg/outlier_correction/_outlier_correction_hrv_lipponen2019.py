@@ -22,6 +22,11 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
     The R-peak positions are reconstructed from the first R-peak and the cumulative ``rr_interval_ms`` and rounded to
     the nearest sample (so that regular rhythms keep their sample positions) before the correction is applied.
 
+    The last ``rr_interval_ms`` is not used (there is no following R-peak) and may be missing. Missing or infinite
+    values in the first ``r_peak_sample`` or any other ``rr_interval_ms`` raise a ``ValueError``, as do reconstructed
+    or corrected R-peak positions that are not strictly increasing (e.g., RR intervals that are not positive or two
+    R-peaks that fall on the same sample).
+
     Requires at least 2 R-peaks (contract minimum; RR intervals need two peaks). Fewer R-peaks
     raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
 
@@ -71,18 +76,36 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
 
         """
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
-        # fill missing RR intervals with interpolated R Peak Locations. Round to the nearest sample: truncating would
-        # move a peak by one sample whenever floating-point error leaves the cumulative sum slightly below an integer.
-        rpeaks_corrected = np.rint(rpeaks["rr_interval_ms"].cumsum() * sampling_rate_hz / 1000).astype(int)
-        rpeaks_corrected = np.append(
-            rpeaks["r_peak_sample"].iloc[0], rpeaks_corrected.iloc[:-1] + rpeaks["r_peak_sample"].iloc[0]
-        )
+        # The positions of all but the first R-peak are rebuilt from the cumulative RR intervals. The last
+        # RR interval (to a following R-peak that does not exist) is not used, so it may be missing.
+        first_sample = rpeaks["r_peak_sample"].iloc[0]
+        rr_used = rpeaks["rr_interval_ms"].iloc[:-1]
+        if pd.isna(first_sample) or not np.isfinite(rr_used.to_numpy(dtype=float, na_value=np.nan)).all():
+            raise ValueError(
+                "RPeakOutlierCorrectionHrvLipponen2019 needs the first 'r_peak_sample' and all 'rr_interval_ms' "
+                "(except the last, unused one) to be present and finite. Remove or impute missing R-peaks first."
+            )
+        # Round to the nearest sample: truncating would move a peak by one sample whenever floating-point error leaves
+        # the cumulative sum slightly below an integer.
+        rpeaks_corrected = np.rint(rr_used.cumsum() * sampling_rate_hz / 1000).astype(int)
+        rpeaks_corrected = np.append(first_sample, rpeaks_corrected + first_sample)
+        self._assert_strictly_increasing(rpeaks_corrected, "reconstructed")
         _, rpeaks_corrected = nk.signal_fixpeaks(
             rpeaks_corrected, int(sampling_rate_hz), iterative=False, method="Kubios"
         )
         rpeaks_corrected = rpeaks_corrected.astype(int)
+        self._assert_strictly_increasing(rpeaks_corrected, "corrected")
         rpeaks_result = pd.DataFrame(rpeaks_corrected, columns=["r_peak_sample"])
         rpeaks_result.index.name = "heartbeat_id"
 
         self.points_ = rpeaks_result
         return self
+
+    @staticmethod
+    def _assert_strictly_increasing(samples: np.ndarray, stage: str) -> None:
+        if (np.diff(samples) <= 0).any():
+            raise ValueError(
+                f"The {stage} R-peak samples are not strictly increasing: two R-peaks fall on the same sample or "
+                "RR intervals are not positive. Check 'rr_interval_ms' and 'sampling_rate_hz' (RR intervals must "
+                "be resolvable at the sampling rate)."
+            )

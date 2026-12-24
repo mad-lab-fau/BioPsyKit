@@ -35,3 +35,50 @@ def test_constant_rhythm_keeps_sample_positions_and_has_no_variability(fs, spaci
     assert hrv["HRV_RMSSD"] == pytest.approx(0, abs=1e-9)
     assert hrv["HRV_SDNN"] == pytest.approx(0, abs=1e-9)
     assert hrv["HRV_MeanNN"] == pytest.approx(step / fs * 1000)
+
+
+def test_colliding_rounded_positions_raise_instead_of_returning_duplicate_peaks():
+    # 250 Hz, RR 1006, 4, 1000 ms: positions 0, 251.5, 252.5, 502.5 round (ties to even) to 0, 252, 252, 502
+    rpeaks = pd.DataFrame({"r_peak_sample": [0, 252, 252, 502], "rr_interval_ms": [1006.0, 4.0, 1000.0, 1000.0]})
+    with pytest.raises(ValueError, match="strictly increasing"):
+        RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=rpeaks, sampling_rate_hz=250)
+
+
+def test_colliding_positions_raise_in_protocol():
+    from biopsykit.protocols import BaseProtocol  # noqa: PLC0415
+
+    rpeaks = pd.DataFrame({"r_peak_sample": [0, 252, 252, 502], "rr_interval_ms": [1006.0, 4.0, 1000.0, 1000.0]})
+    protocol = BaseProtocol(name="collision")
+    protocol.rpeak_data["Study"] = {"S": {"P": rpeaks}}
+    with pytest.raises(ValueError, match="strictly increasing"):
+        protocol.compute_hrv_results("x", sampling_rate_hz=250, hrv_extraction_algo=HrvExtraction("time"))
+
+
+@pytest.mark.parametrize("bad_rr", [0.0, -1000.0])
+def test_non_positive_rr_intervals_raise_in_direct_calls(bad_rr):
+    samples = 1000 + 250 * np.arange(10)
+    rpeaks = _rpeaks(samples, 250)
+    rpeaks.loc[4, "rr_interval_ms"] = bad_rr
+    with pytest.raises(ValueError, match="strictly increasing"):
+        RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=rpeaks, sampling_rate_hz=250)
+
+
+def test_unused_last_rr_interval_may_be_missing_but_other_gaps_raise():
+    samples = 1000 + 250 * np.arange(20)
+    reference = RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(
+        rpeaks=_rpeaks(samples, 250), sampling_rate_hz=250
+    )
+    rpeaks = _rpeaks(samples, 250)
+    rpeaks.loc[len(rpeaks) - 1, "rr_interval_ms"] = np.nan
+    result = RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=rpeaks, sampling_rate_hz=250)
+    pd.testing.assert_frame_equal(result.points_, reference.points_)
+
+    for column, row, value in (
+        ("rr_interval_ms", 5, np.nan),
+        ("rr_interval_ms", 5, np.inf),
+        ("r_peak_sample", 0, np.nan),
+    ):
+        broken = _rpeaks(samples, 250).astype({"r_peak_sample": float})
+        broken.loc[row, column] = value
+        with pytest.raises(ValueError, match="present and finite"):
+            RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=broken, sampling_rate_hz=250)
