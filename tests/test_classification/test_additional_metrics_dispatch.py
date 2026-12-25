@@ -254,3 +254,49 @@ def test_numeric_fold_labels_reject_large_integers_mixed_with_floats():
     with pytest.raises(ValueError, match="2\\*\\*53"):
         _numeric_fold_labels(np.array([BIG + 1, 0.5], dtype=object))
     assert _numeric_fold_labels(np.array([BIG + 1, 1], dtype=object)).dtype.kind == "i"
+
+
+def object_array(values):
+    return np.array([values] * 2, dtype=object)
+
+
+COMPUTE_BOTH = [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute]
+
+
+@pytest.mark.parametrize("compute", COMPUTE_BOTH)
+@pytest.mark.parametrize("sequence", [list, tuple, np.array])
+def test_large_integer_labels_in_a_plain_sequence_paired_with_a_converted_fold_are_rejected(compute, sequence):
+    plain = [sequence([BIG + 1, BIG, 0])] * 2
+    converted = object_array([BIG, BIG, 0.0])
+    with pytest.raises(ValueError, match="2\\*\\*53"):
+        compute(make_summary(plain, converted), "accuracy")
+    # the reverse: converted true labels, plain predicted labels
+    with pytest.raises(ValueError, match="2\\*\\*53"):
+        compute(make_summary(converted, plain), "accuracy")
+
+
+@pytest.mark.parametrize("compute", COMPUTE_BOTH)
+def test_large_integers_in_a_series_paired_with_a_converted_fold_are_rejected(compute):
+    plain = [pd.Series([BIG + 1, BIG, 0])] * 2
+    with pytest.raises(ValueError, match="2\\*\\*53"):
+        compute(make_summary(plain, object_array([BIG, BIG, 0.0])), "accuracy")
+
+
+@pytest.mark.parametrize("compute", COMPUTE_BOTH)
+@pytest.mark.parametrize("sequence", [list, tuple])
+def test_ordinary_plain_sequence_paired_with_a_converted_fold_keeps_its_score(compute, sequence):
+    plain = [sequence([0, 1, 1])] * 2
+    converted = object_array([0.0, 1.0, 0.0])
+    for true, pred in ((plain, converted), (converted, plain)):
+        result = compute(make_summary(true, pred), "accuracy")
+        col = next(c for c in result.columns if c.startswith("mean_test_"))
+        assert result[col].iloc[0] == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize("compute", COMPUTE_BOTH)
+def test_plain_integer_lists_above_2_53_without_conversion_are_not_affected(compute):
+    # nothing is converted here, so the guard does not apply and scikit-learn scores the integers exactly
+    plain = [[BIG + 1, BIG, 0]] * 2
+    result = compute(make_summary(plain, [[BIG, BIG, 0]] * 2), "accuracy")
+    col = next(c for c in result.columns if c.startswith("mean_test_"))
+    assert result[col].iloc[0] == pytest.approx(2 / 3)

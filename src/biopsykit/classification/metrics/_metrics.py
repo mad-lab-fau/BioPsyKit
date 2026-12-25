@@ -30,10 +30,7 @@ def _numeric_fold_labels(labels):
         inferred = pd.Series(labels).infer_objects().to_numpy()
         if inferred.dtype.kind not in "biuf":
             return labels
-        if inferred.dtype.kind == "f" and any(
-            isinstance(x, int | np.integer) and not isinstance(x, bool) and abs(int(x)) > _MAX_EXACT_FLOAT_INT
-            for x in labels
-        ):
+        if inferred.dtype.kind == "f" and _original_integer_labels_exceed_float(labels):
             raise ValueError(
                 "Integer labels with an absolute value above 2**53 cannot be scored together with float labels in "
                 "the same fold because the conversion to float would merge distinct labels."
@@ -42,30 +39,49 @@ def _numeric_fold_labels(labels):
     return labels
 
 
+def _original_integer_labels_exceed_float(labels) -> bool:
+    """Check if integer labels of a fold are above ``2**53`` and thus not exactly representable as ``float64``."""
+    if isinstance(labels, np.ndarray) and labels.dtype.kind in "iu":
+        return bool(labels.size) and max(abs(int(labels.max())), abs(int(labels.min()))) > _MAX_EXACT_FLOAT_INT
+    try:
+        return any(
+            isinstance(x, int | np.integer) and not isinstance(x, bool) and abs(int(x)) > _MAX_EXACT_FLOAT_INT
+            for x in labels
+        )
+    except TypeError:
+        return False
+
+
+def _numeric_dtype_kind(labels) -> str | None:
+    """Return the numeric dtype kind (``b``, ``i``, ``u``, ``f``) scikit-learn infers for the labels, else ``None``."""
+    try:
+        kind = np.asarray(labels).dtype.kind
+    except ValueError:
+        return None
+    return kind if kind in "biuf" else None
+
+
 def _fold_label_pair(true_labels, predicted_labels):
     """Convert the true and the predicted labels of one fold to numeric arrays (see `_numeric_fold_labels`).
 
-    If the two arrays end up with an integer and a float dtype (or signed and unsigned integers), scikit-learn
-    compares their labels as ``float64``. Integer labels above ``2**53`` would then be merged with neighboring labels,
-    so such a pair raises a ``ValueError``. Folds that did not need a conversion are passed on unchanged.
+    If a fold was converted and the two label sequences end up with an integer and a float dtype (or signed and
+    unsigned integers), scikit-learn compares their labels as ``float64``. Integer labels above ``2**53`` would then be
+    merged with neighboring labels. The original integer values of both sides (arrays, lists, tuples, Series) are
+    checked and such a pair raises a ``ValueError``. Folds that did not need a conversion are passed on unchanged.
 
     """
     true_converted = _numeric_fold_labels(true_labels)
     predicted_converted = _numeric_fold_labels(predicted_labels)
     if true_converted is true_labels and predicted_converted is predicted_labels:
         return true_labels, predicted_labels
-    arrays = [x for x in (true_converted, predicted_converted) if isinstance(x, np.ndarray) and x.dtype.kind in "iuf"]
-    if len(arrays) == 2 and np.result_type(*arrays).kind == "f":
-        for array in arrays:
-            if (
-                array.dtype.kind in "iu"
-                and array.size
-                and max(abs(int(array.max())), abs(int(array.min()))) > (_MAX_EXACT_FLOAT_INT)
-            ):
-                raise ValueError(
-                    "Integer labels with an absolute value above 2**53 cannot be scored together with float labels "
-                    "because the comparison as float would merge distinct labels."
-                )
+    kinds = [_numeric_dtype_kind(x) for x in (true_converted, predicted_converted)]
+    compared_as_float = None not in kinds and ("f" in kinds or set(kinds) == {"i", "u"})
+    # check the original values, as the converted arrays may already have merged labels
+    if compared_as_float and any(_original_integer_labels_exceed_float(x) for x in (true_labels, predicted_labels)):
+        raise ValueError(
+            "Integer labels with an absolute value above 2**53 cannot be scored together with float labels "
+            "because the comparison as float would merge distinct labels."
+        )
     return true_converted, predicted_converted
 
 
