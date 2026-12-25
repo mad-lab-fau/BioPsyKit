@@ -1,4 +1,5 @@
 import warnings
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -93,6 +94,52 @@ class TestAssertValueRangeMissingData:
         assert _assert_value_range(data, SCORE_RANGE) is True
         pd.testing.assert_frame_equal(data, original)
 
+    def test_decimal_values_are_supported_with_exact_boundaries(self):
+        def frame(*values):
+            return pd.DataFrame({"a": pd.Series(values, dtype=object)})
+
+        assert _assert_value_range(frame(Decimal(0), Decimal("1.5"), Decimal(3), np.nan, None), SCORE_RANGE) is True
+        assert _assert_value_range(frame(Decimal("NaN"), np.nan), SCORE_RANGE) is True
+        assert _assert_value_range(frame(Decimal("3"), 2.5, 1), [0, Decimal("3")]) is True
+        # float(Decimal("3.0000000000000000001")) == 3.0, an exact comparison must still reject it
+        for outside in (Decimal("3.0000000000000000001"), Decimal("-0.0000000000000000001")):
+            with pytest.raises(ValueRangeError, match="out of the expected range"):
+                _assert_value_range(frame(Decimal(1), outside), SCORE_RANGE)
+            assert _assert_value_range(frame(outside), SCORE_RANGE, raise_exception=False) is False
+        with pytest.raises(ValueRangeError, match="not finite"):
+            _assert_value_range(frame(Decimal("Infinity"), Decimal(1)), SCORE_RANGE)
+        assert _assert_value_range(frame(Decimal("-Infinity")), SCORE_RANGE, raise_exception=False) is False
+        assert _assert_value_range(frame(Decimal("1e999")), [0, Decimal("1e999")]) is True
+
+    def test_decimal_input_is_untouched(self):
+        data = pd.DataFrame({"a": pd.Series([Decimal("1.10"), np.nan], dtype=object)})
+        original = data.copy()
+        assert _assert_value_range(data, SCORE_RANGE) is True
+        pd.testing.assert_frame_equal(data, original)
+        assert isinstance(data.iloc[0, 0], Decimal)
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            pd.DataFrame({"a": [1 + 2j, 1 + 0j]}),
+            pd.DataFrame({"a": [1 + 0j, np.nan]}),
+            pd.DataFrame({"a": pd.Series([1 + 2j, 1.0], dtype=object)}),
+            pd.Series([2j]),
+        ],
+        ids=["complex128", "complex128-real-part-valid", "complex-object", "series"],
+    )
+    def test_complex_values_are_rejected_without_truncation(self, data):
+        original = data.copy()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # no ComplexWarning from silently discarding the imaginary part
+            with pytest.raises(ValueRangeError, match="real numbers|numeric"):
+                _assert_value_range(data, SCORE_RANGE)
+            assert _assert_value_range(data, SCORE_RANGE, raise_exception=False) is False
+        if isinstance(data, pd.Series):
+            pd.testing.assert_series_equal(data, original)
+        else:
+            pd.testing.assert_frame_equal(data, original)
+
     def test_shape_validation_is_separate(self):
         data = pd.DataFrame([[np.nan, np.nan]])
         assert _assert_value_range(data, SCORE_RANGE) is True
@@ -122,8 +169,8 @@ class TestMissingDataInQuestionnaires:
         data = _pss_items(values)
         data.loc[:, ["PSS_04", "PSS_05", "PSS_07", "PSS_08"]] = np.nan  # items of the self-efficacy subscale
         result = pss(data)
-        assert np.isnan(result.loc[0, "PSS_SelfEff"])
-        assert not np.isnan(result.loc[0, "PSS_Helpless"])
+        expected = pd.DataFrame({"PSS_Helpless": [10.0], "PSS_SelfEff": [np.nan], "PSS_Total": [10.0]})
+        pd.testing.assert_frame_equal(result, expected)
 
     def test_pss_zero_is_valid_and_out_of_range_item_is_rejected(self):
         data = _pss_items(np.zeros((1, 10)))
