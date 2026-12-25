@@ -3,7 +3,12 @@ import numpy as np
 import pandas as pd
 from tpcp import Algorithm
 
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+from biopsykit.signals.ecg._rpeak_validation import (
+    _assert_min_rpeaks,
+    _call_backend,
+    _validate_rpeaks_schema,
+    _validate_sampling_rate_hz,
+)
 
 __all__ = ["RPeakOutlierCorrectionHrvLipponen2019"]
 
@@ -74,7 +79,28 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
         sampling_rate_hz : float
             The sampling rate of the ECG signal in Hz.
 
+        Returns
+        -------
+        Self
+            The instance with ``points_`` set.
+
+        Raises
+        ------
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValidationError
+            If ``rpeaks`` is not a valid R-peak result dataframe (columns ``r_peak_sample`` and ``rr_interval_ms``).
+        InsufficientRPeaksError
+            If there are fewer than 2 R-peaks.
+        EcgProcessingError
+            If the NeuroKit correction fails on valid input.
+        ValueError
+            If the first ``r_peak_sample`` or an ``rr_interval_ms`` (except the last one) is missing or infinite, or
+            the reconstructed or corrected R-peak positions are not strictly increasing.
+
         """
+        sampling_rate_hz = _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
+        _validate_rpeaks_schema(rpeaks, require_rr_interval=True)
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
         # The positions of all but the first R-peak are rebuilt from the cumulative RR intervals. The last
         # RR interval (to a following R-peak that does not exist) is not used, so it may be missing.
@@ -91,8 +117,13 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
         rpeaks_corrected = np.rint(rr_used.cumsum() * sampling_rate_hz / 1000).astype(int)
         rpeaks_corrected = np.append(first_sample, rpeaks_corrected + first_sample)
         self._assert_strictly_increasing(rpeaks_corrected, "reconstructed")
-        _, rpeaks_corrected = nk.signal_fixpeaks(
-            rpeaks_corrected, int(sampling_rate_hz), iterative=False, method="Kubios"
+        _, rpeaks_corrected = _call_backend(
+            "R-peak correction (NeuroKit signal_fixpeaks)",
+            nk.signal_fixpeaks,
+            rpeaks_corrected,
+            int(sampling_rate_hz),
+            iterative=False,
+            method="Kubios",
         )
         rpeaks_corrected = rpeaks_corrected.astype(int)
         self._assert_strictly_increasing(rpeaks_corrected, "corrected")
