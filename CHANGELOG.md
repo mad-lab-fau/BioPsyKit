@@ -378,7 +378,8 @@
   instead of a scalar, and raises a `ValueError` for DataFrames without exactly one column.
 - `biopsykit.signals.ecg.preprocessing`, `biopsykit.signals.icg.preprocessing`: `EcgPreprocessingNeurokit.clean` and
   `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input (for the new ECG and ICG
-  minimums, see Breaking changes). Results for signals long enough to filter are unchanged.
+  minimums, see Breaking changes). Results for sufficiently long signals are unchanged except for the ICG
+  filtering changes described above.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
 
