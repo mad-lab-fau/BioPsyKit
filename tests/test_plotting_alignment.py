@@ -446,3 +446,199 @@ def test_multi_feature_boxplot_reuses_nested_statistics_configuration():
         assert [[text.get_text() for text in ax.texts] for ax in axs] == [["***"], ["*"]]
         assert stats == original
         plt.close(fig)
+
+
+def _boxplot_data():
+    return pd.DataFrame(
+        {
+            "feature": ["first"] * 8 + ["second"] * 8,
+            "value": range(16),
+            "phase": (["A"] * 4 + ["B"] * 4) * 2,
+            "condition": ["control", "control", "treatment", "treatment"] * 4,
+        }
+    ).set_index("feature", append=True)
+
+
+def _artist_counts(ax):
+    return (len(ax.patches), len(ax.lines), len(ax.texts), len(ax.collections), len(ax.containers))
+
+
+@pytest.mark.parametrize(
+    ("stats", "message"),
+    [
+        ({"pairs": [("A", "Z")], "pvalues": [0.01]}, "Invalid statistical annotation"),
+        ({"pairs": [("A", "B")], "pvalues": [0.01, 0.02]}, "does not match the number of box pairs"),
+        ({"pairs": [("A", "B")], "pvalues": []}, "does not match the number of box pairs"),
+        ({"pairs": [], "pvalues": [0.01]}, "does not match the number of box pairs"),
+        ({"pairs": [("A", "B")], "pvalues": [1.5]}, "between 0 and 1"),
+        ({"pairs": [("A", "B")], "pvalues": [-0.1]}, "between 0 and 1"),
+        ({"pairs": [("A", "B")], "pvalues": [np.inf]}, "between 0 and 1"),
+        ({"pairs": [("A", "B")], "pvalues": ["small"]}, "list of numbers"),
+        ({"pairs": [("A", "B")], "pvalues": [True]}, "list of numbers"),
+        ({"pairs": [("A", "B", "A")], "pvalues": [0.01]}, "exactly two boxes"),
+        ({"pairs": "AB", "pvalues": [0.01]}, "list of box pairs"),
+        ({"pairs": [("A", "B")], "test": "not-a-test"}, "Invalid statistical annotation"),
+    ],
+)
+def test_feature_boxplot_rejects_invalid_statistics_without_drawing(stats, message):
+    data = _boxplot_data().xs("first", level="feature", drop_level=False)
+    fig, ax = plt.subplots()
+    before = _artist_counts(ax)
+    original = deepcopy(stats)
+    with pytest.raises(ValueError, match=message):
+        feature_boxplot(data, x="phase", y="value", ax=ax, stats_kwargs=stats)
+    assert _artist_counts(ax) == before == (0, 0, 0, 0, 0)
+    assert stats == original
+    assert fig.legends == []
+    plt.close(fig)
+
+
+def test_feature_boxplot_invalid_statistics_do_not_leave_new_figure():
+    data = _boxplot_data()
+    plt.close("all")
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        feature_boxplot(data, x="phase", y="value", stats_kwargs={"pairs": [("A", "B")], "pvalues": [2]})
+    assert plt.get_fignums() == []
+
+
+def test_feature_boxplot_keeps_nan_pvalue_without_bracket():
+    data = _boxplot_data().xs("first", level="feature", drop_level=False)
+    fig, ax = feature_boxplot(data, x="phase", y="value", stats_kwargs={"pairs": [("A", "B")], "pvalues": [np.nan]})
+    fig.canvas.draw()
+    assert [text.get_text() for text in ax.texts] == []
+    plt.close(fig)
+
+
+def test_feature_boxplot_validates_hue_pairs_before_drawing():
+    data = _boxplot_data().xs("first", level="feature", drop_level=False)
+    stats = {"pairs": [(("A", "control"), ("A", "missing"))], "pvalues": [0.01]}
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="Invalid statistical annotation"):
+        feature_boxplot(data, x="phase", y="value", hue="condition", ax=ax, stats_kwargs=stats)
+    assert _artist_counts(ax) == (0, 0, 0, 0, 0)
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("stats", "message"),
+    [
+        ({"pairs": {"second": [(("A", "control"), ("A", "missing"))]}, "pvalues": {"second": [0.01]}}, "for 'second'"),
+        (
+            {"pairs": {"second": [(("A", "control"), ("A", "treatment"))]}, "pvalues": {"second": [0.01, 0.02]}},
+            "for 'second'",
+        ),
+        ({"pairs": {"first": []}, "pvalues": {"first": [0.01]}}, "for 'first'"),
+        (
+            {"pairs": {"second": [(("A", "control"), ("A", "treatment"))]}, "pvalues": {"second": [1.2]}},
+            "between 0 and 1",
+        ),
+        (
+            {"pairs": {"second": [(("A", "control"), ("A", "treatment"))]}, "pvalues": {"second": [float("-inf")]}},
+            "between 0 and 1",
+        ),
+    ],
+)
+def test_multi_feature_boxplot_validates_all_features_before_drawing(stats, message):
+    data = _boxplot_data()
+    fig, axs = plt.subplots(ncols=2)
+    original = deepcopy(stats)
+    with pytest.raises(ValueError, match=message):
+        multi_feature_boxplot(
+            data,
+            x="phase",
+            y="value",
+            features=["first", "second"],
+            group="feature",
+            hue="condition",
+            axs=list(axs),
+            stats_kwargs=stats,
+        )
+    assert [_artist_counts(ax) for ax in axs] == [(0, 0, 0, 0, 0)] * 2
+    assert fig.legends == []
+    assert stats == original
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_invalid_statistics_do_not_leave_new_figure():
+    plt.close("all")
+    with pytest.raises(ValueError, match="for 'second'"):
+        multi_feature_boxplot(
+            _boxplot_data(),
+            x="phase",
+            y="value",
+            features=["first", "second"],
+            group="feature",
+            hue="condition",
+            stats_kwargs={"pairs": {"second": [("A", "Z")]}, "pvalues": {"second": [0.01]}},
+        )
+    assert plt.get_fignums() == []
+
+
+@pytest.mark.parametrize("n_axes", [1, 3])
+def test_multi_feature_boxplot_rejects_mismatching_number_of_axes(n_axes):
+    fig, axs = plt.subplots(ncols=n_axes, squeeze=False)
+    axs = axs.ravel().tolist()
+    with pytest.raises(ValueError, match=rf"Number of axes \({n_axes}\) does not match .* \(2\)"):
+        multi_feature_boxplot(
+            _boxplot_data(), x="phase", y="value", features=["first", "second"], group="feature", axs=axs
+        )
+    assert [_artist_counts(ax) for ax in axs] == [(0, 0, 0, 0, 0)] * n_axes
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_rejects_invalid_axes_and_features():
+    data = _boxplot_data()
+    fig, ax = plt.subplots()
+    for axs, message in [(ax, "list of axes"), (["not an axes"], "only contain matplotlib axes")]:
+        with pytest.raises(ValueError, match=message):
+            multi_feature_boxplot(data, x="phase", y="value", features=["first"], group="feature", axs=axs)
+    fig2, ax2 = plt.subplots()
+    with pytest.raises(ValueError, match="same figure"):
+        multi_feature_boxplot(data, x="phase", y="value", features=["first", "second"], group="feature", axs=[ax, ax2])
+    with pytest.raises(ValueError, match="at least one feature"):
+        multi_feature_boxplot(data, x="phase", y="value", features=[], group="feature", axs=[ax])
+    assert _artist_counts(ax) == _artist_counts(ax2) == (0, 0, 0, 0, 0)
+    plt.close(fig)
+    plt.close(fig2)
+
+
+def test_multi_feature_boxplot_validates_features_and_order_before_drawing():
+    data = _boxplot_data()
+    fig, axs = plt.subplots(ncols=2)
+    with pytest.raises(ValueError, match="Empty dataframe for 'unknown'"):
+        multi_feature_boxplot(data, x="phase", y="value", features=["first", "unknown"], group="feature", axs=list(axs))
+    with pytest.raises(
+        ValueError, match="no entry for feature 'second'|does not contain an entry for feature 'second'"
+    ):
+        multi_feature_boxplot(
+            data,
+            x="phase",
+            y="value",
+            features=["first", "second"],
+            group="feature",
+            order={"first": ["A", "B"]},
+            axs=list(axs),
+        )
+    assert [_artist_counts(ax) for ax in axs] == [(0, 0, 0, 0, 0)] * 2
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_per_feature_statistics_stay_aligned_with_axes():
+    data = _boxplot_data()
+    stats = {
+        "pairs": {"first": [(("A", "control"), ("A", "treatment"))], "second": []},
+        "pvalues": {"first": [0.0005], "second": []},
+        "verbose": 0,
+    }
+    fig, axs = multi_feature_boxplot(
+        data,
+        x="phase",
+        y="value",
+        features=["first", "second"],
+        group="feature",
+        hue="condition",
+        stats_kwargs=stats,
+    )
+    fig.canvas.draw()
+    assert [[text.get_text() for text in ax.texts] for ax in axs] == [["***"], []]
+    plt.close(fig)
