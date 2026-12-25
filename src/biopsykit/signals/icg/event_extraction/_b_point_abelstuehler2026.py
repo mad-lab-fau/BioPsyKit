@@ -155,11 +155,12 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
 
         """
         self._check_valid_missing_handling()
-        model = self._get_model()
         is_icg_derivative_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
+        # Load the model only after the inputs are valid, so that invalid input never triggers a model download.
+        model = self._get_model()
 
         start_samples = heartbeats["start_sample"].astype(float)
 

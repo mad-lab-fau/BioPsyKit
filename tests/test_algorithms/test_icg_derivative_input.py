@@ -136,18 +136,15 @@ def test_integrated_impedance_labeled_icg_is_not_processed(pep_data):
         CPointExtractionScipyFindPeaks().extract(icg=z, heartbeats=pep_data["heartbeats"], sampling_rate_hz=FS)
 
 
-class _StubModel:
-    """Stands in for the pretrained model, which tests must not download; input validation runs before ``predict``."""
+def test_abelstuehler2026_rejects_raw_before_loading_model(pep_data, monkeypatch):
+    def _fail(self):
+        raise AssertionError("the model must not be loaded for invalid input")
 
-    def predict(self, x):
-        raise AssertionError("must not be reached for invalid input")
-
-
-def test_abelstuehler2026_rejects_raw(pep_data):
+    monkeypatch.setattr(BPointExtractionAbelStuehler2026, "_get_model", _fail)
     kwargs = {"heartbeats": pep_data["heartbeats"], "c_points": pep_data["c_points"], "sampling_rate_hz": FS}
     raw = _as_raw(pep_data["icg_der"])
     with pytest.raises(ValidationError, match="IcgDerivativeDataFrame"):
-        BPointExtractionAbelStuehler2026(model=_StubModel()).extract(icg=raw, **kwargs)
+        BPointExtractionAbelStuehler2026().extract(icg=raw, **kwargs)
     with pytest.raises(ValidationError, match="IcgDerivativeDataFrame"):
         BPointExtractionAbelStuehler2026.extract_training_features(
             icg=raw, b_points=pep_data["c_points"].rename(columns={"c_point_sample": "b_point_sample"}), **kwargs
