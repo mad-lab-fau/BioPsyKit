@@ -7,11 +7,12 @@ import pandas as pd
 import pytest
 from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, f1_score, log_loss, matthews_corrcoef, precision_score
+from sklearn.metrics import accuracy_score, f1_score, log_loss, matthews_corrcoef, precision_score, recall_score
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
 from biopsykit.classification.metrics import compute_additional_metrics
+from biopsykit.classification.metrics._metrics import _numeric_fold_labels
 from biopsykit.classification.model_selection import SklearnPipelinePermuter
 
 INDEX_NAMES = ["pipeline_scale", "pipeline_clf"]
@@ -148,26 +149,63 @@ def test_function_emits_no_pandas_future_warning():
         compute_additional_metrics(make_summary(), ["accuracy", "f1"], pos_label=1)
 
 
-def test_metric_summary_with_additional_metrics_supports_metrics_without_score_suffix():
+def fit_permuter(n_samples, class_names):
     rng = np.random.default_rng(0)
-    # 11 samples give unequal outer folds, so the stored fold labels are a ragged array as in real analyses
-    labels = np.tile([0, 1], 6)[:11]
-    x = pd.DataFrame(rng.normal(size=(11, 2)) + labels[:, None], columns=["f1", "f2"])
+    codes = np.tile([0, 1], n_samples)[:n_samples]
+    x = pd.DataFrame(rng.normal(size=(n_samples, 2)) + codes[:, None], columns=["f1", "f2"])
     permuter = SklearnPipelinePermuter(
         {"scaler": {"StandardScaler": StandardScaler()}, "clf": {"LogisticRegression": LogisticRegression()}},
         {"StandardScaler": None, "LogisticRegression": {"C": [1.0]}},
         random_state=0,
     )
-    permuter.fit(x, labels, outer_cv=KFold(3), inner_cv=StratifiedKFold(2), use_cache=False, n_jobs=1, verbose=0)
-    summary = permuter.metric_summary(additional_metrics=["f1", "log_loss", "matthews_corrcoef"], pos_label=1)
+    y = np.array(class_names)[codes]
+    permuter.fit(x, y, outer_cv=KFold(3), inner_cv=StratifiedKFold(2), use_cache=False, n_jobs=1, verbose=0)
+    return permuter
+
+
+# 11 samples give unequal outer folds (4, 4, 3; ragged object array), 12 samples equal folds (2d object array)
+@pytest.mark.parametrize("n_samples", [11, 12])
+@pytest.mark.parametrize(("class_names", "pos_label"), [([0, 1], 1), (["neg", "pos"], "pos")])
+def test_metric_summary_with_additional_metrics_matches_sklearn_per_fold(n_samples, class_names, pos_label):
+    permuter = fit_permuter(n_samples, class_names)
     base = permuter.metric_summary()
-    for name in ["f1", "log_loss", "matthews_corrcoef"]:
-        assert f"mean_test_{name}" in summary.columns
-        assert f"std_test_{name}" in summary.columns
+    base_before = base.copy(deep=True)
+    summary = permuter.metric_summary(additional_metrics=["f1", "matthews_corrcoef", "recall"], pos_label=pos_label)
+
+    # the stored summary data is not changed
     pd.testing.assert_frame_equal(summary[base.columns], base)
+    pd.testing.assert_frame_equal(base, base_before)
     true_folds = summary["true_labels_folds"].iloc[0]
     pred_folds = summary["predicted_labels_folds"].iloc[0]
-    expected = np.mean(
-        [f1_score(t, p, pos_label=1, zero_division=0) for t, p in zip(true_folds, pred_folds, strict=True)]
-    )
-    assert summary["mean_test_f1"].iloc[0] == pytest.approx(expected)
+    assert len(true_folds) == 3
+    for name, func, kwargs in [
+        ("f1", f1_score, {"pos_label": pos_label, "zero_division": 0}),
+        ("matthews_corrcoef", matthews_corrcoef, {}),
+        ("recall", recall_score, {"pos_label": pos_label, "zero_division": 0}),
+    ]:
+        scores = [func(list(t), list(p), **kwargs) for t, p in zip(true_folds, pred_folds, strict=True)]
+        assert summary[f"mean_test_{name}"].iloc[0] == pytest.approx(np.mean(scores))
+        assert summary[f"std_test_{name}"].iloc[0] == pytest.approx(np.std(scores))
+
+
+@pytest.mark.parametrize("compute", [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute])
+def test_numeric_object_folds_of_equal_size_are_scored_like_lists(compute):
+    # folds as stored by metric_summary for equal-sized outer folds: 2d object array of numbers
+    true_folds = np.array([[0, 1, 1], [1, 0, 0]], dtype=object)
+    pred_folds = np.array([[0, 1, 0], [1, 1, 0]], dtype=object)
+    result = compute(make_summary(true_folds, pred_folds), ["f1", "matthews_corrcoef"])
+    cols = [c for c in result.columns if c.startswith("mean_test_")]
+    expected = {
+        "f1": np.mean([f1_score(t, p, pos_label=1, zero_division=0) for t, p in zip(TRUE_FOLDS, PRED_FOLDS)]),
+        "matthews_corrcoef": np.mean([matthews_corrcoef(t, p) for t, p in zip(TRUE_FOLDS, PRED_FOLDS)]),
+    }
+    for col in cols:
+        assert result[col].iloc[0] == pytest.approx(expected[next(k for k in expected if k in col)])
+
+
+def test_numeric_fold_labels_only_convert_object_arrays_of_numbers():
+    numeric = _numeric_fold_labels(np.array([0, 1, 1], dtype=object))
+    assert numeric.dtype.kind == "i"
+    assert _numeric_fold_labels(np.array([0.5, 1.0], dtype=object)).dtype.kind == "f"
+    for labels in (np.array(["a", "b"], dtype=object), np.array([0, "b"], dtype=object), [0, 1], np.array([0, 1])):
+        assert _numeric_fold_labels(labels) is labels

@@ -854,9 +854,9 @@ class SklearnPipelinePermuter:
         Parameters
         ----------
         additional_metrics : str or list of str, optional
-            additional metrics to compute. Default: ``None``. Available metrics can be found in scikit-learn's
-            `metrics and scoring <https://scikit-learn.org/stable/modules/model_evaluation.html#scoring-parameter>`_
-            module.
+            additional scalar scikit-learn metrics ``func(y_true, y_pred)`` to compute from the hard predicted labels of
+            each fold, given by the function name in :mod:`sklearn.metrics` with or without the suffix ``_score``
+            (e.g., ``"f1"``). See :meth:`compute_additional_metrics`. Default: ``None``.
         pos_label : str, optional
             positive label for binary classification, must be specified if `additional_metrics` is specified.
 
@@ -1376,10 +1376,14 @@ class SklearnPipelinePermuter:
         """Compute additional classification metrics.
 
         The metrics are resolved and aggregated like in
-        :func:`~biopsykit.classification.metrics.compute_additional_metrics`, i.e., a metric is the name of a public
-        function of :mod:`sklearn.metrics` (e.g., ``"log_loss"``) or that name without the suffix ``_score``
-        (e.g., ``"accuracy"``). In contrast to that function, the suffix ``_score`` is omitted in the output columns
-        (``mean_test_accuracy`` instead of ``mean_test_accuracy_score``).
+        :func:`~biopsykit.classification.metrics.compute_additional_metrics`, which lists the supported metrics: scalar
+        scikit-learn metrics of the form ``func(y_true, y_pred)`` that are computed from the true and the hard
+        predicted labels of each fold (e.g., ``"accuracy"``, ``"f1"``, ``"matthews_corrcoef"``). A metric is given by
+        its function name in :mod:`sklearn.metrics` or by that name without the suffix ``_score``. Probabilities or
+        decision scores are not available, so metrics that expect them (e.g., ``roc_auc_score``, ``log_loss``) do not
+        measure the quality of predicted probabilities. Non-scalar functions (e.g., ``confusion_matrix``) fail with
+        the error of the called function. In contrast to that function, the suffix ``_score`` is omitted in the output
+        columns (``mean_test_accuracy`` instead of ``mean_test_accuracy_score``).
 
         Parameters
         ----------
