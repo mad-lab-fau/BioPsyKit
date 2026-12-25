@@ -407,12 +407,6 @@
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
-- `biopsykit.signals`, `biopsykit.signals.ecg`: The public namespaces now export all their subpackages (#104).
-  `biopsykit.signals` lists `pep` in `__all__` and imports it, so `signals.pep` and `from biopsykit.signals import *`
-  work without an explicit `import biopsykit.signals.pep`. `biopsykit.signals.ecg` lists `aggregation` and
-  `outlier_correction` in `__all__` and imports both (before, `ecg.aggregation` raised `AttributeError` unless imported
-  explicitly, and `ecg.outlier_correction` only worked as a side effect of other imports). Explicit dotted imports behave
-  as before. Optional backends (e.g., `mne`) are still not imported at package import.
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
   and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
@@ -491,6 +485,12 @@
   `handle_missing_events="warn"`/`"ignore"`. The `"warn"` policy emits a warning;
   `"raise"` raises `EcgProcessingError` with the original cause. Previous results are cleared before each call.
   Downstream components raise `InsufficientRPeaksError` for such empty results.
+- `biopsykit.signals`, `biopsykit.signals.ecg`: The public namespaces now export all their subpackages (#104).
+  `biopsykit.signals` lists `pep` in `__all__` and imports it, so `signals.pep` and `from biopsykit.signals import *`
+  work without an explicit `import biopsykit.signals.pep`. `biopsykit.signals.ecg` lists `aggregation` and
+  `outlier_correction` in `__all__` and imports both (before, `ecg.aggregation` raised `AttributeError` unless imported
+  explicitly, and `ecg.outlier_correction` only worked as a side effect of other imports). Explicit dotted imports behave
+  as before. Optional backends (e.g., `mne`) are still not imported at package import.
 - `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
   list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
   "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
