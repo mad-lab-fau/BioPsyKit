@@ -132,26 +132,42 @@
   non-time indices (e.g. `sample`, `time_ms`) raise a `ValueError`, unnamed numeric indices stay accepted as seconds.
 - `biopsykit.protocols.cft`: The `CFT` protocol methods (`baseline_hr`, `extract_cft_interval`, `onset`,
   `peak_bradycardia`, `mean_bradycardia`, `poly_fit`, `compute_cft_parameter`, `cft_plot`) and `CftFeatureExtraction`
-  now use the same input format, interval convention, and code (#137). Both accept heartbeat-level data of one recording
-  (columns `r_peak_time`, `heart_rate_bpm`); the `CFT` methods additionally accept a time-indexed heart rate series
-  (`DatetimeIndex`, `TimedeltaIndex`, or a numeric index in seconds), converted by the new
-  `biopsykit.protocols.cft.heart_rate_to_heartbeats` (use it to pass such a series to `CftFeatureExtraction`).
-  Intervals are selected by absolute time and are half-open `[start, end)` relative to the first heartbeat, as already in
-  `CftFeatureExtraction` (note: not the `(start, end]` of the subphases above). Before, the `CFT` methods used
-  `.loc[start:end]` / `between_time`, i.e., included both ends and selected by time of day: a heartbeat exactly at
-  `cft_start` was part of the baseline and the CFT interval, a heartbeat exactly at `cft_start + cft_duration` was part
-  of the CFT interval, and the same time of day on another day of a recording longer than 24 h was selected, too. Numeric
-  second indices failed in `compute_cft_parameter`, `onset`, `peak_bradycardia`, `poly_fit`, and `cft_plot`. Latencies
-  (`onset_latency`, `peak_brady_latency`) and the time zero of the polynomial fit are now relative to `cft_start` instead
-  of the first heartbeat of the CFT interval, a recording without onset gives NaN onset features instead of an `IndexError`, `peak_brady_slope` is NaN for a latency of 0, `poly_fit` raises a
+  now use the same input format, interval convention, and code (#137). Both accept heartbeat-level data of one
+  recording (columns `r_peak_time`, `heart_rate_bpm`); the `CFT` methods additionally accept a time-indexed heart rate
+  series (`DatetimeIndex`, `TimedeltaIndex`, or a numeric index in seconds), converted by the new
+  `heart_rate_to_heartbeats` (exported from `biopsykit.protocols`; use it to pass such a series to
+  `CftFeatureExtraction`). The `CFT` methods and `CftFeatureExtraction` give identical features for the same data
+  (`onset` and `peak_brady` are called `onset_time` and `peak_brady_time` in the algorithm).
+
+  Intervals are selected by absolute time and are half-open `[start, end)` relative to the first heartbeat, as already
+  in `CftFeatureExtraction` (not the `(start, end]` of the subphases above). Before, the `CFT` methods used
+  `.loc[start:end]` and `between_time`: a heartbeat exactly at `cft_start` was part of the baseline and the CFT
+  interval, a heartbeat exactly at `cft_start + cft_duration` was part of the CFT interval, and in recordings longer
+  than 24 h the same time of day on another day was selected, too. Numeric second indices failed in
+  `compute_cft_parameter`, `onset`, `peak_bradycardia`, `poly_fit`, and `cft_plot`.
+
+  Latencies (`onset_latency`, `peak_brady_latency`) and the time zero of the polynomial fit of the `CFT` methods are
+  now relative to `cft_start` instead of the first heartbeat of the CFT interval. A recording without onset gives NaN
+  onset features instead of an `IndexError`, `peak_brady_slope` is NaN for a latency of 0, `poly_fit` raises a
   `FeatureComputationError` for fewer than three distinct beat times, and the baseline is the mean of `heart_rate_bpm`
-  (not of the first column). `extract_cft_interval` returns the rows of the input. The `CFT` methods and
-  `CftFeatureExtraction` give identical features for the same data (`onset`/`peak_brady` are called
-  `onset_time`/`peak_brady_time` in the algorithm). Example data (`get_mist_hr_example()["MIST3"]`, `CFT()` with 60/120/60
-  s): no beat lies on a boundary, so baseline, mean and peak bradycardia, and the onset time are unchanged;
-  `onset_latency` changes from 7.305 s to 7.875 s, `peak_brady_latency` from 27.433 s to 28.003 s (the exposure starts
-  0.570 s before its first beat) and the dependent slopes and polynomial coefficients change slightly. `CftFeatureExtraction`
-  results are unchanged.
+  (not of the first column). `extract_cft_interval` returns the rows of the input. On `get_mist_hr_example()["MIST3"]`
+  with `CFT()` (60/120/60 s) no beat lies on a boundary: baseline (86.570 bpm), mean and peak bradycardia, and the
+  onset time are unchanged, `onset_latency` changes from 7.305 s to 7.875 s and `peak_brady_latency` from 27.433 s to
+  28.003 s (the exposure starts 0.570 s before its first beat), and the dependent slopes and polynomial coefficients
+  change slightly.
+
+  Missing times (`NaT`/`NaN` in `r_peak_time` or the time index) are no longer dropped silently or rejected, in both
+  APIs. No time is invented: a heartbeat without time lies between its nearest observed neighbours, which bounds the
+  intervals it can belong to. Features that depend on a heartbeat whose interval membership is unknown are NaN (e.g.,
+  a missing time between the baseline and exposure makes the baseline and all exposure features NaN, a missing time
+  after the last certain exposure beat makes mean, peak, and polynomial fit NaN but keeps the onset), all other
+  features and all other groups are unchanged. A missing time of the first heartbeat (the origin) makes all features
+  of that recording NaN. Before, `CftFeatureExtraction` excluded such beats from every interval without notice (e.g.,
+  a missing time inside the exposure changed the mean heart rate), and the `CFT` methods failed or selected by time of
+  day. `extract_cft_interval` and `cft_plot` raise a `ValueError` naming the affected positions. Results for data
+  without missing times are unchanged. Infinite and non-increasing observed times raise a `ValueError` in the `CFT`
+  methods. Missing heart rates keep their existing behavior (NaN values are ignored by baseline and exposure means, a
+  baseline of `[100, NaN]` is 100 bpm).
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
   `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
   also catch it.
