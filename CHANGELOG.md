@@ -479,6 +479,17 @@
   integer regression targets) is removed. If the param grid swaps the final step so that the best estimators of the
   outer folds are a mix of classifiers and regressors, a `ValueError` is raised instead of returning fewer
   confusion matrices than folds. Classification results are unchanged.
+- `biopsykit.classification`: `compute_additional_metrics` and
+  `SklearnPipelinePermuter.compute_additional_metrics` (and thus `SklearnPipelinePermuter.metric_summary(
+  additional_metrics=...)`) now share one metric lookup and one fold aggregation (#112). A metric is the name of a
+  public function of `sklearn.metrics` (e.g., `"log_loss"`, `"matthews_corrcoef"`) or that name without the suffix
+  `_score` (e.g., `"accuracy"`); an unknown name or a non-function member of `sklearn.metrics` raises a `ValueError`.
+  The existing output column names are kept: the function returns `mean_test_<sklearn name>`/`std_test_<sklearn name>`
+  (e.g., `mean_test_accuracy_score`), the permuter method strips a trailing `_score` (e.g., `mean_test_accuracy`).
+  Metrics without an `_score` equivalent (e.g., `log_loss`, `matthews_corrcoef`), which the permuter method rejected
+  before, now work there and are named like in the function. Values, `pos_label`/`zero_division` handling, fold
+  order and the mean/std over folds are unchanged. The function no longer emits a pandas `FutureWarning` from
+  `DataFrame.stack`.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
