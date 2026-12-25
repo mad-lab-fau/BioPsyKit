@@ -1,7 +1,5 @@
 """Module for computing Rest Periods from raw acceleration signals."""
 
-import datetime
-
 import numpy as np
 import pandas as pd
 
@@ -55,7 +53,13 @@ class RestPeriods:
         Returns
         -------
         :class:`~pandas.DataFrame`
-            dataframe with start, end, and total duration of each rest period detected by the algorithm
+            dataframe with start, end, and total duration of the major rest period detected by the algorithm. For a
+            datetime index, ``start`` and ``end`` are timestamps (start of the first and of the last 5 s window of the
+            rest period). For any other index they are minutes (rounded down) since the first sample, computed from
+            the sample positions and independent of the index labels. ``total_duration`` is the length of the
+            recording in hours. If no rest period can be determined (the recording is too short for a 5 minute angle
+            estimate, the angle is undefined, or no window is classified as rest), the dataframe has no row and the
+            same columns.
 
         """
         data = _as_acc_dataframe(data)
@@ -81,13 +85,18 @@ class RestPeriods:
         )
         df_angle = df_angle.rolling(60).median()  # rolling median, 60 * 5 seconds per sample = 5 minutes
 
+        angle_values = df_angle["angle"].dropna().to_numpy()
+        if len(angle_values) == 0:
+            # recording too short (or without defined angle) for any 5 minute angle estimate
+            return self._no_rest_period(data)
+
         minimum_rest_threshold = 0.0
         maximum_rest_threshold = 1000.0
 
         # calculate and apply threshold
         thresh = np.min(
             [
-                np.max([np.percentile(df_angle["angle"].dropna().values, 10) * 15.0, minimum_rest_threshold]),
+                np.max([np.percentile(angle_values, 10) * 15.0, minimum_rest_threshold]),
                 maximum_rest_threshold,
             ]
         )
@@ -118,28 +127,43 @@ class RestPeriods:
         # get longest block
         df_angle["block"] = (df_angle["angle"].diff().ne(0)).cumsum()
         group = df_angle[df_angle.angle == 0].groupby("block")
+        if group.ngroups == 0:
+            return self._no_rest_period(data)
         grp_max = group.get_group(group.size().idxmax())
 
-        total_duration = data.index[-1] - data.index[0]
-
-        return self._major_rest_period(data, total_duration, grp_max)
+        return self._major_rest_period(data, grp_max)
 
     def _resample_index(self, data: pd.DataFrame, window_s: int, overlap: float):
         window, step_overlap = sanitize_sliding_window_input(
             window_sec=window_s, sampling_rate=self.sampling_rate, overlap_percent=overlap
         )
-        # select labels by position: keeps the index type (integer, naive or timezone-aware datetime)
-        return data.index[_window_start_positions(len(data), window, step_overlap)]
-
-    def _major_rest_period(
-        self, data: pd.DataFrame, total_duration: datetime.timedelta | float, grp_max: pd.DataFrame
-    ) -> pd.DataFrame:
+        starts = _window_start_positions(len(data), window, step_overlap)
         if isinstance(data.index, pd.DatetimeIndex):
-            total_duration = total_duration.total_seconds() / 3600.0
+            # select labels by position: keeps the resolution and time zone of the index
+            return data.index[starts]
+        # other indexes: sample positions, independent of the labels (offset, gaps)
+        return pd.Index(starts)
+
+    def _no_rest_period(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Return the result schema without rows, used if no rest period can be determined."""
+        is_datetime = isinstance(data.index, pd.DatetimeIndex)
+        dtype = data.index.dtype if is_datetime else "int64"
+        return pd.DataFrame(
+            {
+                "start": pd.Series(dtype=dtype),
+                "end": pd.Series(dtype=dtype),
+                "total_duration": pd.Series(dtype="float64"),
+            }
+        )
+
+    def _major_rest_period(self, data: pd.DataFrame, grp_max: pd.DataFrame) -> pd.DataFrame:
+        if isinstance(data.index, pd.DatetimeIndex):
+            total_duration = (data.index[-1] - data.index[0]).total_seconds() / 3600.0
             start = grp_max.index[0]
             end = grp_max.index[-1]
         else:
-            total_duration = (total_duration / self.sampling_rate) / 3600.0
+            # positions (not labels): the first sample is position 0
+            total_duration = ((len(data) - 1) / self.sampling_rate) / 3600.0
             start = int(grp_max.index[0] / (self.sampling_rate * 60))
             end = int(grp_max.index[-1] / (self.sampling_rate * 60))
 
