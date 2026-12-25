@@ -173,9 +173,7 @@ def test_heart_rate_to_heartbeats_conversion():
 @pytest.mark.parametrize(
     ("data", "message"),
     [
-        (pd.DataFrame({"heart_rate_bpm": [60.0, 61.0]}, index=pd.to_datetime(["2026-01-01", "NaT"])), "missing"),
-        (pd.DataFrame({"heart_rate_bpm": [60.0, 61.0]}, index=[0.0, np.nan]), "finite"),
-        (pd.DataFrame({"heart_rate_bpm": [60.0, 61.0]}, index=[0.0, np.inf]), "finite"),
+        (pd.DataFrame({"heart_rate_bpm": [60.0, 61.0]}, index=[0.0, np.inf]), "infinite"),
         (pd.DataFrame({"heart_rate_bpm": [60.0, 61.0, 62.0]}, index=[0.0, 2.0, 1.0]), "strictly increasing"),
         (pd.DataFrame({"heart_rate_bpm": [60.0, 61.0]}, index=[1.0, 1.0]), "strictly increasing"),
         (pd.DataFrame({"heart_rate_bpm": [60.0, 61.0]}, index=["a", "b"]), "index of a heart rate series"),
@@ -206,6 +204,169 @@ def test_no_onset_gives_nan_onset_features_like_the_algorithm():
     assert result["peak_brady_bpm"] == pytest.approx(expected["peak_brady_bpm"])
 
 
+def _with_missing_time(position, rates=RATES):
+    heartbeats = _heartbeats(rates)
+    heartbeats.loc[position, "r_peak_time"] = pd.NaT
+    return heartbeats
+
+
+def _same_series(result, expected):
+    pd.testing.assert_series_equal(pd.Series(result), expected, check_names=False, check_dtype=False)
+
+
+def _algorithm(**kwargs):
+    parameters = {
+        "group_level": "recording",
+        "duration_baseline_sec": 2,
+        "duration_cft_sec": 4,
+        "error_handling": "raise",
+    }
+    return CftFeatureExtraction(**(parameters | kwargs))
+
+
+def test_missing_time_is_nan_only_for_affected_features_in_both_apis():
+    """Beats without time are bounded by their observed neighbours; no time is invented and no beat is dropped."""
+    clean = _algorithm_features(_heartbeats())
+    rates = [100.0, 110.0, 90.0, 80.0, 70.0, 60.0, 50.0, 40.0]
+
+    # 1 s beats: t = 1 s lies in (0, 2) s, i.e., certainly in the baseline [0, 2): baseline mean of 100 and 110
+    data = _with_missing_time(1, rates)
+    expected = _algorithm_features(data)
+    assert expected["baseline_hr"] == pytest.approx(105.0)
+    assert expected["mean_hr_bpm"] == pytest.approx(75.0)
+    assert expected["poly_fit_a0"] == pytest.approx(clean["poly_fit_a0"])
+    _same_series(_protocol().compute_cft_parameter(data, return_dict=True), expected)
+
+    # t = 3 s lies in (2, 4) s: certainly in the exposure. Its heart rate counts, the polynomial fit needs its time.
+    data = _with_missing_time(3)
+    expected = _algorithm_features(data)
+    for key in (
+        "baseline_hr",
+        "cft_start_idx",
+        "mean_hr_bpm",
+        "mean_brady_bpm",
+        "peak_brady_bpm",
+        "peak_brady_latency",
+    ):
+        assert expected[key] == clean[key], key
+    assert expected["onset_latency"] == clean["onset_latency"]
+    assert expected[["poly_fit_a0", "poly_fit_a1", "poly_fit_a2"]].isna().all()
+    _same_series(_protocol().compute_cft_parameter(data, return_dict=True), expected)
+
+    # the onset beat itself has no time: its time, latency and slope are unknown, its heart rate and position are not
+    data = _with_missing_time(4)
+    expected = _algorithm_features(data)
+    assert pd.isna(expected["onset"])
+    assert np.isnan(expected["onset_latency"])
+    assert np.isnan(expected["onset_slope"])
+    assert expected["onset_hr"] == pytest.approx(70.0)
+    assert expected["onset_idx"] == clean["onset_idx"]
+    assert expected["peak_brady_latency"] == clean["peak_brady_latency"]
+    _same_series(_protocol().compute_cft_parameter(data, return_dict=True), expected)
+
+
+def test_missing_time_at_a_phase_border_makes_dependent_features_nan():
+    clean = _algorithm_features(_heartbeats())
+    protocol = _protocol()
+
+    # t in (1, 3) s may belong to the baseline or to the exposure: baseline and all exposure features are NaN
+    data = _with_missing_time(2)
+    expected = _algorithm_features(data)
+    assert expected.isna().all()
+    assert np.isnan(protocol.baseline_hr(data))
+    _same_series(protocol.compute_cft_parameter(data, return_dict=True), expected)
+
+    # t in (5, 7) s may still belong to the exposure [2, 6): baseline and onset (from the certain beats) are unchanged,
+    # features that need all exposure beats are NaN
+    data = _with_missing_time(6)
+    expected = _algorithm_features(data)
+    for key in ("baseline_hr", "cft_start_idx", "onset_latency", "onset_hr", "onset_idx"):
+        assert expected[key] == clean[key], key
+    nan_keys = [k for k in expected.index if k.startswith(("peak_brady", "mean_", "poly_fit"))]
+    assert expected[nan_keys].isna().all()
+    _same_series(protocol.compute_cft_parameter(data, return_dict=True), expected)
+    assert protocol.onset(data)["onset_latency"] == clean["onset_latency"]
+    assert np.isnan(protocol.mean_bradycardia(data)["mean_hr_bpm"])
+    assert protocol.baseline_hr(data) == pytest.approx(100.0)
+
+    # the last beat without time is after the observed 6 s and certainly outside the exposure: nothing changes
+    data = _with_missing_time(7)
+    pd.testing.assert_series_equal(_algorithm_features(data), clean)
+    _same_series(protocol.compute_cft_parameter(data, return_dict=True), clean)
+
+
+def test_missing_time_origin_and_groups_are_independent():
+    clean = _heartbeats().assign(recording="clean")
+    no_origin = _with_missing_time(0).assign(recording="no_origin")
+    out = _algorithm().extract(pd.concat([clean, no_origin])).output_
+
+    assert out.loc["no_origin"].isna().all()
+    alone = _algorithm().extract(clean).output_
+    pd.testing.assert_frame_equal(out.loc[["clean"]], alone, check_dtype=False)
+
+    protocol = _protocol()
+    result = protocol.compute_cft_parameter(_with_missing_time(0), return_dict=True)
+    assert all(pd.isna(v) for v in result.values())
+    assert np.isnan(protocol.baseline_hr(_with_missing_time(0)))
+    with pytest.raises(ValueError, match="position 0"):
+        protocol.extract_cft_interval(_with_missing_time(0))
+
+
+def test_missing_time_in_numeric_seconds_index():
+    protocol = _protocol()
+    index = pd.Index(np.arange(8.0), name="time")
+    numeric = pd.DataFrame({"heart_rate_bpm": RATES}, index=index)
+
+    interior = numeric.copy()
+    interior.index = index.where(index != 3.0, np.nan)
+    result = protocol.compute_cft_parameter(interior, return_dict=True)
+    assert result["mean_hr_bpm"] == pytest.approx(75.0)
+    assert result["baseline_hr"] == pytest.approx(100.0)
+    assert np.isnan(result["poly_fit_a0"])
+    assert len(protocol.extract_cft_interval(interior)) == 4
+
+    trailing = numeric.copy()
+    trailing.index = index.where(index != 6.0, np.nan)
+    result = protocol.compute_cft_parameter(trailing, return_dict=True)
+    assert result["baseline_hr"] == pytest.approx(100.0)
+    assert result["onset"] == pytest.approx(4.0)
+    assert np.isnan(result["mean_hr_bpm"])
+    with pytest.raises(ValueError, match=r"positions \[6\]"):
+        protocol.extract_cft_interval(trailing)
+
+
+def test_missing_time_with_recovery_uses_the_extended_interval_for_the_polynomial_only():
+    # beat 6 (t in (5, 7)) may be in the exposure [2, 6), but is certainly in exposure + recovery [2, 8)
+    data = _with_missing_time(6).assign(recording="a")
+    out = _algorithm(duration_recovery_sec=2).extract(data).output_.iloc[0]
+    assert np.isnan(out["mean_hr_bpm"])
+    assert out[["poly_fit_a0", "poly_fit_a1", "poly_fit_a2"]].isna().all()  # the beat's time is unknown
+    assert out["baseline_hr"] == pytest.approx(100.0)
+
+    # t in (6, 8) with the same recovery: may be in recovery -> unknown; t after the observed 7 s is outside
+    out = _algorithm(duration_recovery_sec=1).extract(_with_missing_time(7).assign(recording="a")).output_.iloc[0]
+    assert out["mean_hr_bpm"] == pytest.approx(75.0)
+    assert out[["poly_fit_a0", "poly_fit_a1", "poly_fit_a2"]].isna().all()
+
+
+def test_missing_heart_rates_keep_the_existing_skipna_behavior():
+    """Pre-existing: NaN heart rates are ignored by the baseline mean (not changed here)."""
+    data = _heartbeats([100.0, np.nan, 90.0, 80.0, 70.0, 60.0, 50.0, 40.0])
+    assert _protocol().baseline_hr(data) == pytest.approx(100.0)
+    assert _algorithm_features(data)["baseline_hr"] == pytest.approx(100.0)
+
+
+def test_cft_plot_with_missing_time_raises_and_without_onset_draws():
+    with pytest.raises(ValueError, match=r"Cannot plot heartbeats without time.*\[3\]"):
+        _protocol().cft_plot(_with_missing_time(3))
+
+    no_onset = _heartbeats([100.0, 100.0, 120.0, 110.0, 130.0, 120.0, 100.0, 100.0])
+    fig, ax = _protocol().cft_plot(no_onset)
+    assert ax.lines
+    assert not any("Onset" in text.get_text() for text in ax.texts)
+    plt.close(fig)
+
+
 def test_zero_baseline_warns_and_uses_first_beat():
     cft = CFT(structure={"Baseline": 0, "CFT": 4})
     with pytest.warns(UserWarning, match="Baseline is 0"):
@@ -223,6 +384,11 @@ def test_compute_cft_parameter_on_example_data_matches_algorithm():
     expected = algorithm.extract(heart_rate_to_heartbeats(hr).assign(recording="a")).output_.iloc[0]
     expected = expected.rename(index=ALG_KEYS)
     pd.testing.assert_series_equal(result, expected, check_names=False, check_dtype=False)
+    # pinned values (the latency origin is the configured cft_start, 0.570 s before the first exposure beat)
+    assert result["baseline_hr"] == pytest.approx(86.570390, abs=1e-6)
+    assert result["onset_latency"] == pytest.approx(7.875, abs=1e-9)
+    assert result["peak_brady_latency"] == pytest.approx(28.003, abs=1e-9)
+    assert result["mean_hr_bpm"] == pytest.approx(82.250040, abs=1e-6)
 
 
 @pytest.mark.parametrize("plot_datetime_index", [False, True])
