@@ -4,6 +4,11 @@
 
 ### New Features
 
+- `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
+  saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
+  excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
+  "0" and "S0" when present.
+
 - `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
   keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
   (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
@@ -36,6 +41,9 @@
   without sample labels. The default (`None`) skips the check (#111).
 
 ### Breaking changes
+
+- `biopsykit.saliva`: Initial value, maximum increase, standard features (argmax) and mean/SE now use
+  the same default sample ordering as AUC and slope. This can change results for previously misordered samples.
 
 - `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
   `include_outer_fold`. With the default `None`, the index level `outer_fold` (position of the split in

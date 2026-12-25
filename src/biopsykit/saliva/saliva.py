@@ -9,11 +9,14 @@ import scipy.stats as ss
 
 from biopsykit.saliva.utils import (
     _check_sample_times,
+    _drop_samples,
     _get_group_cols,
     _get_saliva_idx_labels,
     _get_sample_times,
     _prepare_sample_order,
-    _remove_s0,
+    _samples_to_remove,
+    _sort_by_sample_order,
+    _sort_samples_within_participants,
     _unstack_samples,
 )
 from biopsykit.utils.dtypes import (
@@ -37,7 +40,10 @@ _trapezoid = getattr(np, "trapezoid", None) or np.trapz
 def max_value(
     data: SalivaRawDataFrame,
     saliva_type: str | Sequence[str] | None = "cortisol",
-    remove_s0: bool | None = False,
+    remove_s0: bool | None = None,
+    *,
+    order: str | Sequence | None = None,
+    remove_first: bool = False,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     """Compute maximum value.
 
@@ -51,7 +57,12 @@ def max_value(
     saliva_type : str or list of str
         saliva type or list of saliva types to compute features on
     remove_s0 : bool, optional
-        whether to remove the first saliva sample for computing maximum or not. Default: ``False``
+        Deprecated. Remove samples labeled 0, "0", or "S0".
+    remove_first : bool, optional
+        Remove the first sample in sample order. Default: False.
+
+    order : str or list-like, optional
+        Sample order as in :func:`auc`.
 
     Returns
     -------
@@ -66,6 +77,7 @@ def max_value(
     """
     # check input
     is_saliva_raw_dataframe(data, saliva_type)
+    data, order = _prepare_sample_order(data, order)
 
     if isinstance(saliva_type, list):
         dict_result = {}
@@ -75,18 +87,16 @@ def max_value(
                 saliva_col = [*saliva_col, "time"]
             dict_result[saliva] = max_value(
                 data[saliva_col],
+                order=order,
                 saliva_type=saliva,
                 remove_s0=remove_s0,
+                remove_first=remove_first,
             )
         return dict_result
 
-    if remove_s0:
-        # We have a S0 sample => drop it
-        data = data.drop(0, level="sample", errors="ignore")
-        data = data.drop("0", level="sample", errors="ignore")
-        data = data.drop("S0", level="sample", errors="ignore")
+    data = _drop_samples(data, _samples_to_remove(order, remove_first, remove_s0))
 
-    data = data[[saliva_type]].unstack(level="sample")
+    data = _unstack_samples(data[saliva_type], order)
 
     max_val = data.max(axis=1)
 
@@ -105,7 +115,10 @@ def max_value(
 def initial_value(
     data: SalivaRawDataFrame,
     saliva_type: str | Sequence[str] | None = "cortisol",
-    remove_s0: bool | None = False,
+    remove_s0: bool | None = None,
+    *,
+    order: str | Sequence | None = None,
+    remove_first: bool = False,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     """Compute initial saliva sample.
 
@@ -119,7 +132,12 @@ def initial_value(
     saliva_type : str or list of str
         saliva type or list of saliva types to compute features on
     remove_s0 : bool, optional
-        whether to remove the first saliva sample for computing initial value or not. Default: ``False``
+        Deprecated. Remove samples labeled 0, "0", or "S0".
+    remove_first : bool, optional
+        Remove the first sample in sample order. Default: False.
+
+    order : str or list-like, optional
+        Sample order as in :func:`auc`.
 
     Returns
     -------
@@ -134,6 +152,7 @@ def initial_value(
     """
     # check input
     is_saliva_raw_dataframe(data, saliva_type)
+    data, order = _prepare_sample_order(data, order)
 
     if isinstance(saliva_type, list):
         dict_result = {}
@@ -143,16 +162,16 @@ def initial_value(
                 saliva_col = [*saliva_col, "time"]
             dict_result[saliva] = initial_value(
                 data[saliva_col],
+                order=order,
                 saliva_type=saliva,
                 remove_s0=remove_s0,
+                remove_first=remove_first,
             )
         return dict_result
 
-    if remove_s0:
-        # We have a S0 sample => drop it
-        data = _remove_s0(data)
+    data = _drop_samples(data, _samples_to_remove(order, remove_first, remove_s0))
 
-    data = data[[saliva_type]].unstack(level="sample")
+    data = _unstack_samples(data[saliva_type], order)
 
     ini_val = data.iloc[:, 0]
 
@@ -171,8 +190,11 @@ def initial_value(
 def max_increase(
     data: SalivaRawDataFrame,
     saliva_type: str | Sequence[str] | None = "cortisol",
-    remove_s0: bool | None = False,
+    remove_s0: bool | None = None,
     percent: bool | None = False,
+    *,
+    order: str | Sequence | None = None,
+    remove_first: bool = False,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     """Compute maximum increase between first saliva sample and all others.
 
@@ -195,9 +217,14 @@ def max_increase(
     saliva_type : str or list of str
         saliva type or list of saliva types to compute features on
     remove_s0 : bool, optional
-        whether to exclude the first saliva sample from computing `max_inc` or not. Default: ``False``
+        Deprecated. Remove samples labeled 0, "0", or "S0".
+    remove_first : bool, optional
+        Remove the first sample in sample order. Default: False.
     percent : bool, optional
         whether to compute ``max_inc`` in percent (i.e., relative increase) or not. Default: ``False``
+
+    order : str or list-like, optional
+        Sample order as in :func:`auc`.
 
     Returns
     -------
@@ -212,6 +239,7 @@ def max_increase(
     """
     # check input
     is_saliva_raw_dataframe(data, saliva_type)
+    data, order = _prepare_sample_order(data, order)
 
     if isinstance(saliva_type, list):
         dict_result = {}
@@ -221,17 +249,17 @@ def max_increase(
                 saliva_col = [*saliva_col, "time"]
             dict_result[saliva] = max_increase(
                 data[saliva_col],
+                order=order,
                 saliva_type=saliva,
                 remove_s0=remove_s0,
+                remove_first=remove_first,
                 percent=percent,
             )
         return dict_result
 
-    if remove_s0:
-        # We have a S0 sample => drop it
-        data = _remove_s0(data)
+    data = _drop_samples(data, _samples_to_remove(order, remove_first, remove_s0))
 
-    data = data[[saliva_type]].unstack(level="sample")
+    data = _unstack_samples(data[saliva_type], order)
 
     max_inc = data.iloc[:, 1:].max(axis=1) - data.iloc[:, 0]
     if percent:
@@ -252,11 +280,12 @@ def max_increase(
 def auc(
     data: SalivaRawDataFrame,
     saliva_type: str | Sequence[str] | None = "cortisol",
-    remove_s0: bool | None = False,
+    remove_s0: bool | None = None,
     compute_auc_post: bool | None = False,
     sample_times: np.ndarray | Sequence[int] | pd.Series | pd.DataFrame | None = None,
     *,
     order: str | Sequence | None = None,
+    remove_first: bool = False,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     r"""Compute area-under-the-curve (AUC) for saliva samples.
 
@@ -305,7 +334,9 @@ def auc(
     saliva_type : str or list of str
         saliva type or list of saliva types to compute features on
     remove_s0 : bool, optional
-        whether to exclude the first saliva sample from computing ``auc`` or not. Default: ``False``
+        Deprecated. Remove samples labeled 0, "0", or "S0".
+    remove_first : bool, optional
+        Remove the first sample in sample order. Default: False.
     compute_auc_post : bool, optional
         whether to additionally compute :math:`AUC_I` only for saliva samples *post* stressor.
         Saliva samples *post* stressor are defined as all samples with non-negative ``sample_times``.
@@ -382,18 +413,18 @@ def auc(
                 data[saliva_col],
                 saliva_type=saliva,
                 remove_s0=remove_s0,
+                remove_first=remove_first,
                 compute_auc_post=compute_auc_post,
                 sample_times=sample_times,
                 order=order,
             )
         return dict_result
 
-    sample_times = _get_sample_times(data, saliva_type, sample_times, remove_s0, order=order)
+    remove = _samples_to_remove(order, remove_first, remove_s0)
+    sample_times = _get_sample_times(data, saliva_type, sample_times, remove, order=order)
     _check_sample_times(sample_times)
 
-    if remove_s0:
-        # We have a S0 sample => drop it
-        data = _remove_s0(data)
+    data = _drop_samples(data, remove)
 
     # one row per participant, one column per sample (in sample order, matching ``sample_times``)
     data = _unstack_samples(data[saliva_type], order)
@@ -572,6 +603,8 @@ def standard_features(
     saliva_type: str | Sequence[str] | None = "cortisol",
     group_cols: str | Sequence[str] | None = None,
     keep_index: bool | None = True,
+    *,
+    order: str | Sequence | None = None,
 ) -> SalivaFeatureDataFrame | dict[str, SalivaFeatureDataFrame]:
     """Compute a set of `standard features` on saliva data.
 
@@ -606,6 +639,9 @@ def standard_features(
         Keeping the old index is e.g. useful if the dataframe has a multiindex with several levels, but grouping is
         only performed on a subset of these levels. Default: ``True``
 
+    order : str or list-like, optional
+        Sample order as in :func:`auc`.
+
     Returns
     -------
     :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame` or dict of such
@@ -621,36 +657,31 @@ def standard_features(
     """
     # check input
     is_saliva_raw_dataframe(data, saliva_type)
+    data, order = _prepare_sample_order(data, order)
 
     if isinstance(saliva_type, list):
         dict_result = {}
         for saliva in saliva_type:
-            saliva_col = [saliva]
-            if "time" in data:
-                saliva_col = [*saliva_col, "time"]
             dict_result[saliva] = standard_features(
-                data[saliva_col], saliva_type=saliva, group_cols=group_cols, keep_index=keep_index
+                data, saliva_type=saliva, group_cols=group_cols, keep_index=keep_index, order=order
             )
         return dict_result
 
     group_cols = _get_group_cols(data, group_cols, "sample", "standard_features")
 
-    out = (
-        data[[saliva_type]]
-        .groupby(group_cols)
-        .agg(
-            [
-                np.argmax,
-                "mean",
-                "std",
-                ss.skew,
-                ss.kurtosis,
-            ],
-        )
+    data = _sort_samples_within_participants(data, order)
+    out = data.groupby(group_cols)[[saliva_type]].agg(
+        [
+            np.argmax,
+            "mean",
+            "std",
+            ss.skew,
+            ss.kurtosis,
+        ],
     )
     if keep_index:
         try:
-            out = _restore_index(out, data.unstack(level="sample").index, group_cols)
+            out = _restore_index(out, data, group_cols)
         except ValueError as e:
             raise DataFrameTransformationError(
                 "DataFrame transformation failed: Unable to keep old dataframe index because index does not match with "
@@ -671,7 +702,7 @@ def standard_features(
     return _SalivaFeatureDataFrame(out)
 
 
-def _restore_index(out: pd.DataFrame, index: pd.Index, group_cols: Sequence[str]) -> pd.DataFrame:
+def _restore_index(out: pd.DataFrame, data: pd.DataFrame, group_cols: Sequence[str]) -> pd.DataFrame:
     """Assign ``index`` to the aggregated ``out`` by matching the grouping keys, not the row positions.
 
     Raises
@@ -681,11 +712,17 @@ def _restore_index(out: pd.DataFrame, index: pd.Index, group_cols: Sequence[str]
 
     """
     group_cols = list(group_cols)
-    if not set(group_cols).issubset(index.names):
-        # no key to align on: fall back to the row order, which requires equal lengths
-        out.index = index
-        return out
-    keys = index.to_frame(index=False)[group_cols]
+    index = data.unstack(level="sample").index
+    if set(group_cols).issubset(index.names):
+        keys = index.to_frame(index=False)[group_cols]
+    else:
+        frame = data.reset_index()
+        participants = list(index.names)
+        mapping = frame[list(dict.fromkeys([*participants, *group_cols]))].drop_duplicates()
+        mapping = mapping.set_index(participants)
+        if not mapping.index.is_unique:
+            raise ValueError("grouping keys vary within a participant")
+        keys = mapping.reindex(index).reset_index()[group_cols]
     key_index = pd.MultiIndex.from_frame(keys) if len(group_cols) > 1 else pd.Index(keys[group_cols[0]])
     if not key_index.is_unique or len(key_index) != len(out) or not key_index.isin(out.index).all():
         raise ValueError("grouping keys do not map one-to-one to the original index")
@@ -698,7 +735,10 @@ def mean_se(
     data: SalivaRawDataFrame,
     saliva_type: str | Sequence[str] | None = "cortisol",
     group_cols: str | list[str] | None = None,
-    remove_s0: bool | None = False,
+    remove_s0: bool | None = None,
+    *,
+    order: str | Sequence | None = None,
+    remove_first: bool = False,
 ) -> SalivaMeanSeDataFrame | dict[str, SalivaMeanSeDataFrame]:
     """Compute mean and standard error per saliva sample.
 
@@ -713,7 +753,12 @@ def mean_se(
         data will be grouped on by all columns except the `sample` column. Usually, data wants to be grouped by
         `subject` (followed by `condition`, `day`, `night`, etc., if applicable).
     remove_s0 : bool, optional
-        whether to exclude the first saliva sample from computing mean and standard error or not. Default: ``False``
+        Deprecated. Remove samples labeled 0, "0", or "S0".
+    remove_first : bool, optional
+        Remove the first sample in sample order. Default: False.
+
+    order : str or list-like, optional
+        Sample order as in :func:`auc`.
 
     Returns
     -------
@@ -729,6 +774,7 @@ def mean_se(
     """
     # check input
     is_saliva_raw_dataframe(data, saliva_type)
+    data, order = _prepare_sample_order(data, order)
 
     if isinstance(saliva_type, list):
         dict_result = {}
@@ -742,13 +788,16 @@ def mean_se(
                 biomarker_cols = ["time", *biomarker_cols]
             biomarker_cols = list(dict.fromkeys([*group_data_cols, *biomarker_cols]))
             dict_result[biomarker] = mean_se(
-                data[biomarker_cols], saliva_type=biomarker, group_cols=group_cols, remove_s0=remove_s0
+                data[biomarker_cols],
+                saliva_type=biomarker,
+                group_cols=group_cols,
+                remove_s0=remove_s0,
+                remove_first=remove_first,
+                order=order,
             )
         return dict_result
 
-    if remove_s0:
-        # We have a S0 sample => drop it
-        data = _remove_s0(data)
+    data = _drop_samples(data, _samples_to_remove(order, remove_first, remove_s0))
 
     group_cols = _get_group_cols(data, group_cols, "subject", "mean_se")
     _mean_se_assert_group_cols(data, group_cols)
@@ -761,7 +810,7 @@ def mean_se(
     data_mean_se = data.groupby(group_cols).agg(["mean", se])[saliva_type]
     is_saliva_mean_se_dataframe(data_mean_se)
 
-    return _SalivaMeanSeDataFrame(data_mean_se)
+    return _SalivaMeanSeDataFrame(_sort_by_sample_order(data_mean_se, order))
 
 
 def _mean_se_assert_group_cols(data: pd.DataFrame, group_cols: Sequence[str]):

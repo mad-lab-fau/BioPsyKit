@@ -399,3 +399,80 @@ class TestOrder:
         default = [str(i) for i in range(7)]
         pd.testing.assert_frame_equal(auc(data, order=default), auc(data))
         pd.testing.assert_frame_equal(auc(data, order="time"), auc(data))
+
+
+def test_order_across_features_and_remove_first():
+    from biopsykit import saliva
+
+    data = pre_post_data().sort_index()
+    order = ["pre", "post", "followup"]
+    assert saliva.initial_value(data, order=order).iloc[0, 0] == 1
+    assert saliva.initial_value(data, order="time", remove_first=True).iloc[0, 0] == 4
+    assert saliva.max_increase(data, order=order, remove_first=True).iloc[0, 0] == 5
+    assert saliva.max_value(data, order=order[::-1], remove_first=True).iloc[0, 0] == 4
+    assert saliva.standard_features(data, order=order).iloc[0, 0] == 2
+    assert list(saliva.mean_se(data, order=order).index.get_level_values("sample")) == order
+    np.testing.assert_array_equal(auc(data, order=order, remove_first=True).iloc[0], [195, 75])
+    with pytest.warns(FutureWarning, match="remove_first"):
+        np.testing.assert_array_equal(auc(data, order=order, remove_s0=True).iloc[0], [270, 210])
+    with pytest.raises(ValueError, match="must not both"):
+        auc(data, order=order, remove_s0=True, remove_first=True)
+
+
+def test_standard_features_group_by_column():
+    from biopsykit import saliva
+
+    data = pre_post_data()
+    data["condition"] = ["b"] * 3 + ["a"] * 3
+    data.loc["s1", "cortisol"] *= 3
+    data["amylase"] = data["cortisol"] * 2
+    result = saliva.standard_features(data, ["cortisol", "amylase"], group_cols=["condition"], order="time")
+    for analyte in result:
+        expected = saliva.standard_features(data, analyte, order="time")
+        pd.testing.assert_frame_equal(result[analyte], expected)
+
+
+def test_saliva_plot_order_with_shuffled_rows():
+    import matplotlib.pyplot as plt
+    from biopsykit.protocols.plotting import saliva_plot
+
+    data = pre_post_data().sample(frac=1, random_state=10)
+    fig, ax = saliva_plot(data, "cortisol", order="time", remove_first=True, sample_times=[0, 30, 60])
+    try:
+        np.testing.assert_array_equal(ax.lines[0].get_xdata(), [30, 60])
+        np.testing.assert_array_equal(ax.lines[0].get_ydata(), [4, 9])
+    finally:
+        plt.close(fig)
+
+
+def test_protocol_and_aggregated_saliva_order():
+    import matplotlib.pyplot as plt
+    from biopsykit import saliva
+    from biopsykit.protocols import BaseProtocol
+    from biopsykit.protocols.plotting import saliva_plot
+
+    data = pre_post_data().sort_index()
+    order = ["pre", "post", "followup"]
+    protocol = BaseProtocol("Example")
+    protocol.add_saliva_data(data, "cortisol", order=order, sample_times_absolute=True)
+    fig, ax = protocol.saliva_plot()
+    try:
+        np.testing.assert_array_equal(ax.lines[0].get_xdata(), [0, 30, 60])
+        np.testing.assert_array_equal(ax.lines[0].get_ydata(), [1, 4, 9])
+    finally:
+        plt.close(fig)
+    aggregated = saliva.mean_se(data.drop(columns="time"), order=order)
+    fig, ax = saliva_plot(aggregated, "cortisol", order=order)
+    try:
+        np.testing.assert_array_equal(ax.lines[0].get_ydata(), [1, 4, 9])
+    finally:
+        plt.close(fig)
+
+
+def test_datetime_sample_order():
+    from biopsykit.saliva.utils import sample_times_datetime_to_minute
+
+    data = pre_post_data().sort_index()
+    times = pd.to_timedelta(data["time"], unit="min")
+    result = sample_times_datetime_to_minute(times, order=["pre", "post", "followup"])
+    np.testing.assert_array_equal(result.loc[data.index], data["time"])

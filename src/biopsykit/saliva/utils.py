@@ -1,6 +1,7 @@
 """Utility functions for working with saliva dataframes."""
 
 import re
+import warnings
 from collections.abc import Sequence
 from datetime import datetime, time
 
@@ -204,7 +205,9 @@ def _sample_times_datetime_to_minute_apply(
     return sample_times.astype(str).apply(pd.to_datetime)
 
 
-def sample_times_datetime_to_minute(sample_times: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
+def sample_times_datetime_to_minute(
+    sample_times: pd.Series | pd.DataFrame, *, order: str | Sequence | None = None
+) -> pd.Series | pd.DataFrame:
     """Convert sample times from datetime or timedelta objects into minutes.
 
     In order to compute certain saliva features (such as :func:`~biopsykit.saliva.auc` or
@@ -220,6 +223,8 @@ def sample_times_datetime_to_minute(sample_times: pd.Series | pd.DataFrame) -> p
         If ``sample_times`` is a DataFrame, it is assumed to be in wide-format already.
         If values in ``sample_times`` are ``str``, they are assumed to be strings with time information only
         (**not** including date), e.g., "09:00", "09:15", ...
+    order : str or list-like, optional
+        Sample order as in :func:`~biopsykit.saliva.auc`. For wide input, use sample labels.
 
     Returns
     -------
@@ -248,7 +253,21 @@ def sample_times_datetime_to_minute(sample_times: pd.Series | pd.DataFrame) -> p
         _assert_has_index_levels(sample_times, index_levels=["sample"], match_atleast=True)
         # unstack the multi-index dataframe in the 'samples' level so that time differences can be computed in minutes.
         # Then stack it back together
-        sample_times = sample_times.unstack(level="sample")
+        frame, labels = _prepare_sample_order(sample_times.to_frame("time"), order)
+        sample_times = _unstack_samples(frame["time"], labels)
+    else:
+        labels = sample_times.columns
+        if order is None or (isinstance(order, str) and order == "sample"):
+            labels = labels.sort_values()
+            labels = labels[_sample_order(labels)]
+        elif isinstance(order, str):
+            raise ValueError("For wide sample times, order must be a sequence of sample labels.")
+        else:
+            requested = pd.Index(list(order))
+            if not requested.is_unique or not labels.isin(requested).all():
+                raise ValueError("order must include every sample label exactly once.")
+            labels = requested[requested.isin(labels)]
+        sample_times = sample_times.loc[:, labels]
 
     sample_times = _sample_times_datetime_to_minute_apply(sample_times)
 
@@ -266,24 +285,59 @@ def _get_sample_times_str(sample_times: pd.Series | pd.DataFrame) -> pd.Series |
     return pd.to_timedelta(sample_times)
 
 
-def _remove_s0(data: SalivaRawDataFrame) -> SalivaRawDataFrame:
-    """Remove first saliva sample.
+_S0_LABELS = (0, "0", "S0")
+"""Sample labels removed by the deprecated ``remove_s0`` parameter."""
+
+_REMOVE_S0_DEPRECATION = (
+    "`remove_s0` is deprecated and will be removed in a future version; use `remove_first` instead. "
+    "Note that `remove_s0=True` removes the sample labeled 'S0', '0', or 0 (and nothing if there is no such sample), "
+    "whereas `remove_first=True` always removes the first sample in sample order (see `order`)."
+)
+
+
+def _samples_to_remove(
+    order: pd.Index, remove_first: bool | None = False, remove_s0: bool | None = None, stacklevel: int = 3
+) -> pd.Index:
+    """Return the sample labels that are removed by ``remove_first`` or the deprecated ``remove_s0``.
 
     Parameters
     ----------
-    data : :class:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
-        saliva data in `SalivaRawDataFrame` format
+    order : :class:`~pandas.Index`
+        sample labels in sample order (see :func:`_resolve_sample_order`)
+    remove_first : bool, optional
+        ``True`` to remove the first sample in sample order
+    remove_s0 : bool, optional
+        deprecated: ``True`` to remove the sample labeled ``S0``, ``"0"``, or ``0`` (if present). ``None`` if not given.
+    stacklevel : int, optional
+        stack level of the deprecation warning
 
     Returns
     -------
-    :class:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
-        saliva data in `SalivaRawDataFrame` format without the first saliva sample
+    :class:`~pandas.Index`
+        sample labels to remove (possibly empty)
+
+    Raises
+    ------
+    ValueError
+        if both ``remove_first`` and ``remove_s0`` are ``True``
 
     """
-    data = data.drop(0, level="sample", errors="ignore")
-    data = data.drop("0", level="sample", errors="ignore")
-    data = data.drop("S0", level="sample", errors="ignore")
-    return _SalivaRawDataFrame(data)
+    if remove_s0 is not None:
+        if remove_s0 and remove_first:
+            raise ValueError("'remove_s0' and 'remove_first' must not both be True. Use only 'remove_first'.")
+        warnings.warn(_REMOVE_S0_DEPRECATION, FutureWarning, stacklevel=stacklevel)
+    if remove_first:
+        return order[:1]
+    if remove_s0:
+        return order[order.isin(_S0_LABELS)]
+    return order[:0]
+
+
+def _drop_samples(data: SalivaRawDataFrame, labels: pd.Index | None) -> SalivaRawDataFrame:
+    """Drop the saliva samples with the given labels (e.g., from :func:`_samples_to_remove`) from ``data``."""
+    if labels is None or len(labels) == 0:
+        return data
+    return _SalivaRawDataFrame(data.drop(list(labels), level="sample"))
 
 
 def _check_sample_times(sample_times: npt.NDArray) -> None:
@@ -377,7 +431,7 @@ def _resolve_sample_order(data: pd.DataFrame, order: str | Sequence | None = Non
     """
     _assert_unique_sample_index(data)
     # sample labels in the (sorted) order in which pandas unstacks them
-    labels = pd.Series(np.zeros(len(data)), index=data.index).unstack(level="sample").columns
+    labels = data.index.get_level_values("sample").unique().sort_values()
     if order is None:
         return labels[_sample_order(labels)]
     if isinstance(order, str):
@@ -431,7 +485,8 @@ def _sample_order_from_values(data: pd.DataFrame, name: str, labels: pd.Index) -
         raise ValueError(f"'order' must name an index level or a column of 'data', but '{name}' is {where}.")
     values = data.index.get_level_values(name) if in_index else data[name].to_numpy()
     # one row per participant, one column per sample
-    wide = pd.Series(values, index=data.index).unstack(level="sample").reindex(columns=labels)
+    series = pd.Series(values, index=data.index)
+    wide = (series.to_frame().T if data.index.nlevels == 1 else series.unstack(level="sample")).reindex(columns=labels)
     undefined = wide.columns[wide.isna().all()]
     if len(undefined) > 0:
         raise ValueError(f"'order' ('{name}') has no values for the samples {list(undefined)} of 'data'.")
@@ -472,6 +527,52 @@ def _unstack_samples(data: pd.Series, order: pd.Index | None = None) -> pd.DataF
     return wide.loc[:, order[order.isin(wide.columns)]]
 
 
+def _sort_by_sample_order(data: pd.DataFrame, order: pd.Index) -> pd.DataFrame:
+    """Sort rows by all index levels (like a pandas ``groupby``), with the `sample` level in sample order.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        dataframe with a `sample` index level, e.g., the output of :func:`~biopsykit.saliva.mean_se`
+    order : :class:`~pandas.Index`
+        sample labels in sample order (see :func:`_resolve_sample_order`)
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        sorted dataframe
+
+    """
+    keys = [
+        order.get_indexer(data.index.get_level_values(name))
+        if name == "sample"
+        else pd.factorize(data.index.get_level_values(name), sort=True)[0]
+        for name in data.index.names
+    ]
+    return data.iloc[np.lexsort(keys[::-1])]
+
+
+def _sort_samples_within_participants(data: pd.DataFrame, order: pd.Index) -> pd.DataFrame:
+    """Sort the rows of each participant into sample order; participants keep the order of their first row.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        saliva data in `SalivaRawDataFrame` format
+    order : :class:`~pandas.Index`
+        sample labels in sample order (see :func:`_resolve_sample_order`)
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        sorted saliva data
+
+    """
+    participants = pd.factorize(data.index.droplevel("sample"))[0]
+    ranks = order.get_indexer(data.index.get_level_values("sample"))
+    return data.iloc[np.lexsort((ranks, participants))]
+
+
 def _assert_unique_sample_index(data: pd.DataFrame) -> None:
     """Raise a ``ValueError`` if a saliva sample occurs more than once in the index of ``data``."""
     duplicates = data.index[data.index.duplicated()].unique()
@@ -483,13 +584,14 @@ def _get_sample_times(
     data: pd.DataFrame,
     saliva_type: str,
     sample_times: npt.NDArray | Sequence[int] | pd.Series | pd.DataFrame | None = None,
-    remove_s0: bool | None = False,
+    remove: pd.Index | None = None,
     order: pd.Index | None = None,
 ) -> npt.NDArray:
     """Get saliva sample times aligned to the saliva samples in ``data``.
 
     The sample times are matched to the wide-format saliva data, i.e., to
-    ``_unstack_samples(data[saliva_type], order)`` (after removing the first sample if ``remove_s0`` is ``True``):
+    ``_unstack_samples(data[saliva_type], order)`` (after removing the samples ``remove``, see
+    :func:`_samples_to_remove`):
 
     * ``None``: the `time` column of ``data`` (aligned by participant and sample label).
     * :class:`~pandas.Series` or :class:`~pandas.DataFrame`: aligned by label (see :func:`_labeled_sample_times`).
@@ -509,8 +611,8 @@ def _get_sample_times(
 
     """
     _assert_unique_sample_index(data)
-    # samples used for the computation (without the first sample if remove_s0 is True)
-    wide = _unstack_samples((_remove_s0(data) if remove_s0 else data)[saliva_type], order)
+    # samples used for the computation (without the removed samples)
+    wide = _unstack_samples(_drop_samples(data, remove)[saliva_type], order)
     if sample_times is None:
         times = _sample_times_from_column(data, saliva_type, order)
     elif isinstance(sample_times, pd.Series | pd.DataFrame):
