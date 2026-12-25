@@ -240,3 +240,11 @@ def test_object_floats_equal_float64_input_where_main_differed():
     assert _coordinates(ax)[1][0] == 15.263139659940594
     plt.close(fig)
     plt.close(fig_ref)
+
+
+@pytest.mark.parametrize("value", [10**400, Decimal("1e400"), Decimal("9" * 400)])
+def test_overflow_error_message_is_short(value):
+    data = pd.DataFrame({"phase": ["A", "A", "B", "B"], "value": pd.Series([9, 11, 18, value], dtype=object)})
+    with pytest.raises(ValueError, match="too large for a float") as excinfo:
+        lineplot(data, x="phase", y="value")
+    assert len(str(excinfo.value)) < 120

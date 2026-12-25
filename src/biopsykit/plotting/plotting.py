@@ -220,6 +220,11 @@ def _validate_lineplot_measurements(data: pd.DataFrame, y: str) -> None:
             raise TypeError(f"lineplot requires numeric measurement values; '{column}' has temporal dtype {dtype}.")
 
 
+def _shorten_repr(value: Any, max_length: int = 24) -> str:
+    text = str(value)
+    return text if len(text) <= max_length else f"{text[:max_length]}... ({len(text)} characters)"
+
+
 def _lineplot_value_to_float(value: Any, column: str, *, allow_bool: bool = True) -> float:
     """Convert one raw measurement of an object column to float; missing values become NaN."""
     if value is None or value is pd.NA or value is pd.NaT:
@@ -231,7 +236,9 @@ def _lineplot_value_to_float(value: Any, column: str, *, allow_bool: bool = True
             raise ValueError(f"lineplot: '{column}' contains an infinite value ({value}); values must be finite.")
         result = float(value)
         if not np.isfinite(result):
-            raise ValueError(f"lineplot: '{column}' contains the value {value}, which is too large for a float.")
+            raise ValueError(
+                f"lineplot: '{column}' contains the value {_shorten_repr(value)}, which is too large for a float."
+            )
         return result
     is_bool = isinstance(value, (bool, np.bool_))
     if isinstance(value, (Real, np.bool_)) and not isinstance(value, (str, bytes)) and (allow_bool or not is_bool):
@@ -239,7 +246,7 @@ def _lineplot_value_to_float(value: Any, column: str, *, allow_bool: bool = True
             return float(value)
         except OverflowError:
             raise ValueError(
-                f"lineplot: '{column}' contains the value {value}, which is too large for a float."
+                f"lineplot: '{column}' contains the value {_shorten_repr(value)}, which is too large for a float."
             ) from None
     raise TypeError(
         f"lineplot requires numeric measurement values; '{column}' contains a value of type "
