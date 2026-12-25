@@ -59,6 +59,13 @@ class EegProcessor(_BaseProcessor):
     ) -> None:
         """Process EEG signal.
 
+        .. note::
+            The index of the results in ``eeg_result`` is kept for backward compatibility: the window timestamps are
+            spread evenly (``linspace``) from the first to the last input timestamp, which does not match the actual
+            Welch windows, and the timezone is always converted to ``Europe/Berlin``. Use
+            :class:`~biopsykit.signals.eeg.EegBandPower` to get the same band power values with the actual window
+            coordinates (start, center, end) in the timezone of the input data.
+
         Parameters
         ----------
         freq_bands : dict
