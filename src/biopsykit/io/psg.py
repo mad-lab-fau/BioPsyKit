@@ -205,11 +205,25 @@ class PSGDataset:
         ------
         FileNotFoundError
             If ``path`` does not exist. No other file is loaded in its place.
+        IsADirectoryError
+            If ``path`` is an existing directory.
+        ValueError
+            If ``path`` is an existing ``.edf`` file, which is a recording and not a ground truth workbook. Use
+            :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth_legacy` to load the workbook of that recording from
+            the legacy project layout.
 
         """
         file_path = Path(path)
-        if not file_path.is_file():
+        if file_path.is_dir():
+            raise IsADirectoryError(f"Ground truth path is a directory, not a .xlsx file: {file_path}")
+        if not file_path.exists():
             raise FileNotFoundError(f"Ground truth file not found: {file_path}")
+        if file_path.suffix.lower() == ".edf":
+            raise ValueError(
+                f"{file_path} is an EDF recording, not a ground truth workbook. To load the workbook of this recording "
+                "from the legacy project layout, use PSGDataset.load_ground_truth_legacy(path) or pass "
+                "PSGDataset.legacy_ground_truth_path(path) to load_ground_truth."
+            )
         return pd.read_excel(file_path, sheet_name="Schlafprofil", header=7, index_col=0)
 
     @staticmethod
@@ -245,6 +259,11 @@ class PSGDataset:
         -------
         :class:`~pandas.DataFrame`
             ground truth data, or an empty DataFrame (with a warning) if the workbook does not exist
+
+        Raises
+        ------
+        IsADirectoryError
+            If the derived workbook path is an existing directory.
 
         """
         try:
