@@ -213,25 +213,62 @@ class TestSalivaUtils:
         ("data_in", "saliva_type", "expected"),
         [
             (saliva_cols_none(), "cortisol", []),
-            (saliva_cols_cort(), "cortisol", [r"^scorts(\d)$"]),
+            (saliva_cols_cort(), "cortisol", [r"^scorts(\d+)$"]),
             (saliva_cols_cort(), "amylase", []),
             (saliva_cols_cort_wrong(), "cortisol", []),
-            (saliva_cols_cort_multi_days(), "cortisol", [r"^scorts(\d)d(\d)$"]),
+            (saliva_cols_cort_multi_days(), "cortisol", [r"^scorts(\d+)d(\d+)$"]),
             (saliva_cols_amy(), "cortisol", []),
-            (saliva_cols_amy(), "amylase", [r"^samy(\d)$"]),
-            (saliva_cols_all(), "cortisol", [r"^scort(\d)$"]),
-            (saliva_cols_all(), "amylase", [r"^amyls(\d)$", r"^amys(\d)$"]),
-            (saliva_cols_all(), "il6", [r"^hil6s(\d)$"]),
-            (saliva_cols_all(), ["cortisol"], {"cortisol": [r"^scort(\d)$"]}),
+            (saliva_cols_amy(), "amylase", [r"^samy(\d+)$"]),
+            (saliva_cols_all(), "cortisol", [r"^scort(\d+)$"]),
+            (saliva_cols_all(), "amylase", [r"^amyls(\d+)$", r"^amys(\d+)$"]),
+            (saliva_cols_all(), "il6", [r"^hil6s(\d+)$"]),
+            (saliva_cols_all(), ["cortisol"], {"cortisol": [r"^scort(\d+)$"]}),
             (
                 saliva_cols_all(),
                 ["cortisol", "amylase"],
-                {"cortisol": [r"^scort(\d)$"], "amylase": [r"^amyls(\d)$", r"^amys(\d)$"]},
+                {"cortisol": [r"^scort(\d+)$"], "amylase": [r"^amyls(\d+)$", r"^amys(\d+)$"]},
             ),
         ],
     )
     def test_get_saliva_column_suggestions(self, data_in, saliva_type, expected):
         assert expected == utils.get_saliva_column_suggestions(data_in, saliva_type)
+
+    @pytest.mark.parametrize(
+        ("columns", "saliva_type", "expected"),
+        [
+            (["cortisol1", "cortisol10"], "cortisol", r"^cortisol(\d+)$"),
+            ([f"cortisol{i}" for i in range(12)], "cortisol", r"^cortisol(\d+)$"),
+            (["il6_1", "il6_2", "il6_12"], "il6", r"^il6_(\d+)$"),
+            (["IL6_1", "IL6_10"], "il6", r"^IL6_(\d+)$"),
+            (["il-6 S1", "il-6 S10"], "il6", r"^il\-6\ S(\d+)$"),
+            (["il61", "il610"], "il6", r"^il6(\d+)$"),
+            (["hil6s0", "hil6s11"], "il6", r"^hil6s(\d+)$"),
+            (["scorts0d1", "scorts10d12"], "cortisol", r"^scorts(\d+)d(\d+)$"),
+            (["cort.1", "cort.10"], "cortisol", r"^cort\.(\d+)$"),
+        ],
+    )
+    def test_get_saliva_column_suggestions_multi_digit(self, columns, saliva_type, expected):
+        data = pd.DataFrame({col: [1.0] for col in [*columns, "il6", "age"]})
+        assert utils.get_saliva_column_suggestions(data, saliva_type) == [expected]
+        extracted = utils.extract_saliva_columns(data, saliva_type)
+        assert list(extracted.columns) == columns
+
+    def test_get_saliva_column_suggestions_il6_columns_for_other_analytes(self):
+        data = pd.DataFrame(columns=["cortisol1", "cortisol10", "il6_1", "il6_10"])
+        assert utils.get_saliva_column_suggestions(data, ["cortisol", "il6"]) == {
+            "cortisol": [r"^cortisol(\d+)$"],
+            "il6": [r"^il6_(\d+)$"],
+        }
+
+    def test_extract_saliva_columns_ambiguous_raises(self):
+        data = pd.DataFrame(columns=["amys0", "amys10", "amyls0", "amyls10"])
+        with pytest.raises(ValueError, match="ambiguous"):
+            utils.extract_saliva_columns(data, "amylase")
+
+    def test_extract_saliva_columns_no_columns_raises(self):
+        data = pd.DataFrame(columns=["age", "cortisol"])
+        with pytest.raises(ValueError, match="No saliva columns"):
+            utils.extract_saliva_columns(data, "cortisol")
 
     @pytest.mark.parametrize(
         ("data_in", "saliva_type", "col_pattern", "expected"),

@@ -304,10 +304,17 @@ def test_missing_values_give_nan_for_that_phase_only(protocol, rpeak_data):
     pd.testing.assert_frame_equal(ok, ref.drop(index=("Vp01", "Stress")))
 
 
-def test_too_few_rpeaks_raise(protocol, rpeak_data):
-    _with_phase(protocol, rpeak_data["Vp01"]["Baseline"].iloc[:3])
-    with pytest.raises(InsufficientRPeaksError):
+def test_too_few_rpeaks_give_nan_row_and_warning_for_that_phase_only(protocol, rpeak_data):
+    # re-pinned: used to raise InsufficientRPeaksError and abort the whole run (see test_ecg_error_contract.py)
+    protocol.compute_hrv_results("ref", sampling_rate_hz=FS)
+    data = {s: {p: df.copy() for p, df in phases.items()} for s, phases in rpeak_data.items()}
+    data["Vp01"]["Baseline"] = data["Vp01"]["Baseline"].iloc[:3]
+    protocol.rpeak_data["Study"] = data
+    with pytest.warns(UserWarning, match="subject 'Vp01', phase 'Baseline'"):
         protocol.compute_hrv_results("x", sampling_rate_hz=FS)
+    ref, res = protocol.hrv_results["ref"], protocol.hrv_results["x"]
+    assert res.loc[("Vp01", "Baseline")].isna().all()
+    pd.testing.assert_frame_equal(res.drop(index=("Vp01", "Baseline")), ref.drop(index=("Vp01", "Baseline")))
 
 
 def _synthetic_rpeaks(n=200, fs=250, pattern=(245, 255)):
@@ -565,11 +572,13 @@ def test_non_positive_rr_intervals_raise(protocol, rpeak_data):
     assert np.isfinite(protocol.hrv_results["nocorr"].filter(regex="MeanNN|MeanHR").to_numpy(float)).all()
 
 
-def test_nan_rr_interval_gives_nan_not_error(protocol, rpeak_data):
+def test_nan_rr_interval_is_excluded_as_gap(protocol, rpeak_data):
+    # a missing RR interval spans a gap in the ECG: it is excluded from the HRV instead of making the phase NaN
     base = rpeak_data["Vp01"]["Baseline"]
     _with_phase(protocol, base.assign(rr_interval_ms=np.where(base.index == 10, np.nan, base["rr_interval_ms"])))
     protocol.compute_hrv_results("x", sampling_rate_hz=FS)
-    assert protocol.hrv_results["x"].isna().all(axis=None)
+    result = protocol.hrv_results["x"]
+    assert np.isfinite(result[["HRV_MeanNN", "HRV_SDNN", "HRV_RMSSD"]].to_numpy(float)).all()
 
 
 def test_complex_values_are_rejected(protocol, rpeak_data):

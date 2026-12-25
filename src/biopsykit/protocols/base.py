@@ -13,6 +13,7 @@ from tqdm.auto import tqdm
 import biopsykit.protocols.plotting as plot
 from biopsykit.io import write_pandas_dict_excel
 from biopsykit.protocols._utils import _check_sample_times_match, _get_sample_times, _split_rpeak_dict_into_subphases
+from biopsykit.saliva.utils import _prepare_sample_order
 from biopsykit.signals.ecg._hrv import compute_hrv_from_rpeaks, resolve_hrv_algos
 from biopsykit.signals.ecg._rpeak_validation import _validate_sampling_rate_hz
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
@@ -162,6 +163,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         If no psychological test was performed in the protocol ``test_times`` is set to [0, 0].
         """
 
+        self._saliva_sample_order = {}
         self.sample_times: dict[str, Sequence[int]] = {}
         """Dictionary with sample times of saliva samples (in minutes).
 
@@ -344,6 +346,8 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         sample_times: Sequence[int] | dict[str, Sequence[int]] | None = None,
         test_times: Sequence[int] | None = None,
         sample_times_absolute: bool | None = False,
+        *,
+        order: str | Sequence | None = None,
     ):
         """Add saliva data collected during psychological protocol to ``Protocol`` instance.
 
@@ -367,6 +371,9 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             ``True`` if sample times are provided as absolute time points or ``False`` if sample times
             are provided as relative time points to the psychological test. Default: ``False``
 
+        order : str or list-like, optional
+            Sample order as in :func:`~biopsykit.saliva.auc`.
+
         """
         saliva_data = deepcopy(saliva_data)
         if isinstance(saliva_data, dict):
@@ -382,10 +389,18 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
                 sample_times = dict.fromkeys(saliva_type, sample_times)
             if not isinstance(saliva_data, dict):
                 saliva_data = dict.fromkeys(saliva_type, saliva_data)
+            orders = {}
+            for key, raw_frame in saliva_data.items():
+                frame, labels = _prepare_sample_order(raw_frame, order)
+                saliva_data[key] = frame
+                orders[key] = list(labels)
+                if sample_times[key] is None:
+                    sample_times[key] = plot._saliva_times_from_data(frame, labels)
             self.sample_times.update(
                 _get_sample_times(saliva_data, sample_times, self.test_times, sample_times_absolute)
             )
             self.saliva_data.update(self._add_saliva_data(saliva_data, saliva_type, self.sample_times))
+            self._saliva_sample_order = getattr(self, "_saliva_sample_order", {}) | orders
             self.saliva_types = list(self.saliva_data.keys())
 
     def _add_saliva_data(
@@ -586,11 +601,14 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         ``hrv_r_peak_correction_algo`` (optional) and HRV parameters are then extracted with ``hrv_extraction_algo``.
         Neither algorithm instance passed to this function is modified.
 
-        Phases with missing values or without R-peaks in the R-peak data result in NaN for this phase. The NaN row has
-        the columns of the configured HRV types, derived from a synthetic reference recording of about 8 minutes
-        (some nonlinear columns depend on the recording length; columns are aligned across phases and NaN where a
-        phase does not provide them). Phases with too few R-peaks
-        raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
+        Phases with missing values, without R-peaks, or with too few R-peaks for the correction or the configured HRV
+        types (see :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`) result in NaN for this phase. For no
+        or too few R-peaks a warning names the subject and phase (the other subjects and phases are computed as
+        usual); missing values give NaN without a warning. The NaN
+        row has the columns of the configured HRV types, derived from a synthetic reference recording of about 8
+        minutes (some nonlinear columns depend on the recording length; columns are aligned across phases and NaN where
+        a phase does not provide them). Invalid R-peak data (wrong columns, infinite values, non-increasing samples)
+        and an invalid ``sampling_rate_hz`` raise an error that is a :class:`ValueError`.
 
         The different processing steps can be enabled or disabled by setting the function parameters to
         ``True`` or ``False``, respectively. Parameters that are required for a specific processing step can be
@@ -638,6 +656,17 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         params : dict, optional
             dictionary with parameters provided to the different processing steps.
 
+        Raises
+        ------
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValueError
+            If ``hrv_extraction_algo`` has an invalid ``hrv_types`` value, or ``hrv_r_peak_correction_algo`` is an
+            invalid string.
+        ValidationError
+            If the R-peaks of a phase are not a valid R-peak result dataframe (columns ``r_peak_sample`` and, with
+            correction, ``rr_interval_ms``).
+
         """
         if study_part is None:
             study_part = "Study"
@@ -677,17 +706,22 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         correction: RPeakOutlierCorrectionHrvLipponen2019 | None,
         extraction: HrvExtraction,
         dict_levels: Sequence[str],
+        labels: Sequence[str] = (),
     ) -> pd.DataFrame:
         result_dict = {}
         for key, value in tqdm(list(rpeak_dict.items()), desc=dict_levels[0]):
             _assert_is_dtype(value, (dict, pd.DataFrame))
+            # names the subject, phase, ... in warnings, e.g., "subject 'Vp01', phase 'Baseline'"
+            key_labels = [*labels, f"{dict_levels[0]} '{key}'"]
             if isinstance(value, dict):
                 # nested dictionary
                 result_dict[key] = self._compute_hrv_dict(
-                    value, sampling_rate_hz, correction, extraction, dict_levels[1:]
+                    value, sampling_rate_hz, correction, extraction, dict_levels[1:], key_labels
                 )
             else:
-                result_dict[key] = compute_hrv_from_rpeaks(value, sampling_rate_hz, correction, extraction)
+                result_dict[key] = compute_hrv_from_rpeaks(
+                    value, sampling_rate_hz, correction, extraction, label=", ".join(key_labels)
+                )
 
         return pd.concat(result_dict, names=[dict_levels[0]])
 
@@ -1226,6 +1260,16 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         data = {key: self.saliva_data[key] for key in saliva_type}
         sample_times = {key: self.sample_times[key] for key in saliva_type}
 
+        stored_order = getattr(self, "_saliva_sample_order", {})
+        requested_order = kwargs.get("order")
+        if requested_order is not None:
+            for key, frame in data.items():
+                if key in stored_order:
+                    _, labels = _prepare_sample_order(frame, requested_order)
+                    times_by_label = dict(zip(stored_order[key], sample_times[key], strict=True))
+                    sample_times[key] = [times_by_label[label] for label in labels]
+        else:
+            kwargs["order"] = stored_order or None
         return plot.saliva_plot(
             data=data,
             saliva_type=None,

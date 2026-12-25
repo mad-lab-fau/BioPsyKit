@@ -4,6 +4,11 @@
 
 ### New Features
 
+- `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
+  saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
+  excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
+  "0" and "S0" when present.
+
 - `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
   keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
   (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
@@ -15,6 +20,13 @@
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
+- `biopsykit.saliva`: `auc` and `slope` accept a keyword-only `order` parameter (similar to seaborn's `order`) that
+  defines the order of the saliva samples (#114): a list of sample labels (e.g., `order=["pre", "post", "followup"]`),
+  or the name of a column or index level of `data` whose values define the order (e.g., `order="time"`). List or array
+  sample times and `slope(sample_idx=...)` follow this order, and sample times must increase in it. Use it for sample
+  labels whose sorted order is not the order of collection (e.g., `pre`/`post`/`followup` or pseudonyms). `order`
+  must contain every sample label of `data` and give the same order for every participant, otherwise a `ValueError` is
+  raised. `order=None` (default) keeps the default sample order.
 - `biopsykit.classification`: `SklearnPipelinePermuter.fit` and `fit_and_save_intermediate` accept a DataFrame `X`
   (and a Series or single-column DataFrame `y` with the identical index). The index labels of `X` (must be unique), its
   column names, and the number of samples are stored with the results of each pipeline combination
@@ -43,6 +55,9 @@
   where the edge fit previously raised an error. Butterworth and elliptic filters still propagate NaN to the
   whole output. Filling missing samples for `savgol` can change the dtype inferred by SciPy for sparse input.
   Integer filtering is corrected as described under Bugfixes.
+- `biopsykit.saliva`: Initial value, maximum increase, standard features (argmax) and mean/SE now use
+  the same default sample ordering as AUC and slope. This can change results for previously misordered samples.
+
 - `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
   `include_outer_fold`. With the default `None`, the index level `outer_fold` (position of the split in
   `outer_cv.split()`) is appended if at least one sample was tested in more than one outer fold (e.g.,
@@ -118,6 +133,92 @@
 - `biopsykit.utils.exceptions`: `EcgProcessingError` now derives from `ValueError` instead of `Exception`. Existing
   `except EcgProcessingError` handlers keep working, but handlers catching `ValueError` around ECG processing now
   also catch it.
+- `biopsykit.signals.ecg`, `biopsykit.protocols`, `biopsykit.utils.exceptions`: uniform error contract for the ECG
+  processing steps (#123, #100). Every invalid-input error is a `ValueError`; the class depends on the cause and
+  is documented in the "Raises" section of each step:
+  wrong type or schema (not a dataframe, missing or non-numeric columns, duplicate index) raises `ValidationError`;
+  an invalid parameter value (`method`, `hrv_types`, thresholds, `imputation_type`, `handle_missing_events`) raises
+  `ValueError` before any processing; an invalid sampling rate raises `EcgProcessingError` in every step that takes
+  one (now also `HrvExtraction`, `RPeakOutlierCorrectionHrvLipponen2019`, all outlier detectors, and
+  `RPeakExtractionNeurokit`); a signal shorter than the minimum of a step raises `InsufficientSignalDurationError`;
+  too few R-peaks raise `InsufficientRPeaksError` (also for an R-peak extraction that finds at most 3 R-peaks);
+  an unexpected NeuroKit failure on valid input raises `EcgProcessingError` with the cause chained, and is never
+  swallowed. Behavior changes:
+  `ValidationError` now derives from `ValueError` instead of `Exception` (`except ValueError` handlers around code that
+  validates data now also catch it; all `except ValueError` sites in BioPsyKit were checked and none wraps BioPsyKit
+  validation code). `InsufficientRPeaksError` is added to `biopsykit.utils.exceptions.__all__`.
+  `RPeakExtractionNeurokit` validates `method` (new `SUPPORTED_METHODS`) and `sampling_rate_hz` up front, independent
+  of `handle_missing_events` (an invalid `method` was swallowed under `"warn"`/`"ignore"`, #123); it needs at least
+  `MIN_DURATION_S = 1` s of signal (before: a raw NeuroKit `TypeError` for about 0.5 s or less, and an error for every
+  signal below about 4 s, see below). With `handle_missing_events`: a too short or empty signal raises
+  `InsufficientSignalDurationError` (before: `EcgProcessingError`) or, for `"warn"`/`"ignore"`, returns an empty typed
+  result; a signal of only missing values, or at most 3 detected R-peaks, raises `InsufficientRPeaksError` (before:
+  `EcgProcessingError`, a superclass, so existing handlers keep working). If only the NeuroKit signal quality
+  estimation fails (signals below about 4 s), the detected R-peaks are kept with `r_peak_quality` and `ecg_quality`
+  set to NaN and a warning (before: an error, or empty results under `"warn"`/`"ignore"`); a failing peak detection
+  raises `EcgProcessingError` in every mode (before: empty results under `"warn"`/`"ignore"`). Signals with some
+  missing samples warn with the number of missing samples; the detection itself is unchanged.
+  `RPeakOutlierDetectionQuality` no longer yields missing values for beats without quality: such beats are not outliers
+  and one warning names how many were skipped. `RPeakOutlierDetectionCorrelation` raises
+  `InsufficientSignalDurationError` for an ECG shorter than 4 s (before: a raw NeuroKit `ValueError`), so
+  `EcgProcessingPipeline` with the default correlation detector needs at least 4 s of ECG.
+  `HrvExtraction` raises `ValueError` instead of `TypeError` for an invalid `hrv_types` and returns NaN for all HRV
+  parameters (one row) if `r_peak_sample` contains missing values (before: NeuroKit dropped the missing R-peaks
+  silently); infinite or non-increasing samples raise `ValueError`. `EcgProcessingPipeline.run` raises
+  `ValidationError` for an ECG that is not a dataframe (before: a raw `TypeError`) and `InsufficientSignalDurationError`
+  instead of `EcgProcessingError` for an empty ECG (`"raise"`); too few R-peaks raise `InsufficientRPeaksError` with
+  `handle_missing_events="raise"`. With `"warn"` or `"ignore"` the pipeline returns instead of raising (`"warn"` emits a
+  warning, `"ignore"` is silent): if the detection yields too few R-peaks, `rpeaks_`/`rpeaks_hrv_` are empty typed
+  frames, `rpeaks_raw_` keeps the detected R-peaks and HRV is NaN; if only the HRV steps lack R-peaks, detected and
+  corrected R-peaks and the outlier mask are kept and only HRV is NaN. The extractor's quality-failure and
+  partly-missing-sample warnings are suppressed with `"ignore"`. All step parameters of the
+  pipeline are validated before any processing in every mode (before: invalid `quality_threshold`, `imputation_type`,
+  `hrv_types` were ignored under `"warn"`/`"ignore"` when no R-peaks were found), and every invalid parameter,
+  including a wrong Python type, raises `ValueError` (before: `TypeError`/`AttributeError`, e.g. for
+  `outlier_detection_algo=[]`, `detectors=[("x", 1)]`, `imputation_params=42`, `hr_thresholds=None`, non-numeric
+  thresholds; NaN/inf thresholds are invalid, also `rr_diff_statistics_threshold=nan`). Data of a wrong type or
+  schema raises `ValidationError`: string or non-numeric ECG values, MultiIndex columns, outlier masks that are not
+  boolean or contain missing values, outlier times missing from the ECG index, and a chain called without an ECG
+  dataframe or with an empty frame (required columns are checked before the R-peak count). Infinite ECG values raise
+  `ValueError` (before: an empty result). `RPeakExtractionNeurokit` has per-method minimum durations
+  (`METHOD_MIN_DURATION_S`: `manikandan`/`manikandan2012` 3 s, `khamis`/`khamis2016`/`unsw` 4 s; default 1 s) that
+  follow the duration policy (`InsufficientSignalDurationError` or empty results) instead of an `EcgProcessingError`,
+  and counts distinct R-peak positions (a flat signal with `method="rodrigues"` returned 39 duplicate positions; at most
+  3 distinct positions are `InsufficientRPeaksError`, non-increasing or duplicate positions with enough distinct
+  peaks are an `EcgProcessingError`). Remaining NeuroKit calls (HRV extraction, correlation segmentation, Lipponen
+  correction, interpolations) raise `EcgProcessingError` with the cause chained; constant RR intervals make the
+  nonlinear HRV fail in NeuroKit and raise `EcgProcessingError` for any number of R-peaks.
+  `RPeakOutlierDetectionCorrelation` checks `ceil(4 * sampling_rate_hz)` samples (before: `int(fs) * 4`, which is shorter
+  than 4 s at a non-integer rate).
+  The pipeline checks every step's class (`ValueError` for a missing step such as `r_peak_algo=None`, or an algorithm of
+  another step such as a `HrvExtraction` as `outlier_correction_algo`) before cloning or running anything; one shared
+  numeric validator covers all thresholds (`ValueError` for timedelta/datetime values, bools, NaN/inf, numbers too large
+  for a float, and wrong types), and `handle_missing_events` is validated for any object (`pd.NA`, `None`, lists).
+  The step check compares the signature of the action method with the keyword arguments the pipeline passes
+  (`extract(ecg, sampling_rate_hz)`, `detect_outlier(ecg, rpeaks, sampling_rate_hz)`, ...), also in
+  `compute_hrv_from_rpeaks`, `correct_rpeaks_for_hrv` and `resolve_hrv_algos` (via `inspect.signature(...).bind`, so required
+  positional-only parameters are rejected too), and for every detector inside an `RPeakOutlierDetectionChain`, including
+  nested chains: an incompatible algorithm such as
+  `QPeakExtractionVanLien2013` as `r_peak_algo` or `hrv_extraction_algo` is a `ValueError` before any processing
+  (before: a raw `TypeError` during the run, or silently accepted when no R-peaks were found); compatible custom
+  algorithms (e.g., an extractor that only sets `points_`) keep working. `imputation_params["window_size"]` rejects
+  `timedelta64`/`datetime64` values, which passed the integer check.
+  `HrvExtraction` parameters and algorithm types are validated before the Lipponen correction runs in
+  `compute_hrv_results` and `compute_hrv_from_rpeaks`. One shared ECG validator (dataframe, exactly one non-MultiIndex
+  numeric non-boolean column `ecg`, NaN allowed) is applied at the pipeline input (before preprocessing), in
+  `RPeakExtractionNeurokit`, `RPeakOutlierDetectionCorrelation`, `RPeakOutlierDetectionChain` and
+  `RPeakOutlierCorrection`: `ValidationError` for strings, dicts, booleans, complex values and MultiIndex columns,
+  `ValueError` for infinite values (before: `TypeError`, `IndexError`, `AttributeError`, or silent acceptance); a
+  duplicate `r_peak_time` column in `RPeakOutlierCorrection` is a `ValidationError`. `RPeakExtractionNeurokit` derives
+  `r_peak_time` from the detected positions and raises `EcgProcessingError` if NeuroKit's indicator array does not mark
+  exactly these positions (before: shifted or all-zero indicators gave wrong or fabricated times); R-peaks of the example
+  ECGs are unchanged. `RPeakOutlierDetectionQuality` has a new parameter `handle_missing_events` (default `"warn"`,
+  unchanged behavior); the pipeline forwards its policy, so `"ignore"` is silent.
+  A phase without any R-peak in `compute_hrv_results` now also warns.
+  `BaseProtocol.compute_hrv_results` and `compute_hrv_from_rpeaks` return a NaN row and a warning naming subject and
+  phase (and subphase) for a phase with too few R-peaks instead of aborting the whole run with
+  `InsufficientRPeaksError`; all other phases are unchanged. R-peaks, `ecg_processed_`, outlier results and HRV of
+  normal-length recordings are unchanged (`get_ecg_example()` and `get_ecg_example_02()`, bit-for-bit).
 - `biopsykit.questionnaires.sssq`: Default to the English three-factor SSSQ. For the German six-factor SSSQ-G,
   call `sssq(data, language="german")` or `sssq_g(data)`. German score columns now use the `SSSQ_G_` prefix.
   The German Worry subscale now includes item 23, which changes its calculated scores.
@@ -254,12 +355,67 @@
   `ValueError`s). Some inputs that NeuroKit could filter before now raise, e.g., `neurokit` at 45 Hz, `biosppy` at
   95 Hz, or `biosppy` with 4.8 s at 100 Hz. All-NaN input of any length gives all-NaN output. Results for inputs that
   meet the minimums are unchanged.
+- `biopsykit.saliva`: Sample IDs and sample times are matched by identity (#114).
+  - `get_saliva_column_suggestions` matches each run of digits with one `(\d+)` group instead of one `(\d)` group per
+    digit (e.g., `^scort(\d+)$` instead of `^scort(\d)$`) and escapes other regex characters (`^cort\.(\d+)$`).
+    `extract_saliva_columns` raises a `ValueError` that names the candidate patterns for ambiguous column names, and a
+    `ValueError` instead of an `IndexError` if no saliva column is found.
+  - `auc` and `slope` match sample times given as pandas `Series` or `DataFrame` by label instead of by position: a
+    `Series` indexed by sample label (shared times), a long-format `Series` (or one-column `DataFrame`) with
+    participant and `sample` index levels (e.g., from `saliva.utils.sample_times_datetime_to_minute`), or a wide
+    `DataFrame` with one row per participant and one column per sample, whose index levels are participant index
+    levels of `data`. Every used sample and participant needs an entry (otherwise a `ValueError` names the missing
+    labels), duplicate labels raise a `ValueError`, additional labels are ignored, and missing times give NaN. Inputs
+    that worked by position before now raise a `ValueError`, e.g., a `Series` without sample labels (default
+    `RangeIndex`) or a one-row `DataFrame` with an unnamed index; pass `.to_numpy()` (or a list) to match by position.
+  - Lists and arrays stay positional, with columns in *sample order*: by default, string sample labels are sorted
+    with numbers compared by value (`S2` before `S10`), categorical labels keep their category order, and other labels
+    (e.g., integers) are sorted by value (before: the stored level order); the new `order` parameter sets any other
+    order. `slope(sample_idx=...)` refers to this order.
+    The order only differs from before for string labels with numbers of different width (e.g., `S1`, ..., `S10`) and
+    for unsorted non-string levels; labels such as `0`, ..., `6` or `S0`, ..., `S9` keep their order.
+  - With `remove_s0=True`, the time of the removed sample is dropped by label. Data without an `S0`/`0` sample no
+    longer drop their first sample time (before, the remaining times were shifted, e.g., `auc_g` 180 instead of 140
+    for cortisol `[1, 3, 5]` at `[-10, 0, 30]`).
+  - Duplicate samples in `data` raise a `ValueError` that names them, and `slope` unstacks the `sample` index level
+    (before: the last index level).
+- `biopsykit.signals.ecg`: Missing ECG samples (NaN gaps) stay missing through the whole ECG pipeline instead of being
+  filled silently. Results change only for ECG signals with missing values; signals without missing values give
+  identical results.
+  - `EcgPreprocessingNeurokit.clean` fills gaps only for filtering (forward fill, as NeuroKit did) and sets the
+    filtered values at the missing samples back to NaN. All other samples are unchanged.
+  - `RPeakExtractionNeurokit.extract` detects R-peaks on a gap-filled copy. NeuroKit itself detects no R-peak after the
+    first NaN sample: with the cleaned 60 s of `get_ecg_example()` and NaN from 20.0 to 23.0 s it found 26 instead of
+    85 R-peaks, all before the gap. R-peaks in gaps are discarded; `rr_interval_ms` and `heart_rate_bpm` of an R-peak
+    whose interval to the next R-peak spans missing samples are NaN, and `ecg_quality` and the interpolated heart rate
+    of `ecg_processed_` are NaN at missing samples. A false R-peak can be detected shortly after a gap (as before);
+    the outlier detection handles it like any other.
+  - `RPeakOutlierCorrection` imputes only outliers; missing `rr_interval_ms` (gaps) stay missing, and the heart rate of
+    `ecg_processed_` is NaN at missing ECG samples.
+  - `RPeakOutlierCorrectionHrvLipponen2019` corrects the R-peaks before and after each gap as separate segments and
+    now also returns the column `rr_interval_ms` (NaN for the last R-peak and for intervals that span a gap). Before,
+    a missing `rr_interval_ms` raised a `ValueError`.
+  - `HrvExtraction` excludes RR intervals that span gaps (missing `rr_interval_ms`, except for the last R-peak) and,
+    via NeuroKit, differences of successive RR intervals across gaps. Frequency-domain features interpolate the RR
+    series across gaps. `compute_hrv_results` of `BaseProtocol` gives NaN only for missing `r_peak_sample`, no longer
+    for missing `rr_interval_ms`.
+  - `RPeakOutlierDetectionCorrelation` no longer fails on ECG data with missing values in a nullable dtype.
+
+  Effect with `EcgProcessingPipeline.get_default_biopsykit_pipeline()` on the first 60 s of `get_ecg_example()` with
+  NaN from 20.0 to 23.0 s: before, the gap was bridged by one RR interval of 3289 ms, and `HRV_MeanNN`, `HRV_SDNN`,
+  `HRV_RMSSD` were 702.53, 49.45, 38.65 ms; now they are 699.57, 44.09, 35.36 ms (without the gap: 699.89, 42.28,
+  33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
+
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
   Butterworth output changes from -15928.208 to -0.467 and the first elliptic output from -23508.343 to -2.998.
+
+- `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
+  analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
+  (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
@@ -357,6 +513,15 @@
   sample times with a NaN in the `time` column are now recognized as shared, so `auc_i_post` is no longer silently dropped.
 - `biopsykit.saliva.slope`: Infinite sample times raise a `ValueError`. Sample times must be strictly increasing
   among the non-missing times.
+- `biopsykit.saliva`: Multi-digit sample IDs and shuffled sample-time labels no longer give wrong results (#114).
+  `get_saliva_column_suggestions` returns one pattern for `cortisol1`, ..., `cortisol10` (before: two patterns, so
+  `extract_saliva_columns` raised); digits in analyte names (`il6`, `IL-6`, ...) stay literal. `auc` and `slope` match
+  pandas sample times by participant and sample label and sort sample labels with numbers compared by value (`S2`
+  before `S10`). Before, string labels with numbers of different width were sorted lexicographically, so positional
+  times were assigned to the wrong samples and a `time` column raised "must be increasing" (e.g., one subject with
+  samples `S1`, ..., `S11`, times 0, 10, ..., 100, and cortisol `(t / 10) ** 2` gave `auc_g` 3530 instead of 3350).
+  Per-participant times for a single sample (shape `(n_participants, 1)`) no longer raise. Results on
+  `get_saliva_example()` (with and without a `time` column) and `get_saliva_example_plate_format()` are bit-identical.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN

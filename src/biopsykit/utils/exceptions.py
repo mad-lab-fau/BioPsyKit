@@ -6,14 +6,19 @@ __all__ = [
     "EventExtractionError",
     "FeatureComputationError",
     "FileExtensionError",
+    "InsufficientRPeaksError",
     "InsufficientSignalDurationError",
     "ValidationError",
     "ValueRangeError",
 ]
 
 
-class ValidationError(Exception):
-    """An error indicating that data-object does not comply with the guidelines."""
+class ValidationError(ValueError):
+    """An error indicating that data-object does not comply with the guidelines.
+
+    Derives from :class:`ValueError`, so invalid input (wrong type, columns, dtypes, or index) can be caught with
+    ``except ValueError``.
+    """
 
 
 class FileExtensionError(Exception):

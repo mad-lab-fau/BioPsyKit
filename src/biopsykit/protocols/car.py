@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 
 from biopsykit.plotting import lineplot
 from biopsykit.protocols import BaseProtocol
+from biopsykit.saliva.utils import _prepare_sample_order
 from biopsykit.utils.dtypes import is_saliva_raw_dataframe
 
 
@@ -60,9 +61,19 @@ class CAR(BaseProtocol):
         data = self.saliva_data[saliva_type]
         is_saliva_raw_dataframe(data, saliva_type)
 
+        stored_order = getattr(self, "_saliva_sample_order", {}).get(saliva_type)
+        requested_order = kwargs.pop("order", stored_order)
+        data, labels = _prepare_sample_order(data, requested_order)
+        kwargs["order"] = list(labels)
+        times = kwargs.pop("sample_times", None)
+        if times is None:
+            times = self.sample_times[saliva_type]
+            if stored_order is not None:
+                by_label = dict(zip(stored_order, times, strict=True))
+                times = [by_label[label] for label in labels]
         kwargs.setdefault("x", "sample")
         kwargs.setdefault("y", saliva_type)
-        kwargs.setdefault("xticklabels", kwargs.get("sample_times", self.sample_times[saliva_type]))
+        kwargs.setdefault("xticklabels", times)
         if len(data.index.get_level_values(kwargs.get("x")).unique()) != len(kwargs.get("xticklabels")):
             raise ValueError(
                 "If samples have individual sample times for each subject, sample times for plotting must "

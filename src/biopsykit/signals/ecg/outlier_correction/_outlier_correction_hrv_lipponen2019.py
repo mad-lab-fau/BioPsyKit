@@ -3,7 +3,12 @@ import numpy as np
 import pandas as pd
 from tpcp import Algorithm
 
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+from biopsykit.signals.ecg._rpeak_validation import (
+    _assert_min_rpeaks,
+    _call_backend,
+    _validate_rpeaks_schema,
+    _validate_sampling_rate_hz,
+)
 
 __all__ = ["RPeakOutlierCorrectionHrvLipponen2019"]
 
@@ -22,10 +27,13 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
     The R-peak positions are reconstructed from the first R-peak and the cumulative ``rr_interval_ms`` and rounded to
     the nearest sample (so that regular rhythms keep their sample positions) before the correction is applied.
 
-    The last ``rr_interval_ms`` is not used (there is no following R-peak) and may be missing. Missing or infinite
-    values in the first ``r_peak_sample`` or any other ``rr_interval_ms`` raise a ``ValueError``, as do reconstructed
-    or corrected R-peak positions that are not strictly increasing (e.g., RR intervals that are not positive or two
-    R-peaks that fall on the same sample).
+    The last ``rr_interval_ms`` is not used (there is no following R-peak) and may be missing. Any other missing
+    ``rr_interval_ms`` marks an RR interval that spans missing ECG samples (a gap, see
+    :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`): the R-peaks before and after each gap
+    are reconstructed and corrected as separate segments, each starting at its measured first R-peak. Missing or
+    infinite values in the first ``r_peak_sample`` of a segment, infinite ``rr_interval_ms``, and reconstructed or
+    corrected R-peak positions that are not strictly increasing (e.g., RR intervals that are not positive or two
+    R-peaks that fall on the same sample) raise a ``ValueError``.
 
     Requires at least 2 R-peaks (contract minimum; RR intervals need two peaks). Fewer R-peaks
     raise :class:`~biopsykit.utils.exceptions.InsufficientRPeaksError`.
@@ -34,7 +42,9 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
     ----------
     points_ : :class:`~pandas.DataFrame`
         The corrected R-peak data. The DataFrame contains the corrected R-peak locations, with the index
-        representing the heartbeat IDs and the column "r_peak_sample" containing the corrected R-peak sample
+        representing the heartbeat IDs, the column "r_peak_sample" containing the corrected R-peak samples, and the
+        column "rr_interval_ms" containing the RR interval to the next corrected R-peak in ms. It is NaN for the last
+        R-peak and for RR intervals that span a gap.
 
 
     References
@@ -74,33 +84,76 @@ class RPeakOutlierCorrectionHrvLipponen2019(Algorithm):
         sampling_rate_hz : float
             The sampling rate of the ECG signal in Hz.
 
+        Returns
+        -------
+        Self
+            The instance with ``points_`` set.
+
+        Raises
+        ------
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValidationError
+            If ``rpeaks`` is not a valid R-peak result dataframe (columns ``r_peak_sample`` and ``rr_interval_ms``).
+        InsufficientRPeaksError
+            If there are fewer than 2 R-peaks.
+        EcgProcessingError
+            If the NeuroKit correction fails on valid input.
+        ValueError
+            If the first ``r_peak_sample`` of a segment is missing or infinite, an ``rr_interval_ms`` is infinite, or
+            the reconstructed or corrected R-peak positions are not strictly increasing.
+
         """
+        sampling_rate_hz = _validate_sampling_rate_hz(sampling_rate_hz, "sampling_rate_hz")
+        _validate_rpeaks_schema(rpeaks, require_rr_interval=True)
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
         # The positions of all but the first R-peak are rebuilt from the cumulative RR intervals. The last
         # RR interval (to a following R-peak that does not exist) is not used, so it may be missing.
-        first_sample = rpeaks["r_peak_sample"].iloc[0]
-        rr_used = rpeaks["rr_interval_ms"].iloc[:-1]
-        first_finite = np.isfinite(rpeaks["r_peak_sample"].iloc[:1].to_numpy(dtype=float, na_value=np.nan)).all()
-        if not first_finite or not np.isfinite(rr_used.to_numpy(dtype=float, na_value=np.nan)).all():
+        samples = rpeaks["r_peak_sample"].to_numpy(dtype=float, na_value=np.nan)
+        rr_used = rpeaks["rr_interval_ms"].iloc[:-1].to_numpy(dtype=float, na_value=np.nan)
+        # A missing RR interval spans missing ECG samples (a gap): each gap-free segment is corrected on its own and
+        # starts at its measured first R-peak.
+        gaps = np.flatnonzero(np.isnan(rr_used))
+        starts = np.concatenate([[0], gaps + 1])
+        ends = np.concatenate([gaps, [len(samples) - 1]])
+        if not np.isfinite(samples[starts]).all() or np.isinf(rr_used).any():
             raise ValueError(
-                "RPeakOutlierCorrectionHrvLipponen2019 needs the first 'r_peak_sample' and all 'rr_interval_ms' "
-                "(except the last, unused one) to be present and finite. Remove or impute missing R-peaks first."
+                "RPeakOutlierCorrectionHrvLipponen2019 needs the first 'r_peak_sample' (and the first one after each "
+                "missing 'rr_interval_ms') to be present and finite, and all 'rr_interval_ms' to be finite or missing. "
+                "Remove or impute missing R-peaks first."
             )
-        # Round to the nearest sample: truncating would move a peak by one sample whenever floating-point error leaves
-        # the cumulative sum slightly below an integer.
-        rpeaks_corrected = np.rint(rr_used.cumsum() * sampling_rate_hz / 1000).astype(int)
-        rpeaks_corrected = np.append(first_sample, rpeaks_corrected + first_sample)
-        self._assert_strictly_increasing(rpeaks_corrected, "reconstructed")
-        _, rpeaks_corrected = nk.signal_fixpeaks(
-            rpeaks_corrected, int(sampling_rate_hz), iterative=False, method="Kubios"
-        )
-        rpeaks_corrected = rpeaks_corrected.astype(int)
+        segments = [
+            self._correct_segment(samples[start], rr_used[start:end], sampling_rate_hz)
+            for start, end in zip(starts, ends, strict=True)
+        ]
+        rpeaks_corrected = np.concatenate(segments)
         self._assert_strictly_increasing(rpeaks_corrected, "corrected")
-        rpeaks_result = pd.DataFrame(rpeaks_corrected, columns=["r_peak_sample"])
+        rr_corrected = np.append(np.diff(rpeaks_corrected) / sampling_rate_hz * 1000, np.nan)
+        segment_ends = np.cumsum([len(segment) for segment in segments])[:-1] - 1
+        rr_corrected[segment_ends] = np.nan
+        rpeaks_result = pd.DataFrame({"r_peak_sample": rpeaks_corrected, "rr_interval_ms": rr_corrected})
         rpeaks_result.index.name = "heartbeat_id"
 
         self.points_ = rpeaks_result
         return self
+
+    def _correct_segment(self, first_sample: float, rr_ms: np.ndarray, sampling_rate_hz: float) -> np.ndarray:
+        """Reconstruct the R-peaks of one gap-free segment from its RR intervals and apply the Kubios correction."""
+        # Round to the nearest sample: truncating would move a peak by one sample whenever floating-point error leaves
+        # the cumulative sum slightly below an integer.
+        rpeaks_corrected = np.rint(pd.Series(rr_ms).cumsum().to_numpy() * sampling_rate_hz / 1000).astype(int)
+        first = int(first_sample) if float(first_sample).is_integer() else first_sample
+        rpeaks_corrected = np.append(first, rpeaks_corrected + first)
+        self._assert_strictly_increasing(rpeaks_corrected, "reconstructed")
+        _, rpeaks_corrected = _call_backend(
+            "R-peak correction (NeuroKit signal_fixpeaks)",
+            nk.signal_fixpeaks,
+            rpeaks_corrected,
+            int(sampling_rate_hz),
+            iterative=False,
+            method="Kubios",
+        )
+        return np.asarray(rpeaks_corrected).astype(int)
 
     @staticmethod
     def _assert_strictly_increasing(samples: np.ndarray, stage: str) -> None:

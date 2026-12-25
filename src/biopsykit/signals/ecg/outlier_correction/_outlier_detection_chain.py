@@ -6,7 +6,9 @@ import pandas as pd
 from tpcp import Parameter
 from typing_extensions import Self
 
+from biopsykit.signals.ecg._rpeak_validation import _validate_ecg_input, _validate_step
 from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
+from biopsykit.utils.exceptions import ValidationError
 
 __all__ = ["RPeakOutlierDetectionChain"]
 
@@ -58,13 +60,26 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
 
         Masks must contain a boolean ``is_outlier`` column without missing values and preserve the input
         index, including its order. Misaligned masks raise an error instead of being silently aligned.
+
+        Raises
+        ------
+        ValueError
+            If ``detectors`` is not a sequence of ``(name, detector)`` pairs of outlier detectors, a detector name is
+            invalid, or a detector parameter is invalid.
+        EcgProcessingError
+            If ``sampling_rate_hz`` is not a finite positive number.
+        ValidationError
+            If ``ecg`` or ``rpeaks`` is not a dataframe, a column a detector needs is missing, the index of
+            ``rpeaks`` is not unique, or a detector returns an invalid mask.
+        InsufficientRPeaksError
+            If there are fewer R-peaks than the most demanding detector requires.
+
         """
         for name in ("points_", "outlier_masks_", "detectors_"):
             self.__dict__.pop(name, None)
         self._validate_detectors()
-        if not rpeaks.index.is_unique:
-            raise ValueError("R-peak indices must be unique.")
-        self._assert_enough_rpeaks(rpeaks)
+        _validate_ecg_input(ecg)
+        self._validate_inputs(rpeaks, sampling_rate_hz)
 
         masks = {}
         executed = []
@@ -81,33 +96,46 @@ class RPeakOutlierDetectionChain(BaseRPeakOutlierDetection):
         self.detectors_ = executed
         return self
 
+    def _assert_params(self) -> None:
+        self._validate_detectors()
+        for _, detector in self.detectors:
+            detector._assert_params()
+
+    def _required_columns(self) -> tuple[str, ...]:
+        self._validate_detectors()
+        columns: list[str] = []
+        for _, detector in self.detectors:
+            columns.extend(col for col in detector._required_columns() if col not in columns)
+        return tuple(columns)
+
     def _required_rpeaks(self) -> int:
         self._validate_detectors()
         return max((detector._required_rpeaks() for _, detector in self.detectors), default=0)
 
     def _validate_detectors(self) -> None:
         if not isinstance(self.detectors, Sequence) or isinstance(self.detectors, (str, bytes)):
-            raise TypeError("detectors must be a sequence of (name, detector) pairs.")
+            raise ValueError("detectors must be a sequence of (name, detector) pairs.")  # noqa: TRY004
         names = set()
         for entry in self.detectors:
             if not isinstance(entry, (tuple, list)) or len(entry) != 2:
-                raise TypeError("Each detector entry must be a (name, detector) pair.")
+                raise ValueError("Each detector entry must be a (name, detector) pair.")
             name, detector = entry
             if not isinstance(name, str) or not name or "__" in name or name in names:
                 raise ValueError("Detector names must be unique, nonempty strings without '__'.")
             if not isinstance(detector, BaseRPeakOutlierDetection):
-                raise TypeError(f"Detector '{name}' must inherit BaseRPeakOutlierDetection.")
+                raise ValueError(f"Detector '{name}' must inherit BaseRPeakOutlierDetection.")  # noqa: TRY004
+            _validate_step(f"detectors[{name!r}]", detector, BaseRPeakOutlierDetection, "detect_outlier")
             names.add(name)
 
 
 def _validate_outlier_mask(points: pd.DataFrame, index: pd.Index, name: str) -> pd.Series:
     if not isinstance(points, pd.DataFrame) or list(points.columns).count("is_outlier") != 1:
-        raise ValueError(f"Detector '{name}' must return a DataFrame with one 'is_outlier' column.")
+        raise ValidationError(f"Detector '{name}' must return a DataFrame with one 'is_outlier' column.")
     if not index.is_unique or not points.index.equals(index):
-        raise ValueError(f"Detector '{name}' must preserve the R-peak index and order.")
+        raise ValidationError(f"Detector '{name}' must preserve the R-peak index and order.")
     mask = points["is_outlier"]
     if not pd.api.types.is_bool_dtype(mask.dtype) or mask.isna().any():
-        raise ValueError(f"Detector '{name}' must return a boolean mask without missing values.")
+        raise ValidationError(f"Detector '{name}' must return a boolean mask without missing values.")
     mask = mask.astype(bool).copy()
     mask.index = index.copy()
     return mask
