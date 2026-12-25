@@ -11,7 +11,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect_changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tests_required: ${{ steps.detect.outputs.tests_required }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Detect prose-only changes
+      id: detect
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        TESTED_SHA: ${{ github.sha }}
+      run: |
+        # README, CHANGELOG and CONTRIBUTING are inputs to packaging or the docs build.
+        # Only the root AGENTS.md is eligible; compare complete trees, never just the last commit.
+        prose_only() {
+          git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none \
+            "$1" "$2" -- . ':(top,literal,exclude)AGENTS.md' || return 1
+          # Require a content modification of the existing regular file.
+          local change
+          change=$(git diff --raw --no-renames "$1" "$2" -- AGENTS.md) || return 1
+          [[ "$change" =~ ^:100644\ 100644\ [0-9a-f]+\ [0-9a-f]+\ M[[:space:]]AGENTS\.md$ ]]
+        }
+
+        echo 'tests_required=true' >> "$GITHUB_OUTPUT"
+        for sha in "$BASE_SHA" "$HEAD_SHA" "$TESTED_SHA"; do
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$sha^{commit}" || exit 0
+        done
+        [[ "$(git rev-parse HEAD)" == "$TESTED_SHA" ]] || exit 0
+
+        case "$EVENT_NAME" in
+          pull_request)
+            # The downstream jobs check out the PR's synthetic merge commit.
+            [[ "$(git show -s --format=%P "$TESTED_SHA")" == "$BASE_SHA $HEAD_SHA" ]] || exit 0
+            prose_only "$BASE_SHA" "$HEAD_SHA" || exit 0
+            ;;
+          push)
+            [[ "$HEAD_SHA" == "$TESTED_SHA" ]] || exit 0
+            ;;
+          *) exit 0 ;;
+        esac
+        prose_only "$BASE_SHA" "$TESTED_SHA" || exit 0
+        echo 'tests_required=false' >> "$GITHUB_OUTPUT"
+
   test_lint:
+    needs: detect_changes
+    if: ${{ always() && (needs.detect_changes.result != 'success' || needs.detect_changes.outputs.tests_required != 'false') }}
 
     runs-on: ubuntu-latest
     strategy:
@@ -44,6 +97,8 @@ jobs:
     # Checks that the lower bounds in pyproject.toml are high enough: direct dependencies are resolved to their
     # lowest allowed versions. The resolution is ephemeral (`--isolated`) and never touches uv.lock.
 
+    needs: detect_changes
+    if: ${{ always() && (needs.detect_changes.result != 'success' || needs.detect_changes.outputs.tests_required != 'false') }}
     runs-on: ubuntu-latest
 
     steps:
