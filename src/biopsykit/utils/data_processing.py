@@ -33,14 +33,12 @@ from biopsykit.utils.dtypes import (
 from biopsykit.utils.functions import se
 
 
-def _split_data_series(data: pd.DataFrame, time_intervals: pd.Series, include_start: bool) -> dict[str, pd.DataFrame]:
+def _split_data_series(time_intervals: pd.Series) -> dict[str, tuple]:
     if time_intervals.index.nlevels > 1:
         # multi-index series => second level contains start/end times of phases
         time_intervals = time_intervals.unstack().T
         time_intervals = {key: tuple(value.values()) for key, value in time_intervals.to_dict().items()}
     else:
-        if include_start:
-            time_intervals["Start"] = data.index[0].to_pydatetime().time()
         # time_intervals.sort_values(inplace=True)
         time_intervals = {
             name: (start, end)
@@ -108,15 +106,15 @@ def split_data(
         time_intervals = time_intervals.iloc[0]
 
     if isinstance(time_intervals, pd.Series):
-        time_intervals = _split_data_series(data, time_intervals, include_start)
-    elif include_start:
-        time_intervals["Start"] = (
-            data.index[0].to_pydatetime().time(),
-            next(iter(time_intervals.values())),
-        )
+        time_intervals = _split_data_series(time_intervals)
 
     data_dict = {name: data.between_time(*start_end) for name, start_end in time_intervals.items()}
     data_dict = {name: data for name, data in data_dict.items() if not data.empty}
+    # a recording that starts within a phase has no data before the first phase
+    if include_start and time_intervals and all(phase.index[0] > data.index[0] for phase in data_dict.values()):
+        first_phase = next(iter(data_dict or time_intervals))
+        start_end = (data.index[0].to_pydatetime().time(), time_intervals[first_phase][0])
+        data_dict = {"Start": data.between_time(*start_end), **data_dict}
     return data_dict
 
 
