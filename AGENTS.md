@@ -66,12 +66,13 @@ calls `uv version`) and `uv add --no-sync` (or edit `pyproject.toml` and run `uv
   the docs build, so the docs do not need `ipympl`.
 
 Before finishing a task, run the relevant tests and `poe ci_check`, and report what you ran and the result.
-For purely prose Markdown changes (e.g., `README.md`, `CHANGELOG.md`, `AGENTS.md`, `CONTRIBUTING.md`), local
+For purely prose Markdown changes (e.g., `CHANGELOG.md`, `AGENTS.md`, `CONTRIBUTING.md`), local
 pytest and `poe ci_check` runs may be skipped. Review the content, run `git diff --check`, and report the reason
 for skipping the checks. Previously successful tests remain applicable after subsequent prose-only Markdown
 changes if the tested code and base are unchanged. Changes to executable documentation, tests, code,
-configuration, dependencies, relevant data, or Markdown content consumed by tests or builds still require
-the appropriate tests and `poe ci_check`.
+configuration, dependencies, relevant data, or other inputs to Python tests or package builds (e.g., `README.md`)
+still require the appropriate tests and `poe ci_check`. Validate the documentation build as appropriate when its
+inputs change. Pure prose copied into the Sphinx documentation remains eligible for the Python-check exception.
 
 ## Code style
 

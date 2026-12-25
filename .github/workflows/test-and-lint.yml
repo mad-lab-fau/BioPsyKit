@@ -31,15 +31,17 @@ jobs:
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         TESTED_SHA: ${{ github.sha }}
       run: |
-        # README, CHANGELOG and CONTRIBUTING are inputs to packaging or the docs build.
-        # Only the root AGENTS.md is eligible; compare complete trees, never just the last commit.
+        # README is a packaging input. CHANGELOG and CONTRIBUTING are prose used by the docs build.
+        # Compare complete trees and accept only content modifications of existing root prose files.
         prose_only() {
-          git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none \
-            "$1" "$2" -- . ':(top,literal,exclude)AGENTS.md' || return 1
-          # Require a content modification of the existing regular file.
-          local change
-          change=$(git diff --raw --no-renames "$1" "$2" -- AGENTS.md) || return 1
-          [[ "$change" =~ ^:100644\ 100644\ [0-9a-f]+\ [0-9a-f]+\ M[[:space:]]AGENTS\.md$ ]]
+          local changes change
+          local allowed='^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M[[:space:]](AGENTS|CHANGELOG|CONTRIBUTING)\.md$'
+          changes=$(git diff --raw --no-abbrev --no-renames --no-ext-diff --no-textconv \
+            --ignore-submodules=none "$1" "$2" --) || return 1
+          [[ -n "$changes" ]] || return 1
+          while IFS= read -r change; do
+            [[ "$change" =~ $allowed ]] || return 1
+          done <<< "$changes"
         }
 
         echo 'tests_required=true' >> "$GITHUB_OUTPUT"
