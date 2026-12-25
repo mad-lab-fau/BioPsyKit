@@ -150,7 +150,8 @@ def test_hrv_extraction_raises_below_minimum(hrv_types, minimum, extracted):
 
 def test_hrv_extraction_keeps_type_validation_first(extracted):
     _, peaks = extracted
-    with pytest.raises(TypeError, match="Invalid hrv_type"):
+    # re-pinned: TypeError -> ValueError
+    with pytest.raises(ValueError, match="Invalid hrv_type"):
         HrvExtraction(hrv_types="bogus").extract(rpeaks=peaks.iloc[:0], sampling_rate_hz=FS)
 
 
@@ -217,25 +218,27 @@ def test_pipeline_failure_clears_previous_results(datapoint):
 
 @pytest.mark.parametrize("compute_hrv", [True, False])
 @pytest.mark.parametrize("policy", ["warn", "ignore"])
-def test_pipeline_with_no_detectable_peaks_raises_uniform_error(compute_hrv, policy, datapoint):
+def test_pipeline_with_no_detectable_peaks_returns_empty_results(compute_hrv, policy, datapoint):
+    # re-pinned: warn/ignore used to raise InsufficientRPeaksError("EcgProcessingPipeline requires at least ...");
+    # they now return empty typed R-peaks (see test_ecg_error_contract.py for the full contract)
     flat = SimpleNamespace(ecg=datapoint.ecg.iloc[:1000].assign(ecg=0.0), sampling_rate_hz=FS)
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(
         compute_hrv=compute_hrv, handle_missing_events=policy
     )
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        with pytest.raises(InsufficientRPeaksError) as err:
-            pipeline.run(flat)
-    assert_uniform_error(err, "EcgProcessingPipeline", 4, 0)
-    assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        pipeline.run(flat)
+    assert (len(caught) >= 1) == (policy == "warn")
+    assert pipeline.rpeaks_.empty
+    assert pipeline.rpeaks_raw_.empty
 
 
-def test_pipeline_with_raise_policy_keeps_extractor_error(datapoint):
+def test_pipeline_with_raise_policy_raises_uniform_error_from_extractor(datapoint):
+    # re-pinned: plain EcgProcessingError -> InsufficientRPeaksError (the same class as with warn/ignore)
     flat = SimpleNamespace(ecg=datapoint.ecg.iloc[:1000].assign(ecg=0.0), sampling_rate_hz=FS)
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline()
-    with pytest.raises(EcgProcessingError) as err:
+    with pytest.raises(InsufficientRPeaksError, match="Too few R peaks"):
         pipeline.run(flat)
-    assert not isinstance(err.value, InsufficientRPeaksError)
 
 
 @pytest.mark.parametrize("imputation_type", ["linear_interpolation", "moving_average"])
@@ -263,11 +266,12 @@ def test_pipeline_with_detector_flagging_everything_raises_uniform_error(compute
     assert not any(hasattr(pipeline, name) for name in RESULT_ATTRS)
 
 
-def test_invalid_detector_in_chain_keeps_type_error_in_detector_and_pipeline(extracted, datapoint):
+def test_invalid_detector_in_chain_raises_value_error_in_detector_and_pipeline(extracted, datapoint):
     ecg, peaks = extracted
     chain = RPeakOutlierDetectionChain(detectors=[("a", object())])
-    with pytest.raises(TypeError, match="must inherit BaseRPeakOutlierDetection"):
+    # re-pinned: TypeError -> ValueError
+    with pytest.raises(ValueError, match="must inherit BaseRPeakOutlierDetection"):
         chain.detect_outlier(ecg=ecg, rpeaks=peaks, sampling_rate_hz=FS)
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline().set_params(outlier_detection_algo=chain)
-    with pytest.raises(TypeError, match="must inherit BaseRPeakOutlierDetection"):
+    with pytest.raises(ValueError, match="must inherit BaseRPeakOutlierDetection"):
         pipeline.run(datapoint)
