@@ -579,6 +579,12 @@
   filtering changes described above.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
+- `biopsykit.signals.imu.wear_detection`, `biopsykit.sleep.sleep_processing_pipeline`:
+  `WearDetection.get_major_wear_block` returns `None` instead of raising `ValueError: attempt to get argmax of an empty
+  sequence` if the wear detection result is empty or contains no wear block (e.g., all non-wear data, #102).
+  `WearDetection.cut_to_wear_block(data, None)` returns empty data, and `predict_pipeline_acceleration` returns an empty
+  dict for such input (as for other inputs without a usable result) instead of raising. Results for data with at least
+  one wear block are unchanged; code that calls `get_major_wear_block` itself must check for `None`.
 
 ### Changes
 
