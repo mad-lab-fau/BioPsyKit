@@ -4,11 +4,13 @@
 
 ### Dependencies
 
-- NumPy 2 is required (`numpy>=2,<3`; 0.14.0 required `numpy>=1.26,<2`). Matplotlib must be `>=3.9,<4` (0.14.0: `<3.9`),
-  which makes BioPsyKit compatible with packages that need matplotlib 3.9 or newer.
-- NeuroKit2 `>=0.2.13,<0.3`, pandas `>=2.2.2,<3`, SciPy `>=1.13,<2`, scikit-learn `>=1.5,<2`, and the optional
-  `mne` extra `>=1.10.0,<2`.
-- Python `>=3.10,<4.0` (tested with 3.10 to 3.13).
+- `biopsykit`: NumPy 2 is required (`numpy>=2,<3`; 0.14.0 required `numpy>=1.26,<2`). Matplotlib must be
+  `>=3.9,<4` (0.14.0: `<3.9`), which makes BioPsyKit compatible with packages that need matplotlib 3.9 or newer.
+- `biopsykit`: NeuroKit2 `>=0.2.13,<0.3`, pandas `>=2.2.2,<3`, SciPy `>=1.13,<2`, scikit-learn `>=1.5,<2`, and the
+  optional `mne` extra `>=1.10.0,<2`.
+- `biopsykit`: Python `>=3.10,<4.0` (tested with 3.10 to 3.13).
+- `biopsykit`: `ts2vg` is no longer installed; install it separately for NeuroKit's visibility-graph detectors.
+  Further new or raised minimum versions: see Changes.
 - This release contains many breaking changes, please read the section "Breaking changes" before upgrading.
 
 ### Breaking changes
@@ -416,6 +418,10 @@
   without sample labels. The default (`None`) skips the check (#111).
 
 ### Bugfixes
+- `biopsykit.signals.ecg`: The actions of the statistical RR outlier detectors return `self` again, so calls can be
+  chained as for all other tpcp algorithms (#57).
+- `biopsykit.signals.ecg`: `HrvExtraction` no longer overwrites its parameter `hrv_types`, and `hrv_extraction_algo`
+  stays unchanged after `extract` (#58).
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
   and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
