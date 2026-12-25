@@ -34,6 +34,13 @@ class HrvExtraction(Algorithm):
     raise :class:`~biopsykit.utils.exceptions.ValidationError`. Missing values in the R-peaks (``r_peak_sample``) give
     NaN for all HRV parameters of the configured HRV types (one row), instead of dropping the missing R-peaks. Infinite
     or non-increasing R-peak samples raise :class:`ValueError`.
+
+    If the R-peaks have an ``rr_interval_ms`` column, a missing ``rr_interval_ms`` (except for the last R-peak) marks
+    an RR interval that spans missing ECG samples (a gap, see
+    :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`). These RR intervals are excluded, and
+    NeuroKit excludes differences of successive RR intervals across a gap (e.g., for ``HRV_RMSSD``). Frequency-domain
+    features interpolate the RR series across gaps. If fewer valid RR intervals remain than the HRV types need, all HRV
+    parameters are NaN. Without missing ``rr_interval_ms``, the HRV is computed from ``r_peak_sample`` as before.
     """
 
     _action_methods = "extract"
@@ -146,10 +153,13 @@ class HrvExtraction(Algorithm):
         hrv_methods = {key: self.HRV_METHODS[key] for key in hrv_types if key in self.HRV_METHODS}
 
         # compute HRV parameters
+        hrv_input = self._hrv_input(rpeaks, sampling_rate_hz)
+        if hrv_input is None:
+            # too few RR intervals remain after excluding the ones that span gaps
+            self.hrv_extracted_ = self._nan_result()
+            return self
         hrv_data = [
-            _call_backend(
-                f"HRV extraction ({key})", hrv_methods[key], rpeaks["r_peak_sample"], sampling_rate=sampling_rate_hz
-            )
+            _call_backend(f"HRV extraction ({key})", hrv_methods[key], hrv_input, sampling_rate=sampling_rate_hz)
             for key in hrv_methods
         ]
         hrv_data = pd.concat(hrv_data, axis=1)
@@ -164,6 +174,21 @@ class HrvExtraction(Algorithm):
 
         self.hrv_extracted_ = hrv_data
         return self
+
+    def _hrv_input(self, rpeaks: pd.DataFrame, sampling_rate_hz: float) -> pd.Series | dict | None:
+        """Return the NeuroKit HRV input: R-peak samples, or RR intervals without the ones that span gaps."""
+        if "rr_interval_ms" not in rpeaks.columns:
+            return rpeaks["r_peak_sample"]
+        spans_gap = np.isnan(rpeaks["rr_interval_ms"].to_numpy(dtype=float, na_value=np.nan)[:-1])
+        if not spans_gap.any():
+            return rpeaks["r_peak_sample"]
+        samples = rpeaks["r_peak_sample"].to_numpy(dtype=float)
+        valid = ~spans_gap
+        if valid.sum() < self._required_rpeaks() - 1 or valid.sum() < 1:
+            return None
+        rri_ms = np.diff(samples) / sampling_rate_hz * 1000
+        rri_time_s = samples[1:] / sampling_rate_hz
+        return {"RRI": rri_ms[valid], "RRI_Time": rri_time_s[valid]}
 
     def _nan_result(self) -> pd.DataFrame:
         """Return one row with NaN for every HRV parameter of the configured HRV types."""

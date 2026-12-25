@@ -32,6 +32,10 @@ class RPeakOutlierCorrection(Algorithm):
     R-peaks that remain after outlier removal and interpolation (the error message then ends with
     "(after outlier removal)").
 
+    Only outliers are imputed. Missing ``rr_interval_ms`` values in the input (e.g., RR intervals that span missing
+    ECG samples, see :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`) stay missing, and so does
+    their ``heart_rate_bpm``. The interpolated heart rate in ``ecg_processed_`` is NaN at missing ECG samples.
+
     Attributes
     ----------
     ecg_processed_ : :class:`~pandas.DataFrame`
@@ -114,6 +118,35 @@ class RPeakOutlierCorrection(Algorithm):
                 raise ValidationError("'outlier_detection_results' must not contain missing values.")
         return pd.concat(list(items), axis=1).any(axis=1)
 
+    @staticmethod
+    def _interpolate_heart_rate(
+        rpeaks: pd.DataFrame, n_samples: int, rr_missing_index: pd.Index, ecg_missing: np.ndarray
+    ) -> np.ndarray:
+        """Interpolate the heart rate of the R-peaks to all ECG samples; NaN at missing ECG samples."""
+        if rr_missing_index.empty and not ecg_missing.any():
+            return _call_backend(
+                "Heart rate interpolation",
+                nk.signal_interpolate,
+                x_values=np.squeeze(rpeaks["r_peak_sample"].values),
+                y_values=np.squeeze(rpeaks["heart_rate_bpm"].values),
+                x_new=np.arange(0, n_samples),
+            )
+        hr_valid = rpeaks.dropna(subset=["r_peak_sample", "heart_rate_bpm"])
+        if len(hr_valid) < 2:
+            return np.full(n_samples, np.nan)
+        heart_rate = np.asarray(
+            _call_backend(
+                "Heart rate interpolation",
+                nk.signal_interpolate,
+                x_values=hr_valid["r_peak_sample"].to_numpy(dtype=float),
+                y_values=hr_valid["heart_rate_bpm"].to_numpy(dtype=float),
+                x_new=np.arange(0, n_samples),
+            ),
+            dtype=float,
+        )
+        heart_rate[ecg_missing] = np.nan
+        return heart_rate
+
     def correct_outlier(
         self,
         *,
@@ -166,6 +199,9 @@ class RPeakOutlierCorrection(Algorithm):
             raise ValidationError("The 'r_peak_time' of every outlier must be contained in the index of 'ecg'.")
         imputation_params = self.imputation_params if self.imputation_params is not None else {}
         rpeaks = rpeaks.copy()
+        # RR intervals that are already missing (they span missing ECG samples) stay missing: only outliers are imputed
+        rr_missing_index = rpeaks.index[rpeaks["rr_interval_ms"].isna().to_numpy()]
+        ecg_missing = ecg["ecg"].isna().to_numpy() if "ecg" in ecg.columns else np.zeros(len(ecg), dtype=bool)
         # get the last sample because it will get lost when computing the RR interval
         # last_sample = rpeaks.iloc[-1]
 
@@ -199,6 +235,7 @@ class RPeakOutlierCorrection(Algorithm):
 
         # interpolate all columns (except rr_interval_ms if imputation_type is moving average)
         rpeaks = rpeaks.interpolate(method="linear", limit_direction="both")
+        rpeaks.loc[rr_missing_index, "rr_interval_ms"] = np.nan
         # drop duplicate R peaks (can happen during outlier correction at edge cases)
         rpeaks = rpeaks.drop_duplicates(subset="r_peak_sample")
         # outlier removal can leave too few distinct peaks for the heart-rate interpolation
@@ -210,14 +247,7 @@ class RPeakOutlierCorrection(Algorithm):
         )
 
         rpeaks = rpeaks.assign(heart_rate_bpm=(60 / rpeaks["rr_interval_ms"]) * 1000)
-        heart_rate_interpolated = _call_backend(
-            "Heart rate interpolation",
-            nk.signal_interpolate,
-            x_values=np.squeeze(rpeaks["r_peak_sample"].values),
-            y_values=np.squeeze(rpeaks["heart_rate_bpm"].values),
-            x_new=np.arange(0, len(ecg)),
-        )
-        ecg = ecg.assign(heart_rate_bpm=heart_rate_interpolated)
+        ecg = ecg.assign(heart_rate_bpm=self._interpolate_heart_rate(rpeaks, len(ecg), rr_missing_index, ecg_missing))
 
         rpeaks = rpeaks.assign(r_peak_sample=rpeaks["r_peak_sample"].round())
         # reindex
