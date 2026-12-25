@@ -491,3 +491,8 @@ def test_remove_first_retains_participants_without_remaining_samples():
     for function in (saliva.initial_value, saliva.max_value, saliva.max_increase, saliva.auc):
         result = function(only_first, remove_first=True)
         assert result.isna().all().all()
+
+
+def test_explicit_order_with_mixed_type_sample_labels():
+    data = pre_post_data(labels=(0, "post", "followup"))
+    np.testing.assert_array_equal(auc(data, order=[0, "post", "followup"]).iloc[0], [270, 210])

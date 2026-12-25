@@ -258,7 +258,8 @@ def sample_times_datetime_to_minute(
     else:
         labels = sample_times.columns
         if order is None or (isinstance(order, str) and order == "sample"):
-            labels = labels.sort_values()
+            if isinstance(labels.dtype, pd.CategoricalDtype):
+                labels = labels.sort_values()
             labels = labels[_sample_order(labels)]
         elif isinstance(order, str):
             raise ValueError("For wide sample times, order must be a sequence of sample labels.")
@@ -431,7 +432,12 @@ def _resolve_sample_order(data: pd.DataFrame, order: str | Sequence | None = Non
     """
     _assert_unique_sample_index(data)
     # sample labels in the (sorted) order in which pandas unstacks them
-    labels = data.index.get_level_values("sample").unique().sort_values()
+    if data.index.nlevels > 1:
+        labels = pd.Series(np.zeros(len(data)), index=data.index).unstack(level="sample").columns
+    else:
+        labels = data.index.unique()
+        if isinstance(labels.dtype, pd.CategoricalDtype):
+            labels = labels.sort_values()
     if order is None:
         return labels[_sample_order(labels)]
     if isinstance(order, str):
