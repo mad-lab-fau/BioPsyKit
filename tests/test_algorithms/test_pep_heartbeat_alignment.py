@@ -128,7 +128,7 @@ def test_missing_nan_reason_is_handled_consistently(enriched_tables, missing):
 
 
 def test_producer_to_consumer_pipeline(producer_tables):
-    """Real producer output flows through the validators into the PEP result; row order and IDs are preserved."""
+    """Real producer output flows through the validators into the PEP result; values are pinned."""
     heartbeats, q, _, b = producer_tables
 
     result = (
@@ -138,12 +138,18 @@ def test_producer_to_consumer_pipeline(producer_tables):
     )
 
     assert result.index.equals(heartbeats.index)
-    pd.testing.assert_series_equal(
-        result["pep_sample"].astype("Float64"),
-        (b["b_point_sample"] - q["q_peak_sample"]).where(lambda s: s >= 0).astype("Float64"),
-        check_names=False,
-    )
-    assert result["pep_ms"].dropna().notna().all()
+    assert len(result) == 15
+    # 1000 Hz: one sample is one millisecond
+    pd.testing.assert_series_equal(result["pep_ms"], result["pep_sample"] / FS * 1000, check_names=False)
+    assert result["pep_ms"].isna().sum() == 0
+    # pinned values of the first, a middle, and the last heartbeat (Q-peak, B-point and PEP in samples)
+    expected = {0: (423, 486, 63), 5: (3693, 3791, 98), 14: (9572, 9662, 90)}
+    for beat, (q_sample, b_sample, pep_sample) in expected.items():
+        assert result.loc[beat, ["q_peak_sample", "b_point_sample", "pep_sample"]].tolist() == [
+            q_sample,
+            b_sample,
+            pep_sample,
+        ]
     assert result["rr_interval_sample"].equals(heartbeats["rr_interval_sample"].astype("Int64"))
 
 
@@ -249,3 +255,52 @@ def test_outlier_correction_matches_c_points_by_id(corrector, producer_tables):
     for bad in bad_inputs.values():
         with pytest.raises(ValidationError, match="heartbeat IDs"):
             corrector().correct_outlier(b_points=b, c_points=bad, sampling_rate_hz=FS)
+
+
+def test_missing_and_dtype_mismatched_ids_have_consistent_messages(enriched_tables):
+    """Missing IDs get their own message, and IDs that print alike but differ in dtype say so."""
+    h, q, b = enriched_tables
+    with pytest.raises(ValidationError, match=r"q_peak_samples must not have missing heartbeat IDs.*1 heartbeat"):
+        PepExtraction().extract(
+            heartbeats=h,
+            q_peak_samples=q.set_axis(pd.Index([10, 20, pd.NA], dtype="Int64", name="heartbeat_id")),
+            b_point_samples=b,
+            sampling_rate_hz=100,
+        )
+    with pytest.raises(ValidationError, match=r"b_point_samples must not have missing heartbeat IDs"):
+        PepExtraction().extract(
+            heartbeats=h,
+            q_peak_samples=q,
+            b_point_samples=b.set_axis(
+                pd.MultiIndex.from_tuples([(1, 10), (1, 20), (1, None)], names=["phase", "heartbeat_id"])
+            ),
+            sampling_rate_hz=100,
+        )
+    with pytest.raises(ValidationError, match=r"dtypes differ \(heartbeats: int64, q_peak_samples: object\)"):
+        PepExtraction().extract(
+            heartbeats=h,
+            q_peak_samples=q.set_axis(_ids(["10", "20", "30"])),
+            b_point_samples=b,
+            sampling_rate_hz=100,
+        )
+
+
+def test_subset_of_heartbeats_needs_matching_event_tables(enriched_tables):
+    """A heartbeat subset (e.g., one phase) raises with the full event tables; subsetting them with ``.loc`` works."""
+    h, q, b = enriched_tables
+    subset = h.iloc[:2]
+    with pytest.raises(ValidationError, match=r"additional in q_peak_samples: \[30\]"):
+        PepExtraction().extract(heartbeats=subset, q_peak_samples=q, b_point_samples=b, sampling_rate_hz=100)
+
+    result = (
+        PepExtraction()
+        .extract(
+            heartbeats=subset,
+            q_peak_samples=q.loc[subset.index],
+            b_point_samples=b.loc[subset.index],
+            sampling_rate_hz=100,
+        )
+        .pep_results_
+    )
+
+    assert result["pep_ms"].tolist() == [300.0, 400.0]

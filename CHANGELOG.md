@@ -427,11 +427,15 @@
   the result columns `rr_interval_sample`, `rr_interval_ms` and `heart_rate_bpm` are missing values (not
   reconstructed), `start_time` is passed through as `heartbeat_start_time` only if present, and a missing `nan_reason`
   gives no reason. The three tables are matched by `heartbeat_id` and the result follows the order of `heartbeats`.
-  Duplicated, missing or additional heartbeat IDs raise a `ValidationError` (before: missing IDs gave silent NaN PEP
-  values, additional IDs were dropped silently, duplicates failed with a pandas error). The same check applies to the
-  C-points of `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018` (before: `KeyError` for
-  missing IDs); all three outlier correctors accept B-points without `nan_reason`. PEP values for valid, consistently
-  labeled inputs are unchanged.
+  Duplicated, missing, or additional heartbeat IDs raise a `ValidationError` (before: missing IDs gave silent NaN PEP
+  values, additional IDs were dropped silently, duplicates failed with a pandas error). This also applies to a subset
+  of heartbeats (e.g., one phase) combined with the full Q-peak and B-point tables, which used to return the results of
+  the subset: pass `q.loc[heartbeats.index]` and `b.loc[heartbeats.index]` instead. Empty `heartbeats` with non-empty
+  event tables used to return an empty result and now raise as well. Missing (NaN/NA) heartbeat IDs are rejected, and
+  the error message names differing ID dtypes (e.g., `"0"` versus `0`). The same check applies to the C-points of
+  `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018` (before: `KeyError` for missing or
+  additional IDs); all three outlier correctors accept B-points without `nan_reason`. PEP values for valid,
+  consistently labeled inputs are unchanged.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
