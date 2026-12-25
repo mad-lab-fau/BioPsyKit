@@ -1,3 +1,4 @@
+import sys
 import warnings
 
 import numpy as np
@@ -84,11 +85,70 @@ class TestWindowCoordinates:
         assert list(diffs) == [pd.Timedelta(seconds=31 / FS)]
 
     def test_coordinates_use_actual_timestamps(self):
-        # recording with a different (but still regular) rate than the nominal one is not guessed: positions are
-        # looked up in the index, so a shifted start is reflected exactly
+        # a shifted start (with microseconds) is reflected exactly
         data = _make_data(start="2024-06-01 12:00:00.123456")
         algo = EegBandPower().extract(data, sampling_rate_hz=FS)
         assert algo.windows_["start"].iloc[0] == pd.Timestamp("2024-06-01 12:00:00.123456", tz="America/New_York")
+
+    def test_index_rate_differs_from_declared_rate(self):
+        # Samples 1/256 s apart (like eeg_muse_example.csv), but declared as 250 Hz. The sampling rate is the
+        # responsibility of the caller and is not compared with the index: the windows are 256 samples = 1.0 s long
+        # and 31 samples = 0.121094 s apart in the index, no error and no warning.
+        n = 2560
+        index = pd.DatetimeIndex(
+            pd.Timestamp("2024-06-01 12:00:00", tz="Europe/Berlin") + pd.to_timedelta(np.arange(n) / 256, unit="s")
+        )
+        data = pd.DataFrame({"a": np.sin(2 * np.pi * 10 * np.arange(n) / 256)}, index=index)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            algo = EegBandPower().extract(data, sampling_rate_hz=FS)
+        w = algo.windows_
+        np.testing.assert_array_equal(w["start"].to_numpy(), index[w["start_sample"]].to_numpy())
+        np.testing.assert_array_equal(w["end"].to_numpy(), index[w["end_sample"] - 1].to_numpy())
+        assert (w["end"] - w["start"] == pd.Timedelta(seconds=255 / 256)).all()
+        assert w["start"].diff().dropna().eq(pd.Timedelta(seconds=31 / 256)).all()
+        # frequencies are scaled by 250/256: the 10 Hz sine is analyzed as 9.77 Hz (still alpha)
+        assert (algo.band_power_.idxmax(axis=1) == "alpha").all()
+
+    def test_millisecond_rounded_timestamps(self):
+        # 256 Hz timestamps rounded to the millisecond: steps of 3 or 4 ms (as in eeg_muse_example.csv)
+        n = 1024
+        index = (
+            pd.Timestamp("2024-06-01 12:00:00", tz="UTC")
+            + pd.to_timedelta(np.round(np.arange(n) / 256 * 1000), unit="ms")
+        ).as_unit("ms")
+        assert set(np.diff(index.asi8)) == {3, 4}
+        data = pd.DataFrame({"a": np.random.default_rng(1).normal(size=n)}, index=index)
+        w = EegBandPower().extract(data, sampling_rate_hz=256.0).windows_
+        np.testing.assert_array_equal(w["start"].to_numpy(), index[w["start_sample"]].to_numpy())
+        np.testing.assert_array_equal(w["end"].to_numpy(), index[w["end_sample"] - 1].to_numpy())
+        expected_center = w["start"] + (w["end"] - w["start"]) / 2
+        pd.testing.assert_series_equal(w["center"], expected_center, check_names=False)
+
+    @pytest.mark.parametrize("unit", ["ns", "us", "ms"])
+    @pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+    def test_center_is_exact_midpoint_for_all_resolutions(self, unit, tz):
+        # 4 samples at 1 kHz span 3 ms (0..3 ms): the exact center is 1.5 ms, not 1 ms
+        index = pd.date_range("2024-01-01", periods=16, freq="1ms", tz=tz).as_unit(unit)
+        data = pd.DataFrame({"a": np.random.default_rng(0).normal(size=16)}, index=index)
+        algo = EegBandPower(n_fft=4, n_per_seg=4, n_overlap=2, fmin=0).extract(data, sampling_rate_hz=1000.0)
+        w = algo.windows_
+        t0 = index[0]
+        assert (w["end"] - w["start"] == pd.Timedelta(milliseconds=3)).all()
+        assert w["center"].iloc[0] == t0 + pd.Timedelta(microseconds=1500)
+        assert w["center"].iloc[1] == t0 + pd.Timedelta(microseconds=3500)
+        assert algo.band_power_.index.equals(pd.DatetimeIndex(w["center"]))
+
+    def test_gap_is_not_flagged(self):
+        # documented behavior: 1 s removed from the middle; windows spanning the gap are computed from the
+        # consecutive samples and their coordinates show the longer time span
+        data = _make_data()
+        gap = data.drop(data.index[1000:1250])
+        algo = EegBandPower().extract(gap, sampling_rate_hz=FS)
+        span = algo.windows_["end"] - algo.windows_["start"]
+        assert (span > pd.Timedelta(seconds=255 / FS)).sum() == 8
+        assert span.max() == pd.Timedelta(seconds=255 / FS + 1.0)
+        assert algo.band_power_.notna().all(axis=None)
 
     def test_custom_window_settings(self):
         data = _make_data()
@@ -162,6 +222,76 @@ class TestMissingAndInvalid:
             res.band_power_[~hit.to_numpy()].to_numpy(), ref.band_power_[~hit.to_numpy()].to_numpy()
         )
         pd.testing.assert_frame_equal(res.windows_, ref.windows_)
+
+    @pytest.mark.parametrize("tz", [None, "America/New_York"])
+    def test_nat_only_affects_overlapping_windows(self, tz):
+        data = _make_data(tz=tz)
+        ref = EegBandPower().extract(data, sampling_rate_hz=FS)
+        bad = data.copy()
+        index = bad.index.to_series().reset_index(drop=True)
+        index.iloc[1000] = pd.NaT
+        bad.index = pd.DatetimeIndex(index)
+        res = EegBandPower().extract(bad, sampling_rate_hz=FS)
+        w = ref.windows_
+        hit = ((w["start_sample"] <= 1000) & (1000 < w["end_sample"])).to_numpy()
+        assert hit.sum() == 8
+        assert res.band_power_[hit].isna().all(axis=None)
+        for col in ("start", "center", "end"):
+            assert res.windows_[col][hit].isna().all()
+            assert res.windows_[col].dt.tz == data.index.tz
+            pd.testing.assert_series_equal(res.windows_[col][~hit], w[col][~hit])
+        assert res.band_power_.index.isna().sum() == 8
+        np.testing.assert_array_equal(res.band_power_[~hit].to_numpy(), ref.band_power_[~hit].to_numpy())
+        pd.testing.assert_frame_equal(res.windows_[["start_sample", "end_sample"]], w[["start_sample", "end_sample"]])
+
+    def test_nat_ignored_for_ordering_but_unordered_raises(self):
+        data = _make_data()
+        index = data.index.to_series().reset_index(drop=True)
+        index.iloc[10] = pd.NaT
+        index.iloc[500], index.iloc[501] = index.iloc[501], index.iloc[500]
+        data.index = pd.DatetimeIndex(index)
+        with pytest.raises(ValueError, match="strictly increasing"):
+            EegBandPower().extract(data, sampling_rate_hz=FS)
+
+    def test_nullable_dtype(self):
+        data = _make_data()
+        ref = EegBandPower().extract(data, sampling_rate_hz=FS)
+        nullable = data.astype("Float64")
+        pd.testing.assert_frame_equal(
+            EegBandPower().extract(nullable, sampling_rate_hz=FS).band_power_, ref.band_power_
+        )
+        nullable.iloc[1000, 0] = pd.NA
+        ref_nan = data.copy()
+        ref_nan.iloc[1000, 0] = np.nan
+        res = EegBandPower().extract(nullable, sampling_rate_hz=FS).band_power_
+        pd.testing.assert_frame_equal(res, EegBandPower().extract(ref_nan, sampling_rate_hz=FS).band_power_)
+        assert res.isna().all(axis=1).sum() == 8
+
+    def test_missing_mne_backend(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "mne", None)
+        monkeypatch.setitem(sys.modules, "mne.time_frequency", None)
+        with pytest.raises(ImportError, match=r"biopsykit\[mne\]"):
+            EegBandPower().extract(_make_data(), sampling_rate_hz=FS)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"relative": "no"}, "relative"),
+            ({"relative": 1}, "relative"),
+            ({"n_overlap": 225.7}, "n_overlap"),
+            ({"n_per_seg": True}, "n_per_seg"),
+            ({"n_per_seg": 128.0, "n_overlap": 10}, "n_per_seg"),
+            ({"n_fft": 256.0}, "n_fft"),
+            ({"n_fft": None}, "n_fft"),
+        ],
+    )
+    def test_parameter_types(self, kwargs, match):
+        with pytest.raises(TypeError, match=match):
+            EegBandPower(**kwargs).extract(_make_data(), sampling_rate_hz=FS)
+
+    def test_numpy_integer_and_bool_parameters(self):
+        algo = EegBandPower(relative=np.bool_(False), n_fft=np.int64(256), n_overlap=np.int64(225))
+        assert len(algo.extract(_make_data(), sampling_rate_hz=FS).band_power_) == 73
 
     def test_all_nan_channel_gives_nan(self):
         data = _make_data()

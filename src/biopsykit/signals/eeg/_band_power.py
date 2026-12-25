@@ -36,14 +36,30 @@ class EegBandPower(Algorithm):
 
     * ``start``: timestamp of the first sample of the window
     * ``end``: timestamp of the last sample of the window (inclusive)
-    * ``center``: midpoint between ``start`` and ``end``
+    * ``center``: exact midpoint between ``start`` and ``end`` (computed in nanoseconds, so it is not rounded to the
+      resolution of the input index; the returned timestamps have nanosecond resolution)
+
+    The center is ``(n_per_seg - 1) / 2`` samples after ``start``. The time axis of
+    :func:`scipy.signal.spectrogram` uses ``n_per_seg / 2`` samples (half a sample, i.e., ``0.5 / sampling_rate_hz``,
+    later), because it refers to the window as an interval of ``n_per_seg`` sample periods.
 
     The timezone of the input index is preserved (a timezone-naive index stays naive). The coordinates are looked up
-    at the actual sample positions, so they are only correct for windows without a gap in the recording.
+    in the index at the actual sample positions of each window. Consequently:
+
+    * Gaps: if samples are missing from a window (e.g., a recording interruption), the window still consists of
+      ``n_per_seg`` consecutive samples. Its power is computed as if the signal were continuous, and ``start``,
+      ``center`` and ``end`` show the true (longer) time span. Gaps are neither detected nor flagged.
+    * Sampling rate: ``sampling_rate_hz`` defines the frequency axis and the default ``n_overlap``. It is **not**
+      compared to the spacing of the index. It is the responsibility of the caller to pass the true sampling rate;
+      if it differs from the index spacing (e.g., data sampled at 256 Hz but declared as 250 Hz), the PSD frequencies
+      are scaled by the ratio of the two rates, and the window coordinates still follow the index.
+
     Samples after the last full window are not analyzed (as in Welch's method).
 
     Missing data propagates as NaN: a window that contains a NaN sample in any channel is NaN in all bands, all other
-    windows are unchanged. Infinite values raise a :class:`ValueError`.
+    windows are unchanged. A missing timestamp (``NaT``) is handled in the same way: windows that contain a ``NaT``
+    sample have NaN band power and ``NaT`` coordinates (``start``, ``center``, ``end``), all other windows are
+    unchanged. The remaining timestamps must be strictly increasing. Infinite values raise a :class:`ValueError`.
 
     Parameters
     ----------
@@ -123,7 +139,8 @@ class EegBandPower(Algorithm):
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            EEG data with a strictly increasing :class:`~pandas.DatetimeIndex` and one column per channel
+            EEG data with a :class:`~pandas.DatetimeIndex` (strictly increasing, ``NaT`` allowed) and one column per
+            channel. Nullable dtypes (e.g., ``Float64``) are supported, ``pd.NA`` is treated as NaN.
         sampling_rate_hz : float
             sampling rate of ``data`` in Hz
 
@@ -136,20 +153,27 @@ class EegBandPower(Algorithm):
         ------
         TypeError
             if ``data`` is not a :class:`~pandas.DataFrame`
+        ImportError
+            if ``mne`` is not installed (``pip install "biopsykit[mne]"``)
         ValueError
-            if the index is not a strictly increasing :class:`~pandas.DatetimeIndex`, ``data`` has no column,
-            contains infinite values, the sampling rate or the frequency bands or Welch settings are invalid
+            if the index is not a :class:`~pandas.DatetimeIndex` with strictly increasing timestamps (ignoring
+            ``NaT``), ``data`` has no column, contains infinite values, the sampling rate, the frequency bands or
+            the Welch settings are invalid
         :class:`~biopsykit.utils.exceptions.InsufficientSignalDurationError`
             if ``data`` has fewer samples than one Welch window (derives from :class:`ValueError`)
 
         """
-        from mne.time_frequency import psd_array_welch  # noqa: PLC0415
+        try:
+            from mne.time_frequency import psd_array_welch  # noqa: PLC0415
+        except ImportError as error:
+            raise ImportError("EegBandPower requires the 'biopsykit[mne]' extra.") from error
 
         freq_bands = self._get_freq_bands()
         values, index = self._validate_data(data, sampling_rate_hz)
 
-        n_per_seg = self.n_fft if self.n_per_seg is None else int(self.n_per_seg)
-        n_overlap = int(0.9 * sampling_rate_hz) if self.n_overlap is None else int(self.n_overlap)
+        self._check_parameters()
+        n_per_seg = self.n_fft if self.n_per_seg is None else self.n_per_seg
+        n_overlap = int(0.9 * sampling_rate_hz) if self.n_overlap is None else self.n_overlap
         fmax = sampling_rate_hz / 2 if self.fmax is None else self.fmax
         if not 0 < n_per_seg <= self.n_fft:
             raise ValueError(f"'n_per_seg' ({n_per_seg}) must be positive and not larger than 'n_fft' ({self.n_fft}).")
@@ -190,18 +214,24 @@ class EegBandPower(Algorithm):
             window_has_nan = (cum[end_samples] - cum[start_samples]) > 0  # (n_windows, n_channels)
             psds = np.where(window_has_nan.T[:, None, :], np.nan, psds)
 
+        # a window is invalid if it contains a missing timestamp
+        cum_nat = np.concatenate([[0], np.cumsum(index.isna())])
+        window_has_nat = (cum_nat[end_samples] - cum_nat[start_samples]) > 0
+
         bands = []
         for fmin_band, fmax_band in freq_bands.values():
             psds_band = psds[:, (freqs >= fmin_band) & (freqs < fmax_band)]
             # sum over the frequency bins, mean over the channels -> (n_windows,)
             bands.append(psds_band.sum(axis=1).mean(axis=0))
         band_power = pd.DataFrame(np.array(bands).T, columns=list(freq_bands.keys()))
+        band_power.loc[window_has_nat] = np.nan
         if self.relative:
             band_power = band_power.div(band_power.sum(axis=1), axis=0)
 
         start = index[start_samples]
         end = index[end_samples - 1]
-        center = start + (end - start) / 2
+        center = start + (end - start) / 2  # `index` has ns resolution, so the midpoint is not rounded to ms or us
+        start, center, end = (x.where(~window_has_nat) for x in (start, center, end))
         windows = pd.DataFrame(
             {"start": start, "center": center, "end": end, "start_sample": start_samples, "end_sample": end_samples}
         )
@@ -227,6 +257,16 @@ class EegBandPower(Algorithm):
             result[name] = (fmin, fmax)
         return result
 
+    def _check_parameters(self) -> None:
+        if not isinstance(self.relative, (bool, np.bool_)):
+            raise TypeError(f"'relative' must be a bool, got {self.relative!r}.")
+        for name in ("n_fft", "n_per_seg", "n_overlap"):
+            value = getattr(self, name)
+            if value is None and name != "n_fft":
+                continue
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+                raise TypeError(f"'{name}' must be an integer, got {value!r}.")
+
     @staticmethod
     def _validate_data(data: pd.DataFrame, sampling_rate_hz: float) -> tuple[np.ndarray, pd.DatetimeIndex]:
         if sampling_rate_hz is None or not np.isfinite(sampling_rate_hz) or sampling_rate_hz <= 0:
@@ -239,9 +279,10 @@ class EegBandPower(Algorithm):
             raise ValueError(  # noqa: TRY004
                 f"'data' needs a DatetimeIndex to derive window timestamps, got {type(data.index).__name__}."
             )
-        if data.index.hasnans or not data.index.is_monotonic_increasing or not data.index.is_unique:
-            raise ValueError("The index of 'data' must be strictly increasing without missing timestamps.")
-        values = data.to_numpy(dtype=float)
+        valid_index = data.index[~data.index.isna()]
+        if not valid_index.is_monotonic_increasing or not valid_index.is_unique:
+            raise ValueError("The timestamps of 'data' must be strictly increasing (missing timestamps are allowed).")
+        values = data.to_numpy(dtype=float, na_value=np.nan)
         if np.isinf(values).any():
             raise ValueError("'data' contains infinite values.")
-        return values, data.index
+        return values, data.index.as_unit("ns")
