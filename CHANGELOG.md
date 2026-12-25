@@ -420,6 +420,18 @@
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
+- `biopsykit.signals.pep`, `biopsykit.signals.icg` (#97): `PepExtraction.extract` accepts the minimal
+  heartbeat, Q-peak and B-point tables (columns `start_sample`, `end_sample`, `r_peak_sample`, `q_peak_sample`,
+  `b_point_sample`) that the validators in `biopsykit.utils.dtypes` accept. Before, it raised `KeyError: 'start_time'`
+  (and for `rr_interval_sample` and `nan_reason`). Optional columns are used if present: without `rr_interval_sample`
+  the result columns `rr_interval_sample`, `rr_interval_ms` and `heart_rate_bpm` are missing values (not
+  reconstructed), `start_time` is passed through as `heartbeat_start_time` only if present, and a missing `nan_reason`
+  gives no reason. The three tables are matched by `heartbeat_id` and the result follows the order of `heartbeats`.
+  Duplicated, missing or additional heartbeat IDs raise a `ValidationError` (before: missing IDs gave silent NaN PEP
+  values, additional IDs were dropped silently, duplicates failed with a pandas error). The same check applies to the
+  C-points of `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018` (before: `KeyError` for
+  missing IDs); all three outlier correctors accept B-points without `nan_reason`. PEP values for valid, consistently
+  labeled inputs are unchanged.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
