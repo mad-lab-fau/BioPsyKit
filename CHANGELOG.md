@@ -67,6 +67,15 @@
   name raises instead of silently giving fewer datastreams, a substring loads all matching channels under their
   channel names, an empty `datastreams` list raises `ValueError` (pass `None` to load all), and non-string entries
   raise `ValueError`. Values of loaded channels are unchanged.
+- `biopsykit.io.psg`: `PSGDataset.load_ground_truth(path)` loads the workbook given in `path` (str or Path), as
+  documented (#108). Before, `path` was treated as a file inside the `edf` folder of a project layout: a str raised
+  `AttributeError: 'str' object has no attribute 'parents'`, and a Path loaded `<path>/../../labels/PSG_analyse.xlsx`
+  instead of the selected file (silently another recording's labels if that file existed, otherwise a warning and an
+  empty DataFrame). Sheet `Schlafprofil`, `header=7`, and the first column as index are unchanged. A missing file now
+  raises `FileNotFoundError` instead of warning and returning an empty DataFrame, an existing directory raises
+  `IsADirectoryError`, and an existing `.edf` file raises a `ValueError` that points to the legacy loader. To keep the
+  old behavior, use the new `PSGDataset.load_ground_truth_legacy(edf_path)` (same discovery, warning, and empty
+  result) or `PSGDataset.legacy_ground_truth_path(edf_path)` to get the workbook path.
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
