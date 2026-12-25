@@ -66,6 +66,12 @@ calls `uv version`) and `uv add --no-sync` (or edit `pyproject.toml` and run `uv
   the docs build, so the docs do not need `ipympl`.
 
 Before finishing a task, run the relevant tests and `poe ci_check`, and report what you ran and the result.
+For purely prose Markdown changes (e.g., `README.md`, `CHANGELOG.md`, `AGENTS.md`, `CONTRIBUTING.md`), local
+pytest and `poe ci_check` runs may be skipped. Review the content, run `git diff --check`, and report the reason
+for skipping the checks. Previously successful tests remain applicable after subsequent prose-only Markdown
+changes if the tested code and base are unchanged. Changes to executable documentation, tests, code,
+configuration, dependencies, relevant data, or Markdown content consumed by tests or builds still require
+the appropriate tests and `poe ci_check`.
 
 ## Code style
 
@@ -133,7 +139,8 @@ The orchestrator assigns each subtask to one of three lanes and names the lane i
   `CHANGELOG.md`, `AGENTS.md`/`README.md`/`CONTRIBUTING.md`, CI or tooling configuration, test-only changes, or
   a code fix of at most about 20 changed lines in one module. Do not use it if the change alters public APIs,
   numerical or scientific results, or dependencies. Work in a worktree on a branch based on the current
-  `origin/main`, run the relevant tests and `poe ci_check`, show the diff, and after the OK push with
+  `origin/main`, perform the applicable local checks under Commands (including its prose-only Markdown exception),
+  show the diff, and after the OK push with
   `git push origin HEAD:main` (fast-forward only).
 - **Small PR**: up to about 150 changed lines in one module, no API change. One worker and one review round.
   Further rounds only for blocking findings.
