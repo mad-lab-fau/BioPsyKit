@@ -407,6 +407,14 @@
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
+- `biopsykit.questionnaires`, `biopsykit.metadata`: The item range validation (e.g., in `pss`, `invert`, `bmi`) only
+  checks observed values. A table, a subscale, or a participant without any observed item no longer raises
+  `ValueRangeError` (before, an entirely missing table raised it and emitted two "All-NaN axis" `RuntimeWarning`s while
+  a missing participant row passed); the scores of these entries are NaN, all other results are unchanged (#106).
+  Observed items must be finite (`inf`/`-inf` raise `ValueRangeError` with a dedicated message) and within the score
+  range, where the bounds (e.g., `0`) are valid. Nullable data (`Int64`, `Float64`, `pd.NA`, `None`) is handled like NaN (before, `pd.NA` in object columns raised `TypeError`). Non-numeric values raise
+  `ValueRangeError`, and an empty table is valid (before, a `ValueError` from NumPy). Shape checks (e.g., the number of
+  columns) are unchanged. Scoring rules for partially missing items are unchanged.
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
   and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
