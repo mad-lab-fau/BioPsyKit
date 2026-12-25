@@ -95,6 +95,7 @@ class BPointExtractionStern1985(BaseBPointExtraction, CanHandleMissingEventsMixi
         is_icg_raw_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(heartbeats, c_points)
         # sanitize input
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
         icg = icg.squeeze()

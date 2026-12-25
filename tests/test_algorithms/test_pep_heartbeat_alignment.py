@@ -3,12 +3,28 @@
 import warnings
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from biopsykit.signals.ecg.event_extraction import QPeakExtractionMartinez2004Neurokit
 from biopsykit.signals.ecg.segmentation import HeartbeatSegmentationNeurokit
-from biopsykit.signals.icg.event_extraction import BPointExtractionForouzanfar2018, CPointExtractionScipyFindPeaks
+from biopsykit.signals.icg.event_extraction import (
+    BPointExtractionAbelStuehler2026,
+    BPointExtractionArbol2017IsoelectricCrossings,
+    BPointExtractionArbol2017SecondDerivative,
+    BPointExtractionArbol2017ThirdDerivative,
+    BPointExtractionDebski1993SecondDerivative,
+    BPointExtractionDrost2022,
+    BPointExtractionForouzanfar2018,
+    BPointExtractionLozano2007LinearRegression,
+    BPointExtractionLozano2007QuadraticRegression,
+    BPointExtractionMiljkovic2022,
+    BPointExtractionPale2021,
+    BPointExtractionSherwood1990,
+    BPointExtractionStern1985,
+    CPointExtractionScipyFindPeaks,
+)
 from biopsykit.signals.icg.outlier_correction import (
     OutlierCorrectionDummy,
     OutlierCorrectionForouzanfar2018,
@@ -304,3 +320,71 @@ def test_subset_of_heartbeats_needs_matching_event_tables(enriched_tables):
     )
 
     assert result["pep_ms"].tolist() == [300.0, 400.0]
+
+
+class _ZeroModel:
+    """Stub regressor with the ``predict`` interface of the pretrained Abel-Stuehler model (no download)."""
+
+    def predict(self, x):
+        return np.zeros(len(x))
+
+
+def _b_point_algorithms():
+    return {
+        "abelstuehler2026": lambda: BPointExtractionAbelStuehler2026(
+            model=_ZeroModel(), handle_missing_events="ignore"
+        ),
+        "arbol2017_isoelectric": lambda: BPointExtractionArbol2017IsoelectricCrossings(handle_missing_events="ignore"),
+        "arbol2017_second": lambda: BPointExtractionArbol2017SecondDerivative(handle_missing_events="ignore"),
+        "arbol2017_third": lambda: BPointExtractionArbol2017ThirdDerivative(handle_missing_events="ignore"),
+        "debski1993": lambda: BPointExtractionDebski1993SecondDerivative(handle_missing_events="ignore"),
+        "drost2022": lambda: BPointExtractionDrost2022(handle_missing_events="ignore"),
+        "forouzanfar2018": lambda: BPointExtractionForouzanfar2018(handle_missing_events="ignore"),
+        "lozano2007_linear": lambda: BPointExtractionLozano2007LinearRegression(handle_missing_events="ignore"),
+        "lozano2007_linear_window": lambda: BPointExtractionLozano2007LinearRegression(
+            moving_average_window=3, handle_missing_events="ignore"
+        ),
+        "lozano2007_quadratic": lambda: BPointExtractionLozano2007QuadraticRegression(handle_missing_events="ignore"),
+        "miljkovic2022": lambda: BPointExtractionMiljkovic2022(handle_missing_events="ignore"),
+        "pale2021": lambda: BPointExtractionPale2021(handle_missing_events="ignore"),
+        "sherwood1990": lambda: BPointExtractionSherwood1990(handle_missing_events="ignore"),
+        "stern1985": lambda: BPointExtractionStern1985(handle_missing_events="ignore"),
+    }
+
+
+@pytest.fixture(scope="module")
+def icg_signal():
+    return pd.read_csv(TEST_FILE_PATH / "pep_test_icg.csv", index_col=0)
+
+
+@pytest.mark.parametrize("name", list(_b_point_algorithms()))
+def test_b_point_extractors_match_c_points_by_id(name, producer_tables, icg_signal):
+    """All B-point extractors give identical results for reordered C-points and reject mismatching C-point IDs."""
+    heartbeats, _, c, _ = producer_tables
+    make = _b_point_algorithms()[name]
+
+    def run(c_points):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return make().extract(icg=icg_signal, heartbeats=heartbeats, c_points=c_points, sampling_rate_hz=FS).points_
+
+    expected = run(c)
+    pd.testing.assert_frame_equal(run(c.iloc[::-1]), expected)
+    bad_inputs = {
+        "duplicate": c.set_axis(_ids([c.index[0]] * len(c))),
+        "missing": c.iloc[:-1],
+        "extra": pd.concat([c, c.iloc[[0]].set_axis(_ids([10_000]))]),
+    }
+    for bad in bad_inputs.values():
+        with pytest.raises(ValidationError, match="heartbeat IDs"):
+            run(bad)
+
+
+def test_abelstuehler_training_features_match_c_points_by_id(producer_tables, icg_signal):
+    """The training feature extraction of the Abel-Stuehler B-point algorithm validates C-point IDs as well."""
+    heartbeats, _, c, b = producer_tables
+
+    with pytest.raises(ValidationError, match="heartbeat IDs"):
+        BPointExtractionAbelStuehler2026.extract_training_features(
+            icg=icg_signal, heartbeats=heartbeats, c_points=c.iloc[:-1], b_points=b, sampling_rate_hz=FS
+        )

@@ -100,6 +100,7 @@ class BPointExtractionLozano2007LinearRegression(BaseBPointExtraction, CanHandle
         is_icg_raw_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(heartbeats, c_points)
 
         # result dfs
         b_points = pd.DataFrame(index=heartbeats.index, columns=["b_point_sample", "nan_reason"])
@@ -225,6 +226,7 @@ class BPointExtractionLozano2007QuadraticRegression(BaseBPointExtraction, CanHan
         is_icg_raw_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(heartbeats, c_points)
 
         # result dfs
         b_points = pd.DataFrame(index=heartbeats.index, columns=["b_point_sample", "nan_reason"])

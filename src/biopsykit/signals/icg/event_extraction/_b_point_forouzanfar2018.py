@@ -6,7 +6,6 @@ from scipy.signal import argrelmin
 from tpcp import Parameter
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, CanHandleMissingEventsMixin
-from biopsykit.signals._heartbeat_alignment import _align_to_heartbeat_ids
 from biopsykit.signals.icg.event_extraction._base_b_point_extraction import BaseBPointExtraction
 from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import (
@@ -237,11 +236,6 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
 
         self.points_ = b_points
         return self
-
-    @staticmethod
-    def _align_c_points(heartbeats: HeartbeatSegmentationDataFrame, c_points: CPointDataFrame) -> CPointDataFrame:
-        """Validate beat identity and align C-points to chronological heartbeat order."""
-        return _align_to_heartbeat_ids(heartbeats, c_points, reference_name="heartbeats", other_name="c_points")
 
     @staticmethod
     def _get_a_point(icg: pd.Series, search_interval: int, c_point: int):

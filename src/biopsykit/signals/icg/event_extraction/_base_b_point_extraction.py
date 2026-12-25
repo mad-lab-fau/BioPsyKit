@@ -1,4 +1,5 @@
 from biopsykit.signals._base_extraction import BaseExtraction
+from biopsykit.signals._heartbeat_alignment import _align_to_heartbeat_ids
 
 __all__ = ["BaseBPointExtraction", "bpoint_algo_docfiller"]
 
@@ -43,3 +44,15 @@ class BaseBPointExtraction(BaseExtraction):
         sampling_rate_hz: float | None,
     ):
         raise NotImplementedError("This is an abstract method and needs to be implemented in a subclass.")
+
+    @staticmethod
+    def _align_c_points(heartbeats: HeartbeatSegmentationDataFrame, c_points: CPointDataFrame) -> CPointDataFrame:
+        """Validate beat identity and align C-points to chronological heartbeat order.
+
+        Raises
+        ------
+        ValidationError
+            If heartbeat IDs are duplicated or the two event tables contain different heartbeat IDs.
+
+        """
+        return _align_to_heartbeat_ids(heartbeats, c_points, reference_name="heartbeats", other_name="c_points")
