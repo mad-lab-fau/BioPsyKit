@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from numbers import Integral
 from typing import Any, ClassVar
 
 import neurokit2 as nk
@@ -7,7 +8,14 @@ import pandas as pd
 from tpcp import Algorithm
 from typing_extensions import Self
 
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks
+from biopsykit.signals.ecg._rpeak_validation import (
+    _assert_min_rpeaks,
+    _call_backend,
+    _check_real_parameter,
+    _validate_ecg_input,
+    _validate_rpeak_columns,
+)
+from biopsykit.utils.exceptions import ValidationError
 
 __all__ = ["RPeakOutlierCorrection"]
 
@@ -69,11 +77,42 @@ class RPeakOutlierCorrection(Algorithm):
     def _required_rpeaks(self) -> int:
         return self._MIN_RPEAKS
 
-    def _check_imputation_type_valid(self):
-        if self.imputation_type not in self.IMPUTATION_TYPES:
+    def _assert_params(self) -> None:
+        """Raise ``ValueError`` if ``imputation_type`` or ``imputation_params`` is invalid."""
+        if not isinstance(self.imputation_type, str) or self.imputation_type not in self.IMPUTATION_TYPES:
             raise ValueError(
-                f"Invalid imputation type '{self.imputation_type}'. Valid options are: {self.IMPUTATION_TYPES}."
+                f"Invalid imputation type {self.imputation_type!r}. Valid options are: {list(self.IMPUTATION_TYPES)}."
             )
+        params = self.imputation_params
+        if params is None:
+            return
+        if not isinstance(params, dict):
+            raise ValueError(f"imputation_params must be a dict or None. Got {params!r}.")  # noqa: TRY004
+        if "window_size" in params:
+            window_size = params["window_size"]
+            if not isinstance(window_size, Integral) or isinstance(window_size, (np.timedelta64, np.datetime64)):
+                raise ValueError(f"imputation_params['window_size'] must be a positive integer. Got {window_size!r}.")
+            _check_real_parameter(
+                "imputation_params['window_size']", window_size, minimum=1, maximum=np.iinfo(np.int32).max
+            )
+
+    @staticmethod
+    def _combine_detection_results(rpeaks: pd.DataFrame, results: pd.DataFrame | Sequence[pd.DataFrame]) -> pd.Series:
+        """Validate the outlier masks and return the combined (OR) boolean mask."""
+        items = [results] if isinstance(results, pd.DataFrame) else results
+        message = "'outlier_detection_results' must be a dataframe or a non-empty list of dataframes."
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes)) or len(items) == 0:
+            raise ValidationError(message)
+        for item in items:
+            if not isinstance(item, pd.DataFrame):
+                raise ValidationError(message)
+            if not item.index.equals(rpeaks.index):
+                raise ValidationError("'outlier_detection_results' must have the same index as 'rpeaks'.")
+            if item.shape[1] == 0 or not all(pd.api.types.is_bool_dtype(dtype) for dtype in item.dtypes):
+                raise ValidationError("'outlier_detection_results' must contain only boolean columns.")
+            if item.isna().any(axis=None):
+                raise ValidationError("'outlier_detection_results' must not contain missing values.")
+        return pd.concat(list(items), axis=1).any(axis=1)
 
     def correct_outlier(
         self,
@@ -93,17 +132,42 @@ class RPeakOutlierCorrection(Algorithm):
         outlier_detection_results : list of :class:`~pandas.DataFrame`
             The results of the outlier detection algorithms.
 
+        Returns
+        -------
+        Self
+            The instance with ``ecg_processed_`` and ``points_`` set.
+
+        Raises
+        ------
+        ValueError
+            If ``imputation_type`` or ``imputation_params`` is invalid, or ``ecg`` contains infinite values.
+        ValidationError
+            If ``ecg`` is not a dataframe with a real-valued numeric column ``ecg`` (no MultiIndex columns),
+            ``rpeaks`` is not a valid R-peak result dataframe (columns
+            ``r_peak_time``, ``r_peak_sample``, ``rr_interval_ms``, and ``r_peak_quality``; unique index),
+            ``outlier_detection_results`` are not boolean dataframes without missing values and with the index of
+            ``rpeaks``, or the ``r_peak_time`` of an outlier is not in the index of ``ecg``.
+        InsufficientRPeaksError
+            If there are fewer than 3 R-peaks (before or after outlier removal).
+
         """
+        _validate_ecg_input(ecg)
+        _validate_rpeak_columns(
+            rpeaks,
+            ("r_peak_sample", "rr_interval_ms", "r_peak_quality"),
+            unique_index=True,
+            other_columns=("r_peak_time",),
+        )
+        self._assert_params()
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
-        self._check_imputation_type_valid()
+        outlier_detection_results = self._combine_detection_results(rpeaks, outlier_detection_results)
+        removed_times = rpeaks.loc[outlier_detection_results, "r_peak_time"]
+        if not removed_times.isin(ecg.index).all():
+            raise ValidationError("The 'r_peak_time' of every outlier must be contained in the index of 'ecg'.")
         imputation_params = self.imputation_params if self.imputation_params is not None else {}
         rpeaks = rpeaks.copy()
         # get the last sample because it will get lost when computing the RR interval
         # last_sample = rpeaks.iloc[-1]
-
-        if isinstance(outlier_detection_results, Sequence):
-            outlier_detection_results = pd.concat(outlier_detection_results, axis=1)
-        outlier_detection_results = outlier_detection_results.any(axis=1)
 
         # mark all outliers in the rpeaks dataframe
         removed_beats = rpeaks.loc[outlier_detection_results.squeeze()]
@@ -146,7 +210,9 @@ class RPeakOutlierCorrection(Algorithm):
         )
 
         rpeaks = rpeaks.assign(heart_rate_bpm=(60 / rpeaks["rr_interval_ms"]) * 1000)
-        heart_rate_interpolated = nk.signal_interpolate(
+        heart_rate_interpolated = _call_backend(
+            "Heart rate interpolation",
+            nk.signal_interpolate,
             x_values=np.squeeze(rpeaks["r_peak_sample"].values),
             y_values=np.squeeze(rpeaks["heart_rate_bpm"].values),
             x_new=np.arange(0, len(ecg)),

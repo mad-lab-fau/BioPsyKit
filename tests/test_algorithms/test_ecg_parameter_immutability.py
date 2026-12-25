@@ -69,7 +69,8 @@ def test_invalid_hrv_types_leave_configuration_unchanged(hrv_types, ecg_and_rpea
     algorithm = HrvExtraction(hrv_types)
     parameters_before = deepcopy(algorithm.get_params(deep=False))
 
-    with pytest.raises(TypeError):
+    # re-pinned: TypeError -> ValueError (invalid parameter values are ValueErrors)
+    with pytest.raises(ValueError, match="Invalid hrv_type"):
         algorithm.extract(rpeaks=peaks, sampling_rate_hz=1000)
 
     assert algorithm.get_params(deep=False) == parameters_before

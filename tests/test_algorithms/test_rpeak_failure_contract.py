@@ -10,7 +10,7 @@ import pytest
 from tpcp import make_action_safe
 
 from biopsykit.signals.ecg.event_extraction import RPeakExtractionNeurokit
-from biopsykit.utils.exceptions import EcgProcessingError
+from biopsykit.utils.exceptions import EcgProcessingError, InsufficientRPeaksError, InsufficientSignalDurationError
 
 
 def ecg_data(length=100):
@@ -40,31 +40,56 @@ def assert_empty_results(algo, data, successful):
     assert algo.ecg_processed_["ecg_quality"].isna().all()
 
 
-@pytest.mark.parametrize("policy", ["warn", "ignore"])
-@pytest.mark.parametrize("backend", ["ecg_peaks", "ecg_quality"])
-def test_backend_failure_returns_typed_empty_results(policy, backend, monkeypatch):
+@pytest.mark.parametrize("policy", ["warn", "ignore", "raise"])
+def test_peak_detection_failure_raises_processing_error_in_every_mode(policy, monkeypatch):
+    # re-pinned: warn/ignore used to swallow backend failures and return empty results
     data = ecg_data()
     original = data.copy(deep=True)
-    successful = mock_successful_backend(monkeypatch, data)
+    mock_successful_backend(monkeypatch, data)
     algo = RPeakExtractionNeurokit(handle_missing_events=policy)
 
     def fail(ecg, *args, **kwargs):
         assert isinstance(ecg, pd.Series)
         raise ValueError("backend failure")
 
-    monkeypatch.setattr(nk, backend, fail)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        assert make_action_safe(RPeakExtractionNeurokit.extract)(algo, ecg=data, sampling_rate_hz=100) is algo
-    assert len(caught) == (1 if policy == "warn" else 0)
-    if caught:
-        assert "backend failure" in str(caught[0].message)
-    assert_empty_results(algo, data, successful)
+    monkeypatch.setattr(nk, "ecg_peaks", fail)
+    with pytest.raises(EcgProcessingError, match="backend failure") as error:
+        make_action_safe(RPeakExtractionNeurokit.extract)(algo, ecg=data, sampling_rate_hz=100)
+    assert isinstance(error.value.__cause__, ValueError)
+    assert not isinstance(error.value, InsufficientRPeaksError)
+    assert not hasattr(algo, "points_")
     pd.testing.assert_frame_equal(data, original)
 
 
 @pytest.mark.parametrize("policy", ["warn", "ignore", "raise"])
-@pytest.mark.parametrize("length", [0, 1])
+def test_quality_failure_keeps_peaks_with_nan_quality(policy, monkeypatch):
+    # re-pinned: a failing quality estimation used to discard the detected peaks (empty result / error)
+    data = ecg_data()
+    successful = mock_successful_backend(monkeypatch, data)
+
+    def fail(ecg, *args, **kwargs):
+        assert isinstance(ecg, pd.Series)
+        raise ValueError("quality failure")
+
+    monkeypatch.setattr(nk, "ecg_quality", fail)
+    algo = RPeakExtractionNeurokit(handle_missing_events=policy)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert make_action_safe(RPeakExtractionNeurokit.extract)(algo, ecg=data, sampling_rate_hz=100) is algo
+    assert len(caught) == (0 if policy == "ignore" else 1)
+    if caught:
+        assert "quality failure" in str(caught[0].message)
+    assert len(algo.points_) == 4
+    np.testing.assert_array_equal(algo.points_["r_peak_sample"], successful.points_["r_peak_sample"])
+    assert algo.points_["r_peak_quality"].isna().all()
+    assert algo.ecg_processed_["ecg_quality"].isna().all()
+    np.testing.assert_array_equal(
+        algo.ecg_processed_["r_peak_indicator"], successful.ecg_processed_["r_peak_indicator"]
+    )
+
+
+@pytest.mark.parametrize("policy", ["warn", "ignore", "raise"])
+@pytest.mark.parametrize("length", [0, 1, 99])
 def test_short_signal_respects_policy(policy, length, monkeypatch):
     data = ecg_data(length)
     successful = mock_successful_backend(monkeypatch, ecg_data())
@@ -75,9 +100,10 @@ def test_short_signal_respects_policy(policy, length, monkeypatch):
     monkeypatch.setattr(nk, "ecg_peaks", fail)
     algo = RPeakExtractionNeurokit(handle_missing_events=policy)
     if policy == "raise":
-        with pytest.raises(EcgProcessingError, match="at least two samples") as error:
+        # re-pinned: EcgProcessingError("at least two samples") -> InsufficientSignalDurationError
+        with pytest.raises(InsufficientSignalDurationError, match="at least 1 s") as error:
             algo.extract(ecg=data, sampling_rate_hz=100)
-        assert isinstance(error.value.__cause__, ValueError)
+        assert not isinstance(error.value, EcgProcessingError)
     else:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -86,14 +112,13 @@ def test_short_signal_respects_policy(policy, length, monkeypatch):
         assert_empty_results(algo, data, successful)
 
 
-@pytest.mark.parametrize("backend", ["ecg_peaks", "ecg_quality"])
-def test_raise_policy_keeps_backend_cause_and_clears_stale_results(backend, monkeypatch):
+def test_raise_policy_keeps_backend_cause_and_clears_stale_results(monkeypatch):
     algo = mock_successful_backend(monkeypatch, ecg_data())
 
     def fail(*args, **kwargs):
         raise ValueError("backend failure")
 
-    monkeypatch.setattr(nk, backend, fail)
+    monkeypatch.setattr(nk, "ecg_peaks", fail)
     with pytest.raises(EcgProcessingError, match="backend failure") as error:
         algo.extract(ecg=ecg_data(), sampling_rate_hz=100)
     assert isinstance(error.value.__cause__, ValueError)
@@ -117,9 +142,9 @@ def test_too_few_peaks_never_reach_quality_estimation(policy, n_peaks, monkeypat
     monkeypatch.setattr(nk, "ecg_quality", fail_quality)
     algo = RPeakExtractionNeurokit(handle_missing_events=policy)
     if policy == "raise":
-        with pytest.raises(EcgProcessingError, match="Too few R peaks") as error:
+        # re-pinned: plain EcgProcessingError (cause ValueError) -> InsufficientRPeaksError (an EcgProcessingError)
+        with pytest.raises(InsufficientRPeaksError, match="Too few R peaks"):
             algo.extract(ecg=data, sampling_rate_hz=100)
-        assert isinstance(error.value.__cause__, ValueError)
     else:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -134,13 +159,8 @@ def test_too_few_peaks_never_reach_quality_estimation(policy, n_peaks, monkeypat
     "index", [pd.RangeIndex(100), pd.date_range("2026-01-01", periods=100, freq="10ms", tz="Europe/Berlin")]
 )
 def test_failure_retains_input_time_coordinate_type(index, monkeypatch):
-    data = ecg_data().set_axis(index)
-    successful = mock_successful_backend(monkeypatch, data)
-
-    def fail(*args, **kwargs):
-        raise ValueError("backend failure")
-
-    monkeypatch.setattr(nk, "ecg_peaks", fail)
+    successful = mock_successful_backend(monkeypatch, ecg_data().set_axis(index))
+    data = ecg_data(50).set_axis(index[:50])
     algo = RPeakExtractionNeurokit(handle_missing_events="ignore").extract(ecg=data, sampling_rate_hz=100)
     assert_empty_results(algo, data, successful)
 
@@ -169,8 +189,10 @@ def test_unexpected_backend_errors_are_not_suppressed(monkeypatch):
         raise RuntimeError("programming error")
 
     monkeypatch.setattr(nk, "ecg_peaks", fail)
-    with pytest.raises(RuntimeError, match="programming error"):
+    # re-pinned: raw RuntimeError -> EcgProcessingError raised from it
+    with pytest.raises(EcgProcessingError, match="programming error") as error:
         RPeakExtractionNeurokit(handle_missing_events="ignore").extract(ecg=ecg_data(), sampling_rate_hz=100)
+    assert isinstance(error.value.__cause__, RuntimeError)
 
 
 def test_real_success_no_event_success_rerun():
