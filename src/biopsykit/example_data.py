@@ -167,7 +167,7 @@ def get_saliva_example_plate_format(
         names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject ID, day ID and sample ID from the sample identifier.
-        ``None`` to use default regex string (``r"(Vp\d+) (S\d)"``)
+        ``None`` to use default regex string (``r"(Vp\d+) (S\d+)"``)
     sample_times: list of int, optional
         times at which saliva samples were collected
     condition_list: 1d-array, optional
