@@ -432,13 +432,14 @@ of :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrection`, an
 :attr:`~biopsykit.signals.ecg.EcgProcessingPipeline.ecg_processed_`. It replaces the legacy
 :obj:`~biopsykit.utils.dtypes.EcgResultDataFrame`. The index is the time index of the ECG signal.
 
-The dataframe is expected to have the following column:
+The dataframe is expected to have all of the following five columns.
+:func:`~biopsykit.utils.dtypes.is_ecg_processed_dataframe` requires all of them by default; the four annotation
+columns can be relaxed with ``require_annotations=False`` (then only ``ecg`` is required, e.g., for a pipeline with a
+custom extractor without ``ecg_processed_``).
 
 * ``ecg``: ECG signal (in the unit of the input signal, it is not converted)
 
-In addition, the dataframe contains the annotations of the R-peak extraction and outlier correction
-(all are required by default in :func:`~biopsykit.utils.dtypes.is_ecg_processed_dataframe`; pass
-``require_annotations=False`` to require only ``ecg``):
+Annotations of the R-peak extraction and outlier correction:
 
 * ``r_peak_indicator``: 1 where an R-peak was detected, 0 else (originally detected R-peaks, not changed by the
   outlier correction)
@@ -1588,7 +1589,7 @@ def is_ecg_result_dataframe(data: EcgRawDataFrame, raise_exception: bool | None 
 
 
 def is_ecg_processed_dataframe(
-    data: EcgProcessedDataFrame, require_annotations: bool | None = True, raise_exception: bool | None = True
+    data: EcgProcessedDataFrame, require_annotations: bool = True, raise_exception: bool | None = True
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.EcgProcessedDataFrame`.
 
