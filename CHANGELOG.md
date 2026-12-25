@@ -436,9 +436,10 @@
   B-point extractors (`BPointExtraction*`, including `BPointExtractionAbelStuehler2026.extract_training_features`) and
   of `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018`. Before, C-points were matched by
   label: duplicated or missing IDs raised a pandas error or `KeyError`, additional IDs were ignored silently, and
-  `BPointExtractionLozano2007LinearRegression`/`...QuadraticRegression` with `moving_average_window > 1` selected the
-  C-point windows by label slices, so C-points in a different row order gave different B-points (all NaN for reversed
-  C-points of the PEP test recording). All three outlier correctors accept B-points without `nan_reason`. PEP values for valid,
+  `BPointExtractionLozano2007LinearRegression` and `BPointExtractionLozano2007QuadraticRegression` with
+  `moving_average_window > 1` selected the C-point windows by label slices, so C-points in a different row order gave
+  different B-points (with `moving_average_window=3`, all B-points were NaN for reversed C-points of the PEP test
+  recording). All three outlier correctors accept B-points without `nan_reason`. PEP values for valid,
   consistently labeled inputs are unchanged.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above

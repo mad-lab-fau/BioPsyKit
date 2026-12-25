@@ -345,6 +345,9 @@ def _b_point_algorithms():
             moving_average_window=3, handle_missing_events="ignore"
         ),
         "lozano2007_quadratic": lambda: BPointExtractionLozano2007QuadraticRegression(handle_missing_events="ignore"),
+        "lozano2007_quadratic_window": lambda: BPointExtractionLozano2007QuadraticRegression(
+            moving_average_window=3, handle_missing_events="ignore"
+        ),
         "miljkovic2022": lambda: BPointExtractionMiljkovic2022(handle_missing_events="ignore"),
         "pale2021": lambda: BPointExtractionPale2021(handle_missing_events="ignore"),
         "sherwood1990": lambda: BPointExtractionSherwood1990(handle_missing_events="ignore"),
@@ -388,3 +391,31 @@ def test_abelstuehler_training_features_match_c_points_by_id(producer_tables, ic
         BPointExtractionAbelStuehler2026.extract_training_features(
             icg=icg_signal, heartbeats=heartbeats, c_points=c.iloc[:-1], b_points=b, sampling_rate_hz=FS
         )
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "expected"),
+    [
+        (
+            BPointExtractionLozano2007LinearRegression,
+            [550, 1131, 1751, 2423, 3121, 3815, 4475, 5142, 5829, 6543, 7257, 7945, 8553, 9133, 9682],
+        ),
+        (
+            BPointExtractionLozano2007QuadraticRegression,
+            [549, 1131, 1750, 2422, 3121, 3814, 4475, 5143, 5829, 6543, 7258, 7946, 8554, 9133, 9682],
+        ),
+    ],
+)
+def test_lozano_window_b_points_are_pinned_for_reversed_c_points(algorithm, expected, producer_tables, icg_signal):
+    """With ``moving_average_window=3`` reversed C-points give the reference B-points (samples, 1000 Hz), not NaN."""
+    heartbeats, _, c, _ = producer_tables
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = (
+            algorithm(moving_average_window=3)
+            .extract(icg=icg_signal, heartbeats=heartbeats, c_points=c.iloc[::-1], sampling_rate_hz=FS)
+            .points_
+        )
+
+    assert result["b_point_sample"].tolist() == expected
