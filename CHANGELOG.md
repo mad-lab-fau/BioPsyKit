@@ -453,8 +453,19 @@
   Windows of `sliding_windows_imu` are labelled by the index entry of their first sample. Before, the labels were
   converted to floating point numbers: integer labels became floats (`0.0, 10.0, ...`) and `DatetimeIndex` labels
   (naive and timezone-aware) were rounded to about 100 ns (e.g., `08:00:00.123000064` instead of `08:00:00.123`).
-  `RestPeriods.predict` raised an `OutOfBoundsDatetime` error for every `DatetimeIndex`; it now returns timestamps
-  for naive and timezone-aware recordings (the values for a `RangeIndex` are unchanged).
+  `RestPeriods.predict` raised an `OutOfBoundsDatetime` error for every nanosecond-resolution `DatetimeIndex` (the
+  default of `pd.date_range`); it now returns timestamps for naive and timezone-aware recordings. Indexes with
+  microsecond resolution (such as the one of `get_sleep_imu_example`) worked before and are unchanged.
+- `biopsykit.signals.imu.RestPeriods`: `predict` returns an empty dataframe with the columns `start`, `end`,
+  `total_duration` (no row; datetime or integer `start`/`end` as for a result) if no rest period can be determined:
+  the recording is too short for a 5 minute angle estimate (e.g., `np.ones((100, 3))`; before, an `IndexError`), the
+  angle is undefined, or no window is classified as rest (e.g., a constant signal; before, a `ValueError`). Successful
+  results are unchanged. `predict_pipeline_acceleration` returns `{}` in this case (before, an `IndexError`).
+  For an index that is not a `DatetimeIndex`, `start` and `end` are minutes since the first sample computed from the
+  sample positions. Before, they were computed from the index labels, which gave the same values only for a
+  `RangeIndex` starting at 0 without gaps; for data cut to a wear block (`iloc` slice that keeps its labels) they
+  were offset by the start of the block, so the bed interval of `predict_pipeline_acceleration` for a `RangeIndex`
+  (an `AttributeError` before, see `WearDetection`) would have been wrong.
 - `biopsykit.signals.imu.WearDetection`: `predict` works for non-datetime indexes (before, an `AttributeError`
   for recordings of more than one window). `start` and `end` are zero-based sample positions as half-open interval
   `[start, end)` (slice with `data.iloc[start:end]`; the last, incomplete window ends at `len(data)`), consistent

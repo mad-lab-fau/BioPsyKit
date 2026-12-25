@@ -416,11 +416,108 @@ def test_rest_periods_dataframe_needs_named_acceleration_axes():
         RestPeriods(FS).predict(data)
 
 
-def test_rest_periods_short_array_fails_like_the_equivalent_dataframe():
-    """The array adapter does not change what happens for a recording that is too short for any rest period."""
-    values = np.ones((100, 3))
+def _assert_empty_rest_schema(result, index_dtype="int64"):
+    assert isinstance(result, pd.DataFrame)
+    assert result.columns.tolist() == ["start", "end", "total_duration"]
+    assert len(result) == 0
+    assert result["start"].dtype == index_dtype
+    assert result["end"].dtype == index_dtype
+    assert result["total_duration"].dtype == "float64"
 
-    with pytest.raises(Exception) as from_frame:  # noqa: PT011 - the exception type belongs to the absent-block handling
-        RestPeriods(FS).predict(pd.DataFrame(values, columns=ACC))
-    with pytest.raises(type(from_frame.value)):
-        RestPeriods(FS).predict(values)
+
+@pytest.mark.parametrize("n", [0, 1, 5, 100, 1500])
+@pytest.mark.parametrize("as_frame", [False, True])
+def test_rest_periods_recording_too_short_for_an_angle_estimate_gives_empty_table(n, as_frame):
+    """Zero, one and few 5 s windows (the issue's ``np.ones((100, 3))``) give the schema without a row."""
+    values = np.ones((n, 3))
+    data = pd.DataFrame(values, columns=ACC) if as_frame else values
+
+    _assert_empty_rest_schema(RestPeriods(FS).predict(data))
+
+
+@pytest.mark.parametrize("kind", ["naive", "aware"])
+def test_rest_periods_empty_table_has_datetime_columns_for_datetime_index(kind):
+    """The empty table keeps the dtype (resolution and time zone) of the index."""
+    index = _indexes(100)[kind]
+    data = pd.DataFrame(np.ones((100, 3)), columns=ACC, index=index)
+
+    _assert_empty_rest_schema(RestPeriods(FS).predict(data), index_dtype=index.dtype)
+
+
+def test_rest_periods_undefined_angle_gives_empty_table():
+    """All-zero acceleration has no defined angle (0 / 0): no estimate, no invented interval."""
+    _assert_empty_rest_schema(RestPeriods(FS).predict(np.zeros((N_LONG // 6, 3))))
+
+
+@pytest.mark.parametrize("as_frame", [False, True])
+def test_rest_periods_constant_signal_has_no_rest_window(as_frame):
+    """A constant hour has a zero threshold and no window below it, so there is no rest period."""
+    values = np.ones((3600, 3))
+    data = pd.DataFrame(values, columns=ACC) if as_frame else values
+
+    _assert_empty_rest_schema(RestPeriods(FS).predict(data))
+
+
+@pytest.mark.parametrize("origin", ["offset", "gaps"])
+def test_rest_periods_integer_index_uses_positions_not_labels(long_acc, origin):
+    """Index labels with a non-zero origin or gaps give the result of the default index."""
+    labels = np.arange(N_LONG) + 100_000 if origin == "offset" else np.arange(N_LONG) * 3 + 7
+    data = pd.DataFrame(long_acc, columns=ACC, index=labels)
+
+    result = RestPeriods(FS).predict(data)
+
+    pd.testing.assert_frame_equal(result, RestPeriods(FS).predict(long_acc))
+
+
+def test_rest_periods_on_cut_integer_recording_is_relative_to_the_first_sample(long_acc):
+    """Data cut to a wear block (``iloc`` slice that keeps its labels) gives the same minutes as the reset index."""
+    frame = pd.DataFrame(long_acc, columns=ACC)
+    cut = frame.iloc[1800:]
+
+    result = RestPeriods(FS).predict(cut)
+
+    pd.testing.assert_frame_equal(result, RestPeriods(FS).predict(cut.reset_index(drop=True)))
+    # minutes after the first sample of the cut data; the full recording has 122 / 359 minutes from its own start
+    assert result["start"].tolist() == [92]
+    assert result["end"].tolist() == [329]
+
+
+@pytest.mark.parametrize("unit", ["us", "ms", "s"])
+def test_wear_and_rest_with_coarser_datetime_resolution_match_nanoseconds(long_acc, unit):
+    """Microsecond indexes (as of the example data loader) were supported before and give the same results."""
+    index = pd.date_range("2024-03-01 08:00:00", periods=N_LONG, freq="1s", tz="Europe/Berlin").as_unit(unit)
+    reference = pd.date_range("2024-03-01 08:00:00", periods=N_LONG, freq="1s", tz="Europe/Berlin")
+    data = pd.DataFrame(long_acc, columns=ACC, index=index)
+    data_ns = pd.DataFrame(long_acc, columns=ACC, index=reference)
+
+    wear = WearDetection(FS).predict(data)
+    rest = RestPeriods(FS).predict(data)
+
+    assert wear["wear"].tolist() == EXPECTED_WEAR
+    assert wear["start"].dtype == index.dtype
+    assert rest["start"].dtype == index.dtype
+    pd.testing.assert_frame_equal(wear, WearDetection(FS).predict(data_ns), check_dtype=False)
+    pd.testing.assert_frame_equal(rest, RestPeriods(FS).predict(data_ns), check_dtype=False)
+    assert rest["start"].iloc[0] == reference[0] + pd.Timedelta(minutes=122, seconds=30)
+
+
+def test_sleep_pipeline_returns_empty_result_without_rest_period(monkeypatch):
+    """The pipeline treats an empty rest table like the other absent outcomes (no ``iloc[0]`` on an empty frame)."""
+    from biopsykit.sleep.sleep_processing_pipeline import sleep_processing_pipeline as module
+
+    rng = np.random.default_rng(3)
+    data = pd.DataFrame(rng.normal(size=(30 * 60 * 30, 3)) * 0.3 + [0, 0, 1.0], columns=ACC)
+    calls = []
+
+    class NoRest:
+        def __init__(self, sampling_rate):
+            pass
+
+        def predict(self, data):
+            calls.append(len(data))
+            return RestPeriods(FS)._no_rest_period(data)
+
+    monkeypatch.setattr(module, "RestPeriods", NoRest)
+
+    assert module.predict_pipeline_acceleration(data, sampling_rate=30, convert_to_g=False) == {}
+    assert calls == [len(data)]
