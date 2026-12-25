@@ -6,6 +6,7 @@ from scipy.signal import argrelmin
 from tpcp import Parameter
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, CanHandleMissingEventsMixin
+from biopsykit.signals._heartbeat_alignment import _align_to_heartbeat_ids
 from biopsykit.signals.icg.event_extraction._base_b_point_extraction import BaseBPointExtraction
 from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import (
@@ -17,7 +18,7 @@ from biopsykit.utils.dtypes import (
     is_heartbeat_segmentation_dataframe,
     is_icg_raw_dataframe,
 )
-from biopsykit.utils.exceptions import EventExtractionError, ValidationError
+from biopsykit.utils.exceptions import EventExtractionError
 
 __all__ = ["BPointExtractionForouzanfar2018"]
 
@@ -240,11 +241,7 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
     @staticmethod
     def _align_c_points(heartbeats: HeartbeatSegmentationDataFrame, c_points: CPointDataFrame) -> CPointDataFrame:
         """Validate beat identity and align C-points to chronological heartbeat order."""
-        if not heartbeats.index.is_unique or not c_points.index.is_unique:
-            raise ValidationError("heartbeats and c_points must have unique heartbeat IDs.")
-        if not (heartbeats.index.isin(c_points.index).all() and c_points.index.isin(heartbeats.index).all()):
-            raise ValidationError("heartbeats and c_points must contain the same heartbeat IDs.")
-        return c_points.reindex(heartbeats.index)
+        return _align_to_heartbeat_ids(heartbeats, c_points, reference_name="heartbeats", other_name="c_points")
 
     @staticmethod
     def _get_a_point(icg: pd.Series, search_interval: int, c_point: int):
