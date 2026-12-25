@@ -52,6 +52,19 @@
   `outer_fold // n_splits`). Before, these exports contained duplicate index entries per sample. For splitters that do
   not partition the samples (e.g., `ShuffleSplit`), pass `include_outer_fold=True` to get the same output schema for
   every draw. Outputs of non-repeated CV are unchanged (#111).
+- `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` uses one fixed minimum for all methods (class constants
+  `MIN_DURATION_S = 1.0` and `MIN_SAMPLING_RATE_HZ = 100.0`), aligned with ECG (#138, #100). A signal with fewer than
+  `ceil(1 s * sampling_rate_hz)` samples raises `InsufficientSignalDurationError` (a `ValueError`). This affects short
+  finite signals that were filtered before (e.g., 99 samples at 100 Hz, for all methods) and short signals that #127
+  returned as all-NaN. A sampling rate below 100 Hz raises a `ValueError` (before, `butterworth` needed more than
+  50 Hz and `elliptic` more than 80 Hz). `sampling_rate_hz` must be a finite positive real number (not `bool`) and is
+  validated first, also for empty and one-sample input; `method` is validated before the empty-input shortcut. Empty
+  input still returns an empty frame, and entirely missing short signals return an all-NaN frame. For `savgol`,
+  missing values now give NaN for exactly the affected outputs (interior outputs whose 61-sample window contains a
+  NaN; the first/last 30 outputs if a NaN lies in the first/last 61 samples), including on NumPy/SciPy versions
+  where the edge fit previously raised an error. Butterworth and elliptic filters still propagate NaN to the
+  whole output. Filling missing samples for `savgol` can change the dtype inferred by SciPy for sparse input.
+  Integer filtering is corrected as described under Bugfixes.
 - `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
   `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows
   Forouzanfar et al. (2018): a B-point is an outlier if its *absolute* deviation from the median exceeds 3 times the
@@ -407,6 +420,10 @@
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
+- `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
+  prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
+  2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
+  Butterworth output changes from -15928.208 to -0.467 and the first elliptic output from -23508.343 to -2.998.
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
@@ -533,9 +550,9 @@
 - `biopsykit.utils.array_handling`: `sanitize_input_series` returns the single column of a one-row DataFrame as a Series
   instead of a scalar, and raises a `ValueError` for DataFrames without exactly one column.
 - `biopsykit.signals.ecg.preprocessing`, `biopsykit.signals.icg.preprocessing`: `EcgPreprocessingNeurokit.clean` and
-  `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input (for the new ECG minimums,
-  see Breaking changes). ICG signals too short for the selected filter now give NaN output with the input index instead
-  of a filter error. Results for signals long enough to filter are unchanged.
+  `IcgPreprocessingBandpass.clean` no longer raise an `AttributeError` for one-sample input (for the new ECG and ICG
+  minimums, see Breaking changes). Results for sufficiently long signals are unchanged except for the ICG
+  filtering changes described above.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
 
