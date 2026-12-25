@@ -7,7 +7,6 @@ import pickle
 import re
 from collections.abc import Sequence
 from copy import deepcopy
-from inspect import getmembers, signature
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +23,7 @@ from sklearn.pipeline import Pipeline
 from tqdm.auto import tqdm
 from typing_extensions import Self
 
+from biopsykit.classification.metrics._metrics import _compute_additional_metrics
 from biopsykit.classification.model_selection import nested_cv_param_search
 from biopsykit.classification.utils import _PipelineWrapper, merge_nested_dicts
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
@@ -1372,26 +1372,14 @@ class SklearnPipelinePermuter:
 
         return base_permuter
 
-    @staticmethod
-    def _apply_score(row: pd.Series, score_func, pos_label: str):
-        true_labels_folds = row.iloc[0]
-        predicted_labels_folds = row.iloc[1]
-
-        kwargs = {}
-        params = signature(score_func).parameters
-        if "pos_label" in params:
-            kwargs["pos_label"] = pos_label
-        if "zero_division" in params:
-            kwargs["zero_division"] = 0
-
-        scores = [
-            score_func(true_labels, predicted_labels, **kwargs)
-            for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=True)
-        ]
-        return pd.Series(scores)
-
     def compute_additional_metrics(self, metric_summary: pd.DataFrame, metrics: str_t, pos_label: str) -> pd.DataFrame:
         """Compute additional classification metrics.
+
+        The metrics are resolved and aggregated like in
+        :func:`~biopsykit.classification.metrics.compute_additional_metrics`, i.e., a metric is the name of a public
+        function of :mod:`sklearn.metrics` (e.g., ``"log_loss"``) or that name without the suffix ``_score``
+        (e.g., ``"accuracy"``). In contrast to that function, the suffix ``_score`` is omitted in the output columns
+        (``mean_test_accuracy`` instead of ``mean_test_accuracy_score``).
 
         Parameters
         ----------
@@ -1408,36 +1396,7 @@ class SklearnPipelinePermuter:
             metric summary with additional metrics computed
 
         """
-        if isinstance(metrics, str):
-            metrics = [metrics]
-        metric_slice = metric_summary[["true_labels_folds", "predicted_labels_folds"]].copy()
-        metric_out = {}
-        score_funcs = dict(getmembers(sklearn.metrics))
-        for metric in metrics:
-            if metric.endswith("_score"):
-                score_name = metric
-                # strip '_score' suffix from metric name for column name
-                metric = metric.replace("_score", "")  # noqa: PLW2901
-            else:
-                # name for calling sklearn metric function
-                score_name = metric + "_score"
-
-            if score_name in score_funcs:
-                score_func = score_funcs[score_name]
-            else:
-                raise ValueError(f"Metric '{metric}' not found.")
-
-            metric_out[metric] = metric_slice.apply(self._apply_score, args=(score_func, pos_label), axis=1)
-        metric_out = pd.concat(metric_out, names=["score", "folds"], axis=1)
-
-        metric_out = metric_out.stack(["score", "folds"], future_stack=True)
-        metric_out = metric_out.groupby(metric_out.index.names[:-1]).agg(
-            [("mean", functools.partial(np.mean)), ("std", functools.partial(np.std))]
-        )
-
-        metric_out = metric_out.unstack("score").sort_index(axis=1, level="score")
-        metric_out.columns = metric_out.columns.map("_test_".join)
-        metric_summary = metric_summary.join(metric_out)
+        metric_summary = _compute_additional_metrics(metric_summary, metrics, pos_label, strip_score_suffix=True)
 
         # resort columns so that all "mean_test_*" and "std_test_*" columns are at the end
         cols = list(metric_summary.filter(regex="^(?!mean_test_|std_test_).*$").columns)

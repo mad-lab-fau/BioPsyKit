@@ -1,0 +1,173 @@
+"""Both entry points for additional metrics share one metric lookup and one fold aggregation (#112)."""
+
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.exceptions import UndefinedMetricWarning
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score, log_loss, matthews_corrcoef, precision_score
+from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.preprocessing import StandardScaler
+
+from biopsykit.classification.metrics import compute_additional_metrics
+from biopsykit.classification.model_selection import SklearnPipelinePermuter
+
+INDEX_NAMES = ["pipeline_scale", "pipeline_clf"]
+TRUE_FOLDS = [[0, 1, 1], [1, 0, 0]]
+PRED_FOLDS = [[0, 1, 0], [1, 1, 0]]
+
+
+def make_summary(true_folds=TRUE_FOLDS, pred_folds=PRED_FOLDS):
+    index = pd.MultiIndex.from_tuples([("scale", "model")], names=INDEX_NAMES)
+    return pd.DataFrame({"true_labels_folds": [true_folds], "predicted_labels_folds": [pred_folds]}, index=index)
+
+
+def permuter_compute(summary, metrics, pos_label=1):
+    # the method does not use any state of the instance
+    return SklearnPipelinePermuter.__new__(SklearnPipelinePermuter).compute_additional_metrics(
+        summary, metrics, pos_label=pos_label
+    )
+
+
+def fold_stats(func, **kwargs):
+    scores = [func(t, p, **kwargs) for t, p in zip(TRUE_FOLDS, PRED_FOLDS, strict=True)]
+    return np.mean(scores), np.std(scores)
+
+
+@pytest.mark.parametrize(
+    ("metric", "function_name", "permuter_name", "func", "kwargs"),
+    [
+        ("accuracy", "accuracy_score", "accuracy", accuracy_score, {}),
+        ("accuracy_score", "accuracy_score", "accuracy", accuracy_score, {}),
+        ("f1", "f1_score", "f1", f1_score, {"pos_label": 1, "zero_division": 0}),
+        ("precision_score", "precision_score", "precision", precision_score, {"pos_label": 1, "zero_division": 0}),
+        ("log_loss", "log_loss", "log_loss", log_loss, {"labels": [0, 1]}),
+        ("matthews_corrcoef", "matthews_corrcoef", "matthews_corrcoef", matthews_corrcoef, {}),
+    ],
+)
+def test_both_entry_points_give_same_values_with_their_existing_column_names(
+    metric, function_name, permuter_name, func, kwargs
+):
+    expected_mean, expected_std = fold_stats(func, **kwargs)
+    summary = make_summary()
+    function_result = compute_additional_metrics(summary, metric, pos_label=1)
+    permuter_result = permuter_compute(summary, [metric])
+
+    new_function_cols = [c for c in function_result.columns if "_test_" in c]
+    new_permuter_cols = [c for c in permuter_result.columns if "_test_" in c]
+    assert new_function_cols == [f"mean_test_{function_name}", f"std_test_{function_name}"]
+    assert new_permuter_cols == [f"mean_test_{permuter_name}", f"std_test_{permuter_name}"]
+    assert function_result[new_function_cols[0]].iloc[0] == pytest.approx(expected_mean)
+    assert function_result[new_function_cols[1]].iloc[0] == pytest.approx(expected_std)
+    assert permuter_result[new_permuter_cols[0]].iloc[0] == pytest.approx(expected_mean)
+    assert permuter_result[new_permuter_cols[1]].iloc[0] == pytest.approx(expected_std)
+
+
+def test_permuter_column_order_and_input_are_kept():
+    summary = make_summary()
+    original = summary.copy(deep=True)
+    result = permuter_compute(summary, ["f1", "accuracy"])
+    assert list(result.columns[-4:]) == ["mean_test_accuracy", "std_test_accuracy", "mean_test_f1", "std_test_f1"]
+    pd.testing.assert_frame_equal(summary, original)
+
+
+@pytest.mark.parametrize("compute", [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute])
+def test_alias_and_full_name_of_one_metric_give_a_single_column_pair(compute):
+    result = compute(make_summary(), ["accuracy", "accuracy_score"])
+    assert len([c for c in result.columns if c.startswith("mean_test_")]) == 1
+
+
+@pytest.mark.parametrize("compute", [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute])
+@pytest.mark.parametrize("metric", ["not_a_metric", "cluster", "pairwise", "_private", "ConfusionMatrixDisplay"])
+def test_unknown_and_non_function_metrics_raise(compute, metric):
+    with pytest.raises(ValueError, match="not found"):
+        compute(make_summary(), [metric])
+
+
+@pytest.mark.parametrize("compute", [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute])
+def test_zero_division_is_forwarded(compute):
+    # no positive prediction in fold 1: precision is undefined and must be counted as 0 without a warning
+    summary = make_summary(true_folds=[[0, 0, 1], [0, 1, 1]], pred_folds=[[0, 0, 0], [0, 1, 1]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UndefinedMetricWarning)
+        result = compute(summary, "precision")
+    col = next(c for c in result.columns if c.startswith("mean_test_"))
+    assert result[col].iloc[0] == pytest.approx(0.5)
+
+
+def test_pos_label_changes_the_result_for_both_entry_points():
+    summary = make_summary(true_folds=[[0, 0, 1], [0, 1, 1]], pred_folds=[[1, 1, 1], [0, 0, 1]])
+    expected = np.mean(
+        [
+            precision_score([0, 0, 1], [1, 1, 1], pos_label=0, zero_division=0),
+            precision_score([0, 1, 1], [0, 0, 1], pos_label=0, zero_division=0),
+        ]
+    )
+    assert compute_additional_metrics(summary, "precision", pos_label=0)["mean_test_precision_score"].iloc[
+        0
+    ] == pytest.approx(expected)
+    assert permuter_compute(summary, "precision", pos_label=0)["mean_test_precision"].iloc[0] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("compute", [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute])
+def test_folds_are_paired_in_order_and_mismatched_fold_counts_raise(compute):
+    # per-fold accuracies differ (1.0 and 0.0); a fold-order mix-up would pair fold 1 truth with fold 2 predictions
+    summary = make_summary(true_folds=[[0, 1], [0, 1]], pred_folds=[[0, 1], [1, 0]])
+    result = compute(summary, "accuracy")
+    cols = [c for c in result.columns if "_test_" in c]
+    assert result[cols[0]].iloc[0] == pytest.approx(0.5)
+    assert result[cols[1]].iloc[0] == pytest.approx(0.5)
+
+    with pytest.raises(ValueError, match="zip"):
+        compute(make_summary(true_folds=[[0, 1], [0, 1]], pred_folds=[[0, 1]]), "accuracy")
+
+
+def test_both_entry_points_aggregate_each_row_of_a_multi_pipeline_summary():
+    index = pd.MultiIndex.from_tuples([("scale", "m1"), ("scale", "m2")], names=INDEX_NAMES)
+    summary = pd.DataFrame(
+        {
+            "true_labels_folds": [[[0, 1], [1, 0]], [[0, 1], [1, 0]]],
+            "predicted_labels_folds": [[[0, 1], [1, 0]], [[1, 0], [0, 1]]],
+        },
+        index=index,
+    )
+    function_result = compute_additional_metrics(summary, ["accuracy", "f1"], pos_label=1)
+    permuter_result = permuter_compute(summary, ["accuracy", "f1"])
+    assert function_result["mean_test_accuracy_score"].tolist() == [1.0, 0.0]
+    assert permuter_result["mean_test_accuracy"].tolist() == [1.0, 0.0]
+    np.testing.assert_allclose(
+        function_result.filter(like="_test_").to_numpy(), permuter_result.filter(like="_test_").to_numpy()
+    )
+
+
+def test_function_emits_no_pandas_future_warning():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        compute_additional_metrics(make_summary(), ["accuracy", "f1"], pos_label=1)
+
+
+def test_metric_summary_with_additional_metrics_supports_metrics_without_score_suffix():
+    rng = np.random.default_rng(0)
+    # 11 samples give unequal outer folds, so the stored fold labels are a ragged array as in real analyses
+    labels = np.tile([0, 1], 6)[:11]
+    x = pd.DataFrame(rng.normal(size=(11, 2)) + labels[:, None], columns=["f1", "f2"])
+    permuter = SklearnPipelinePermuter(
+        {"scaler": {"StandardScaler": StandardScaler()}, "clf": {"LogisticRegression": LogisticRegression()}},
+        {"StandardScaler": None, "LogisticRegression": {"C": [1.0]}},
+        random_state=0,
+    )
+    permuter.fit(x, labels, outer_cv=KFold(3), inner_cv=StratifiedKFold(2), use_cache=False, n_jobs=1, verbose=0)
+    summary = permuter.metric_summary(additional_metrics=["f1", "log_loss", "matthews_corrcoef"], pos_label=1)
+    base = permuter.metric_summary()
+    for name in ["f1", "log_loss", "matthews_corrcoef"]:
+        assert f"mean_test_{name}" in summary.columns
+        assert f"std_test_{name}" in summary.columns
+    pd.testing.assert_frame_equal(summary[base.columns], base)
+    true_folds = summary["true_labels_folds"].iloc[0]
+    pred_folds = summary["predicted_labels_folds"].iloc[0]
+    expected = np.mean(
+        [f1_score(t, p, pos_label=1, zero_division=0) for t, p in zip(true_folds, pred_folds, strict=True)]
+    )
+    assert summary["mean_test_f1"].iloc[0] == pytest.approx(expected)
