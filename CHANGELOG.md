@@ -224,6 +224,14 @@
   The German Worry subscale now includes item 23, which changes its calculated scores.
 - `biopsykit.signals.imu.static_moment_detection.find_static_moments`: Interval ends are now exclusive, matching slices
   `[start:end]`. Convert saved outputs from earlier versions by adding one to their `end` column.
+- `biopsykit.utils.array_handling`: `sliding_window_view` and `sliding_window` return `(n_windows, window_length, 1)`
+  instead of `(n_windows, window_length)` for a 2-D input with a single column (the column axis is no longer
+  squeezed). Use `data[:, 0]` of the 1-D input or `result[..., 0]` if the old shape is needed. `sliding_windows_imu`
+  returns an integer instead of a floating point index for integer index labels (#101).
+- `biopsykit.signals.imu.RestPeriods`, `biopsykit.signals.imu.WearDetection`: `predict` raises a `ValueError` for a
+  `Series` or an array that is not 2-D with three columns, and `RestPeriods.predict` for a DataFrame without
+  the columns `acc_x`, `acc_y`, `acc_z` (before, a `KeyError`). A `Series` was accepted by `WearDetection` before
+  and treated as a single axis (#101).
 - `HeartbeatSegmentationNeurokit`: Fixed-length heartbeat ends are now exclusive, and padded, incomplete segments
   are discarded. Convert saved fixed-length outputs by adding one to `end_sample` and removing intervals outside
   the recording. Existing variable-length heartbeat ends and boolean-mask interval outputs are already exclusive;
@@ -427,6 +435,31 @@
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
+- `biopsykit.signals.imu`, `biopsykit.utils.array_handling`: `find_static_moments`, `sliding_windows_imu`, `RestPeriods.predict`,
+  and `WearDetection.predict` accept `numpy.ndarray` input as documented (#101). Arrays have the shape
+  `(n_samples, 3)` (`find_static_moments`: 2 or 3 columns; `sliding_windows_imu`: any number of columns, a 1-D array or
+  `Series` has one axis) with columns in the order x, y, z; `RestPeriods` and `WearDetection` treat them like a
+  DataFrame with the columns `acc_x`, `acc_y`, `acc_z` and a `RangeIndex`, so the sample position is the time. Other
+  shapes and a `Series` raise a `ValueError`. `sliding_window_view` (and `sliding_window`) no longer squeeze the result:
+  the shape is always `(n_windows, window_length)` or `(n_windows, window_length, n_columns)`, also for one window
+  (before, `(window_length,)`, which made `find_static_moments`, `sliding_windows_imu`, `WearDetection.predict`, and
+  `find_first_static_window_multi_sensor` fail with an `AxisError`, `IndexError`, or `ValueError` for recordings of
+  exactly one window) and for no window (empty input, or input shorter than the window without padding; before, an
+  error): an empty `(0, window_length[, n_columns])` array. `find_static_moments` returns
+  an empty interval table for these inputs, `find_first_static_window_multi_sensor` raises its documented
+  `ValueError("No static window was found")`, and `sliding_windows_imu` and `WearDetection.predict` return empty
+  tables. Results for recordings with several windows are unchanged.
+- `biopsykit.signals.imu`: `sliding_windows_imu` and `RestPeriods.predict` keep the type of the index of the input.
+  Windows of `sliding_windows_imu` are labelled by the index entry of their first sample. Before, the labels were
+  converted to floating point numbers: integer labels became floats (`0.0, 10.0, ...`) and `DatetimeIndex` labels
+  (naive and timezone-aware) were rounded to about 100 ns (e.g., `08:00:00.123000064` instead of `08:00:00.123`).
+  `RestPeriods.predict` raised an `OutOfBoundsDatetime` error for every `DatetimeIndex`; it now returns timestamps
+  for naive and timezone-aware recordings (the values for a `RangeIndex` are unchanged).
+- `biopsykit.signals.imu.WearDetection`: `predict` works for non-datetime indexes (before, an `AttributeError`
+  for recordings of more than one window). `start` and `end` are zero-based sample positions as half-open interval
+  `[start, end)` (slice with `data.iloc[start:end]`; the last, incomplete window ends at `len(data)`), consistent
+  with the other interval tables (#63). For datetime indexes the output is unchanged: timestamps of the first and the
+  last sample of the window (`end` inclusive).
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: Splitting into subphases (`split_dict_into_subphases`,
   `get_subphase_durations`, `BaseProtocol.compute_hr_results`, HR/HRV above baseline, `hr_ensemble_plot` subphase
