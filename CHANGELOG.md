@@ -464,6 +464,14 @@
   levels that collapse at that precision before creating a figure. Ignore unused categorical hue levels during grouping
   and reject explicit unobserved hue levels and temporal measurement dtypes (including temporal categorical data)
   with descriptive errors. Copy caller-provided statistics configuration before using it in boxplots.
+- `biopsykit.plotting`: `feature_boxplot` and `multi_feature_boxplot` validate all features, axes, box pairs, p-values and
+  statistical test settings before creating a figure or drawing on supplied axes, so an invalid setting (also of a
+  later feature) leaves existing axes untouched and no new figure behind. `multi_feature_boxplot` raises a `ValueError`
+  if the number of `axs` differs from the number of features (previously, surplus features or axes were silently
+  dropped), if `axs` is not a list of axes of one figure, if `features` is empty, or if a dict `order` lacks a feature.
+  Box pairs that name unavailable categories, p-values that do not match the box pairs (also p-values without box
+  pairs), or p-values that are not numbers between 0 and 1 (previously accepted, e.g. `1.5`) raise a `ValueError`.
+  NaN p-values are still accepted and draw no bracket (#115).
 - `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
   raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
   traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
