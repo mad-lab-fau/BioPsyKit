@@ -177,6 +177,10 @@ def test_existing_numeric_dtypes_are_not_converted(values):
         (pd.Categorical([9, "x", 18, 22]), TypeError, "'value'.*str"),
         (pd.Series([9, 1j, 18, 22], dtype=object), TypeError, "'value'.*complex"),
         (pd.Series([9, [1], 18, 22], dtype=object), TypeError, "'value'.*list"),
+        (pd.Categorical([1 + 2j, 3 + 0j, 5 + 1j, 7 + 0j]), TypeError, "'value'.*categorical.*complex"),
+        (pd.Categorical([True, False, True, True]), TypeError, "'value'.*categorical.*bool"),
+        (pd.Categorical(pd.Series([True, False, True, True], dtype=object)), TypeError, "'value'.*bool"),
+        (pd.Series([9, 11, 18, 10**400], dtype=object), ValueError, "'value'.*too large"),
         (_decimal([9, 11, 18, 22]).where([True, False, True, True], Decimal("Infinity")), ValueError, "infinite"),
         (_decimal([9, 11, 18, 22]).where([True, False, True, True], Decimal("-Infinity")), ValueError, "infinite"),
         (_decimal([9, 11, 18, 22]).where([True, False, True, True], Decimal("1e400")), ValueError, "too large"),
@@ -193,6 +197,10 @@ def test_existing_numeric_dtypes_are_not_converted(values):
         "mixed-categorical",
         "complex",
         "list",
+        "complex-categorical",
+        "bool-categorical",
+        "bool-object-categorical",
+        "huge-int",
         "decimal-inf",
         "decimal-neg-inf",
         "decimal-overflow",
@@ -215,3 +223,20 @@ def test_no_observation_is_dropped_silently():
     np.testing.assert_allclose(mean, [3.0])
     np.testing.assert_allclose(upper - mean, [np.sqrt(2.5) / np.sqrt(5)])
     plt.close(fig)
+
+
+def test_object_floats_equal_float64_input_where_main_differed():
+    # Object columns used to be aggregated by pandas' object path; they now equal float64 input exactly.
+    # On origin/main e16af60 the mean of phase A of this data was 15.263139659940608 (float64: ...594).
+    rng = np.random.default_rng(0)
+    values = rng.normal(size=1000) * 1e3
+    phases = np.repeat(list("ABCDE"), 200)
+    as_float = pd.DataFrame({"phase": phases, "value": values})
+    as_object = as_float.assign(value=pd.Series(values.tolist(), dtype=object))
+    fig, ax = lineplot(as_object, x="phase", y="value")
+    fig_ref, ax_ref = lineplot(as_float, x="phase", y="value")
+    for actual, expected in zip(_coordinates(ax), _coordinates(ax_ref)):
+        np.testing.assert_array_equal(actual, expected)
+    assert _coordinates(ax)[1][0] == 15.263139659940594
+    plt.close(fig)
+    plt.close(fig_ref)

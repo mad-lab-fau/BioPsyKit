@@ -1,9 +1,9 @@
 """Module containing several advanced plotting functions."""
 
-import numbers
 from collections.abc import Sequence
 from copy import deepcopy
 from decimal import Decimal
+from numbers import Real
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -49,9 +49,10 @@ def lineplot(
     y : str
         numeric column of y axis in ``data``. For preaggregated data, ``mean`` and ``se`` must be numeric.
         Missing measurement values are allowed. Raw values of object dtype (e.g., finite :class:`~decimal.Decimal`
-        or Python numbers) and categorical columns with numeric categories are aggregated by their numeric value
-        (not by category code), like float values. Non-numeric values raise a ``TypeError`` and infinite
-        :class:`~decimal.Decimal` values a ``ValueError``.
+        or Python numbers) and categorical columns with real, non-boolean numeric categories are converted to float
+        and aggregated by their numeric value (not by category code), so the result equals that of float64 input.
+        Non-numeric values, complex values and boolean categories raise a ``TypeError``. Infinite or
+        float-overflowing values raise a ``ValueError``.
     hue : str, optional
         column name of grouping variable that will produce lines with different colors.
         Can be either categorical or numeric, without missing values. If ``None`` then data will not be grouped.
@@ -219,7 +220,7 @@ def _validate_lineplot_measurements(data: pd.DataFrame, y: str) -> None:
             raise TypeError(f"lineplot requires numeric measurement values; '{column}' has temporal dtype {dtype}.")
 
 
-def _lineplot_value_to_float(value: Any, column: str) -> float:
+def _lineplot_value_to_float(value: Any, column: str, *, allow_bool: bool = True) -> float:
     """Convert one raw measurement of an object column to float; missing values become NaN."""
     if value is None or value is pd.NA or value is pd.NaT:
         return np.nan
@@ -232,8 +233,14 @@ def _lineplot_value_to_float(value: Any, column: str) -> float:
         if not np.isfinite(result):
             raise ValueError(f"lineplot: '{column}' contains the value {value}, which is too large for a float.")
         return result
-    if isinstance(value, (numbers.Real, np.bool_)) and not isinstance(value, (str, bytes)):
-        return float(value)
+    is_bool = isinstance(value, (bool, np.bool_))
+    if isinstance(value, (Real, np.bool_)) and not isinstance(value, (str, bytes)) and (allow_bool or not is_bool):
+        try:
+            return float(value)
+        except OverflowError:
+            raise ValueError(
+                f"lineplot: '{column}' contains the value {value}, which is too large for a float."
+            ) from None
     raise TypeError(
         f"lineplot requires numeric measurement values; '{column}' contains a value of type "
         f"{type(value).__name__} ({value!r})."
@@ -256,8 +263,12 @@ def _coerce_lineplot_measurements(data: pd.DataFrame, y: str) -> pd.DataFrame:
         # Categories are converted once; the codes are only used to look them up, never as measurement values.
         categories = pd.Series(dtype.categories)
         if pd.api.types.is_object_dtype(categories.dtype):
-            converted = np.array([_lineplot_value_to_float(value, y) for value in categories], dtype=float)
-        elif pd.api.types.is_numeric_dtype(categories.dtype):
+            converted = np.array(
+                [_lineplot_value_to_float(value, y, allow_bool=False) for value in categories], dtype=float
+            )
+        elif pd.api.types.is_numeric_dtype(categories.dtype) and not (
+            pd.api.types.is_complex_dtype(categories.dtype) or pd.api.types.is_bool_dtype(categories.dtype)
+        ):
             converted = categories.to_numpy(dtype=float, na_value=np.nan)
         else:
             raise TypeError(
