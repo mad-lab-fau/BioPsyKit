@@ -39,6 +39,14 @@
   `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
   `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
   without sample labels. The default (`None`) skips the check (#111).
+- `biopsykit.signals.eeg`: New `EegBandPower` algorithm (and `DEFAULT_FREQ_BANDS`) computes (relative) band power in
+  Welch windows via `extract(data, sampling_rate_hz=...)` and returns `band_power_` (indexed by window center) and
+  `windows_` (`start`, `center`, `end` timestamps and `start_sample`, `end_sample`), derived from the actual Welch
+  settings and the sample timestamps. The timezone of the input is preserved. With default parameters, the band power
+  values are identical to `EegProcessor.relative_band_energy`, whose `eeg_result` timestamps are unchanged (evenly
+  spaced from the first to the last input timestamp, always converted to `Europe/Berlin`, so they do not match the
+  windows; e.g., 10 s at 250 Hz: 73 windows 0.124 s apart, legacy spacing 0.1388 s). NaN samples give NaN only for the
+  windows that contain them (#119).
 
 ### Breaking changes
 
