@@ -15,7 +15,6 @@ from biopsykit.utils.dtypes import is_icg_raw_dataframe
 from biopsykit.utils.exceptions import InsufficientSignalDurationError
 
 _SAVGOL_WINDOW_LENGTH = 61
-_PROBE_LENGTH = 128  # finite probe signal to determine the output dtype of a filter
 
 
 def _validate_icg_sampling_rate_hz(value: object) -> float:
@@ -66,19 +65,22 @@ def _filter(method: str, values: np.ndarray, sampling_rate_hz: float) -> np.ndar
         )
         return signal.sosfiltfilt(sos, values)
     # savgol (Savitzky-Golay filter, for high frequency noise?!)
-    return _savgol_nan_safe(values, sampling_rate_hz)
+    return _savgol_nan_safe(values)
 
 
-def _filter_output_dtype(method: str, dtype: np.dtype, sampling_rate_hz: float) -> np.dtype:
-    """Return the dtype that the filter of ``method`` returns for finite input of ``dtype``.
+def _filter_output_dtype(method: str, dtype: np.dtype) -> np.dtype:
+    """Return the dtype that the finite filter path of ``method`` returns for a dense float array of ``dtype``.
 
-    It is determined by filtering a short finite probe signal, so NaN results without filtering (all-NaN input) have
-    exactly the dtype of the finite filter path of the same method, independent of the SciPy version.
+    ``savgol_filter`` returns float32 only for native float32 input and float64 for everything else (float16,
+    non-native byte order, longdouble, ...). ``sosfiltfilt`` always returns float64 here. NaN results that are produced
+    without filtering use this dtype, so they match the finite path of the same method.
     """
-    return _filter(method, np.zeros(_PROBE_LENGTH, dtype=dtype), sampling_rate_hz).dtype
+    if method == "savgol" and dtype == np.dtype(np.float32):
+        return np.dtype(np.float32)
+    return np.dtype(np.float64)
 
 
-def _savgol_nan_safe(values: np.ndarray, sampling_rate_hz: float) -> np.ndarray:
+def _savgol_nan_safe(values: np.ndarray) -> np.ndarray:
     """Apply the Savitzky-Golay filter (window 61, polyorder 3, ``mode="interp"``) and propagate NaN locally.
 
     Finite input is passed to :func:`scipy.signal.savgol_filter` unchanged. Entirely NaN input returns NaN without
@@ -94,7 +96,7 @@ def _savgol_nan_safe(values: np.ndarray, sampling_rate_hz: float) -> np.ndarray:
 
     n = len(values)
     if nan_mask.all():
-        dtype = _filter_output_dtype("savgol", values.dtype, sampling_rate_hz)
+        dtype = _filter_output_dtype("savgol", values.dtype)
         return np.full(n, np.nan, dtype=dtype)
 
     window = _SAVGOL_WINDOW_LENGTH
@@ -187,7 +189,10 @@ class IcgPreprocessingBandpass(Algorithm):
         ``icg`` is validated first (as for ECG), then ``sampling_rate_hz``, ``method`` and the minimum sampling
         rate. Empty input then returns an empty ``icg_clean_`` frame (as for ECG). The signal is then converted once
         to a dense NumPy float array (NumPy float dtypes are kept; nullable ``Float32``/``Float64`` and sparse float
-        dtypes use the corresponding NumPy dtype; other dtypes become float64).
+        dtypes use the corresponding NumPy dtype; other dtypes, including integers, become float64). Integer input is
+        therefore filtered as float64. The previous implementation passed integers to SciPy unchanged, where the
+        reflected edge padding of ``sosfiltfilt`` can overflow or wrap (always possible for unsigned integers, and for
+        signed integers with large values), which gave wrong results.
 
         An entirely NaN signal that is shorter than the minimum duration returns NaN of the same length instead of
         raising (missing data). ``savgol`` handles missing values locally and identically on all NumPy/SciPy versions
@@ -198,10 +203,15 @@ class IcgPreprocessingBandpass(Algorithm):
         last 61 samples). All other outputs are unchanged. For ``butterworth`` and ``elliptic``, NaN samples spread
         to the whole output (``sosfiltfilt``), as before.
 
-        Every NaN result that is produced without filtering has the dtype that the filter of the same method returns
-        for finite input of the same dtype. Compared with the previous implementation, all finite output values of
-        signals that are long enough are bit-identical, and the missing positions are identical. No claim is made
-        about the sign bit of NaN values.
+        Every NaN result that is produced without filtering has the dtype of the finite filter path of the same
+        method: ``savgol`` gives float32 for float32 input (including ``Float32`` and ``Sparse[float32]``) and float64
+        otherwise, ``butterworth`` and ``elliptic`` always give float64.
+
+        Compared with the previous implementation, finite output values of signals that are long enough are
+        bit-identical and the missing positions are identical, with these exceptions: (a) integer input whose
+        padding overflowed (see above) now gives the float64 result; (b) ``Sparse[float32]`` input with ``savgol``
+        and partly NaN values now gives float32 instead of float64 (differences up to about 1.5e-8, identical after
+        rounding to float32). No claim is made about the sign bit of NaN values.
 
         """
         is_icg_raw_dataframe(icg)
@@ -225,8 +235,8 @@ class IcgPreprocessingBandpass(Algorithm):
         min_samples = math.ceil(self.MIN_DURATION_S * rate)
         if len(values) < min_samples:
             if np.isnan(values).all():
-                # Missing data, not a too-short signal: return NaN (dtype of the finite filter path) without filtering.
-                dtype = _filter_output_dtype(self.method, values.dtype, sampling_rate_hz)
+                # Missing data, not a too-short signal: return NaN without filtering (dtype of the finite filter path).
+                dtype = _filter_output_dtype(self.method, values.dtype)
                 self.icg_clean_ = pd.DataFrame({"icg_der": np.full(len(values), np.nan, dtype=dtype)}, index=icg.index)
                 return self
             raise InsufficientSignalDurationError(

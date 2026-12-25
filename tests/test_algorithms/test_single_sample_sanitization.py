@@ -11,6 +11,7 @@ from scipy import signal
 
 from biopsykit.signals.ecg.preprocessing import EcgPreprocessingNeurokit
 from biopsykit.signals.icg.preprocessing import IcgPreprocessingBandpass
+from biopsykit.signals.icg.preprocessing._preprocessing import _filter_output_dtype
 from biopsykit.utils.array_handling import sanitize_input_series
 from biopsykit.utils.exceptions import EcgProcessingError, InsufficientSignalDurationError
 
@@ -398,3 +399,85 @@ def test_icg_dtype_variants(method, name, kind):
         np.testing.assert_array_equal(res[~mask], ref[~mask])
     else:
         assert np.isnan(res).all()
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize(
+    "dtype",
+    [np.float16, np.float32, np.float64, np.dtype(">f4"), np.dtype(">f8"), np.longdouble, np.int8, np.uint16, np.int64],
+)
+def test_icg_output_dtype_rule_matches_scipy_finite_path(method, dtype):
+    """ICG: the fixed output dtype rule equals the dtype of the actual SciPy finite path (on the dense float array)."""
+    dtype = np.dtype(dtype)
+    dense_dtype = dtype if dtype.kind == "f" else np.dtype(np.float64)  # integers are converted to float64
+    try:
+        actual = _reference_filter(method, np.zeros(128, dtype=dense_dtype)).dtype
+    except RuntimeError:
+        pytest.skip(f"SciPy cannot filter {dtype} with {method} on this platform")
+    assert _filter_output_dtype(method, dense_dtype) == actual
+
+
+def test_icg_output_dtype_rule_values():
+    """ICG: savgol gives float32 only for native float32, everything else float64; sos methods always float64."""
+    assert _filter_output_dtype("savgol", np.dtype(np.float32)) == np.float32
+    for dtype in [np.float16, np.dtype(">f4"), np.float64, np.longdouble]:
+        assert _filter_output_dtype("savgol", np.dtype(dtype)) == np.float64
+    for method in ["butterworth", "elliptic"]:
+        for dtype in [np.float32, np.float64, np.float16]:
+            assert _filter_output_dtype(method, np.dtype(dtype)) == np.float64
+
+
+@pytest.mark.parametrize(
+    "method, dtype, rate",
+    [
+        ("savgol", np.longdouble, 100),
+        ("butterworth", np.float64, 1e9),
+        ("elliptic", np.float64, 1e9),
+        ("savgol", np.float32, 100),
+    ],
+)
+def test_icg_all_nan_one_sample_returns_nan(method, dtype, rate):
+    """ICG: one all-NaN sample returns NaN without designing or probing a filter (also extreme dtypes and rates)."""
+    icg_df = _icg_frame(np.full(1, np.nan, dtype=dtype))
+    out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=rate).icg_clean_
+    assert len(out) == 1
+    assert out["icg_der"].isna().all()
+
+
+INT_SERIES = {
+    "uint16": lambda: pd.Series(np.arange(200, dtype=np.uint16)),
+    "int16": lambda: pd.Series((np.arange(200) * 300 - 30000).astype(np.int16)),
+    "Int16": lambda: pd.Series((np.arange(200) * 300 - 30000).astype(np.int16)).astype("Int16"),
+}
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("name", list(INT_SERIES))
+def test_icg_integer_input_is_filtered_as_float64(name, method):
+    """ICG: integer input equals filtering the same values as float64 (no overflow in the edge padding)."""
+    series = INT_SERIES[name]()
+    out = IcgPreprocessingBandpass(method=method).clean(icg=pd.DataFrame({"icg_der": series}), sampling_rate_hz=100)
+    res = out.icg_clean_["icg_der"].to_numpy()
+    expected = _reference_filter(method, series.to_numpy(dtype=np.float64))
+    assert res.dtype == np.float64
+    np.testing.assert_array_equal(res, expected)
+    assert np.isfinite(res).all()
+    assert np.abs(res).max() <= 2 * np.abs(series.to_numpy(dtype=np.float64)).max()  # no overflow artefacts
+
+
+def test_icg_integer_overflow_regression_values():
+    """ICG: pin the first outputs of np.arange(200, dtype=uint16) at 100 Hz (main gave -15928.208 / -23508.343)."""
+    df = pd.DataFrame({"icg_der": INT_SERIES["uint16"]()})
+    but = IcgPreprocessingBandpass(method="butterworth").clean(icg=df, sampling_rate_hz=100).icg_clean_
+    ell = IcgPreprocessingBandpass(method="elliptic").clean(icg=df, sampling_rate_hz=100).icg_clean_
+    np.testing.assert_allclose(but["icg_der"].iloc[0], -0.467, atol=1e-3)
+    np.testing.assert_allclose(ell["icg_der"].iloc[0], -2.998, atol=1e-3)
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("int_dtype", [np.int16, np.int64])
+def test_icg_small_signed_integers_equal_direct_scipy_on_integers(method, int_dtype):
+    """ICG: small signed integers (no overflow) give the same result as SciPy on the integer array (as before)."""
+    values = np.random.default_rng(0).integers(-50, 50, 200).astype(int_dtype)
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(values), sampling_rate_hz=100).icg_clean_
+    np.testing.assert_array_equal(out["icg_der"].to_numpy(), _reference_filter(method, values))

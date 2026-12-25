@@ -38,8 +38,10 @@
   50 Hz and `elliptic` more than 80 Hz). `sampling_rate_hz` must be a finite positive real number (not `bool`) and is
   validated first, also for empty and one-sample input; `method` is validated before the empty-input shortcut. Empty
   input still returns an empty frame, entirely NaN input gives all-NaN output (short or `savgol`: without filtering,
-  with the dtype of the finite filter path), and all finite output values for signals that are long enough are
-  bit-for-bit unchanged, with identical missing positions (no claim about the sign bit of NaN values). For `savgol`, missing values now give NaN for exactly the affected outputs
+  with the dtype of the finite filter path), and finite output values for signals that are long enough are
+  bit-for-bit unchanged, with identical missing positions (no claim about the sign bit of NaN values), except for
+  integer input with overflowing padding (see Bugfixes) and `Sparse[float32]` input with `savgol` and partly NaN values
+  (float32 instead of float64, differences up to about 1.5e-8, identical after rounding to float32). For `savgol`, missing values now give NaN for exactly the affected outputs
   (interior outputs whose 61-sample window contains a NaN; the first/last 30 outputs if a NaN lies in the first/last 61
   samples) on all NumPy/SciPy versions; before, newer NumPy versions raised an error for NaN in these edge samples.
   `butterworth` and `elliptic` are unchanged (NaN spreads to the whole output).
@@ -256,6 +258,14 @@
   meet the minimums are unchanged.
 
 ### Bugfixes
+- `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` converts integer input to float64 before filtering. Before,
+  integers were passed to SciPy unchanged, and the reflected edge padding of `sosfiltfilt` (`butterworth`, `elliptic`)
+  overflowed or wrapped, which changed the whole output. Example (`np.arange(200, dtype=np.uint16)`, 100 Hz): first
+  output `butterworth` -15928.208 before and -0.467 now, `elliptic` -23508.343 before and -2.998 now (all 200 values
+  change). Signed `int16` and nullable `Int16` are affected as well if the end values are large enough (e.g.,
+  `np.arange(200) * 300 - 30000` as `int16`: first `butterworth` output -26558.868 before, -140.082 now). Unsigned
+  integers are affected whenever the padding is negative; small signed integers (e.g., `int16` values in [-50, 50)) and
+  `savgol` give bit-identical results. Float input is unaffected.
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
