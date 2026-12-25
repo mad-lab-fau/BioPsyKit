@@ -394,6 +394,10 @@
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
+
+- `biopsykit.saliva`: Feature extraction and column-pattern utilities support non-string analyte sequences,
+  including tuples, consistently with lists. Column patterns are paired one-to-one with analytes, and mismatched
+  lengths raise `ValueError`. A single regex string is accepted for exactly one analyte (#113).
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
   and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
