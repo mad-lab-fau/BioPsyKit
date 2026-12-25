@@ -848,6 +848,10 @@ def _multi_feature_key_matches(group_key: Any, key: str) -> bool:
         return group_key == key
 
 
+def _is_empty_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) == 0
+
+
 def _multi_feature_boxplot_get_stats_kwargs(
     stats_kwargs: dict[str, Any],
     key: str,
@@ -860,6 +864,9 @@ def _multi_feature_boxplot_get_stats_kwargs(
     depend on the order of the dicts. Keys that do not refer to ``key`` are ignored.
     """
     name = f"stats_kwargs for '{key}'"
+    # StatsPipeline.sig_brackets() returns empty lists instead of dicts if there are no significance brackets
+    dict_box_pairs = {} if _is_empty_list(dict_box_pairs) else dict_box_pairs
+    dict_pvals = {} if _is_empty_list(dict_pvals) else dict_pvals
     for arg, value in [("pairs", dict_box_pairs), ("pvalues", dict_pvals)]:
         if value is not None and not isinstance(value, dict):
             raise ValueError(f"'{arg}' in stats_kwargs must be a dict with one entry per feature, got {value!r}!")

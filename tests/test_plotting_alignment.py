@@ -821,3 +821,18 @@ def test_multi_feature_boxplot_rejects_axes_of_subfigures_and_different_figures(
         )
     plt.close(fig1)
     plt.close(fig2)
+
+
+def test_multi_feature_boxplot_accepts_empty_lists_from_stats_pipeline_without_brackets():
+    fig, axs = multi_feature_boxplot(
+        _prefix_data(),
+        x="phase",
+        y="value",
+        features=["hr", "hrv"],
+        group="feature",
+        hue="condition",
+        stats_kwargs={"pairs": [], "pvalues": []},
+    )
+    fig.canvas.draw()
+    assert [[text.get_text() for text in ax.texts] for ax in axs] == [[], []]
+    plt.close(fig)
