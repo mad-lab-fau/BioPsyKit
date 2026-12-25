@@ -5,9 +5,10 @@ import datetime
 import numpy as np
 import pandas as pd
 
+from biopsykit.signals.imu._input import _as_acc_dataframe
 from biopsykit.utils._datatype_validation_helper import _assert_has_columns
 from biopsykit.utils._types_internal import arr_t
-from biopsykit.utils.array_handling import sliding_window
+from biopsykit.utils.array_handling import _window_start_positions, sanitize_sliding_window_input, sliding_window
 
 
 class WearDetection:
@@ -49,21 +50,28 @@ class WearDetection:
 
         Parameters
         ----------
-        data : array_like
-            input acceleration data. Must be 3-d.
+        data : :class:`~pandas.DataFrame` or :class:`~numpy.ndarray`
+            input acceleration data with three axes. A dataframe must contain three columns with "acc" in their name.
+            An array must have the shape (n_samples, 3) with the columns x, y, z in this order; it is treated like a
+            dataframe with the columns ``acc_x``, ``acc_y``, ``acc_z`` and a :class:`~pandas.RangeIndex`, so the sample
+            position is its time.
 
         Returns
         -------
         :class:`~pandas.DataFrame`
-            dataframe with wear (1) and non-wear (0) times per 15 minute interval
+            dataframe with one row per 60 minute window that starts every 15 minutes. The column ``wear`` is wear (1)
+            or non-wear (0). The columns ``start`` and ``end`` give the extent of the window in the recording; the
+            last window may be incomplete and ends with the last sample:
+
+            * datetime index (naive or timezone-aware): timestamps of the first and the last sample of the window
+              (``end`` is inclusive, slice with ``data.loc[start:end]``). The timestamps have the type of the index.
+            * any other index: zero-based integer sample positions as half-open interval ``[start, end)`` (``end`` is
+              exclusive and may equal ``len(data)``, slice with ``data.iloc[start:end]``).
+
+            A recording without samples has no window and gives an empty dataframe with these columns.
 
         """
-        index = None
-        index_resample = None
-        if isinstance(data, pd.DataFrame | pd.Series):
-            index = data.index
-
-        data = data.filter(like="acc") if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
+        data = _as_acc_dataframe(data)
 
         window = 60  # min
         overlap = 15  # min
@@ -79,8 +87,7 @@ class WearDetection:
             for col in data
         }
 
-        if index is not None:
-            index_resample = self._resample_index(index, window, overlap_percent)
+        index_resample = self._resample_index(data.index, window, overlap_percent)
 
         acc_std = pd.DataFrame({axis: np.nanstd(acc_sliding[axis], ddof=1, axis=1) for axis in acc_sliding})
 
@@ -99,9 +106,7 @@ class WearDetection:
         wear = np.ones(shape=acc_std.shape)
         wear[np.logical_or(acc_std < 1.0, acc_range < 1.0)] = 0.0
 
-        wear = pd.DataFrame(wear, columns=["wear"])
-        if index_resample is not None:
-            wear = wear.join(index_resample)
+        wear = pd.DataFrame(wear, columns=["wear"]).join(index_resample)
 
         # apply rescoring three times
         wear = self._rescore_wear_detection(wear)
@@ -110,23 +115,19 @@ class WearDetection:
 
         return wear
 
-    def _resample_index(self, index: pd.Index, window: int, overlap_percent: float):
-        index_resample = sliding_window(
-            np.arange(0, len(index)),
-            window_sec=window * 60,
-            sampling_rate=self.sampling_rate,
-            overlap_percent=overlap_percent,
-        )[:, :]
-        start_end = index_resample[:, [0, -1]]
-        if np.isnan(start_end[-1, -1]):
-            last_idx = index_resample[-1, np.where(~np.isnan(index_resample[-1, :]))[0][-1]]
-            start_end[-1, -1] = last_idx
-
-        start_end = start_end.astype(int)
+    def _resample_index(self, index: pd.Index, window: int, overlap_percent: float) -> pd.DataFrame:
+        window_samples, overlap_samples = sanitize_sliding_window_input(
+            window_sec=window * 60, sampling_rate=self.sampling_rate, overlap_percent=overlap_percent
+        )
+        start = _window_start_positions(len(index), window_samples, overlap_samples)
+        # the last window is padded with NaN: it ends with the last sample
+        last = np.minimum(start + window_samples, len(index)) - 1
 
         if isinstance(index, pd.DatetimeIndex):
-            index_resample = pd.DataFrame(index.to_numpy()[start_end], columns=["start", "end"])
-        return index_resample
+            # labels are selected by position: keeps the timezone and resolution of the index
+            return pd.DataFrame({"start": index[start], "end": index[last]})
+        # half-open sample positions [start, end), consistent with the other interval tables
+        return pd.DataFrame({"start": start, "end": last + 1})
 
     @staticmethod
     def _rescore_wear_detection(data: pd.DataFrame) -> pd.DataFrame:

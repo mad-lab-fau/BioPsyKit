@@ -186,8 +186,9 @@ def find_static_moments(
 
     Parameters
     ----------
-    data : array with shape (n, 3) or (n, 2)
-        3D or 2D signal on which static moment detection should be performed (e.g. 3D-acc or 3D-gyr data)
+    data : :class:`~pandas.DataFrame` or :class:`~numpy.ndarray` with shape (n, 3) or (n, 2)
+        3D or 2D signal on which static moment detection should be performed (e.g. 3D-acc or 3D-gyr data). Time is the
+        first axis and the returned positions refer to it, independent of the index of a dataframe.
     window_samples : int, optional
         window size in samples or ``None`` if window size is specified in seconds + sampling rate. Default: ``None``
     window_sec : int, optional
@@ -216,8 +217,8 @@ def find_static_moments(
     :class:`~pandas.DataFrame`
         Dataframe with integer ["start", "end"] columns indicating beginning and end of static regions within
         the input signal as [start, end). The end is exclusive and may equal the number of input samples.
-        Slice a region with ``data.iloc[start:end]``. If no static samples are detected, returns an empty
-        dataframe with the same integer columns.
+        Slice a region with ``data.iloc[start:end]``. If no static samples are detected (including an empty signal
+        and a signal shorter than one window), returns an empty dataframe with the same integer columns.
 
 
     Examples
@@ -239,10 +240,10 @@ def find_static_moments(
         overlap_samples=overlap_samples,
         overlap_percent=overlap_percent,
     )
-    if data.empty:
+    data = sanitize_input_nd(data)
+    if len(data) == 0:
         start_end = np.empty(shape=(0, 2), dtype=int)
     else:
-        data = sanitize_input_nd(data)
         start_end = _find_static_sequences(
             data, window_length=window, overlap=overlap, inactive_signal_th=threshold, metric=metric
         )
@@ -308,7 +309,8 @@ def find_first_static_window_multi_sensor(
         overlap=window_length - 1,
         nan_padding=False,
     )
-    reshaped_windows = windows.reshape((*windows.shape[:-1], n_signals, -1))
+    # explicit size instead of -1, which is ambiguous without any window
+    reshaped_windows = windows.reshape((*windows.shape[:-1], n_signals, windows.shape[-1] // n_signals))
     window_norm = norm(reshaped_windows, axis=-1)
 
     method = _METRIC_FUNCTIONS[metric]

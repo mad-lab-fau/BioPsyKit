@@ -4,9 +4,8 @@ import numpy as np
 import pandas as pd
 
 from biopsykit.utils._types_internal import arr_t
-from biopsykit.utils.array_handling import sliding_window
+from biopsykit.utils.array_handling import _window_start_positions, sanitize_sliding_window_input, sliding_window
 from biopsykit.utils.dtypes import Acc3dDataFrame, Gyr3dDataFrame, ImuDataFrame
-from biopsykit.utils.time import utc
 
 
 def convert_acc_data_to_g(
@@ -68,8 +67,10 @@ def sliding_windows_imu(
 
     Parameters
     ----------
-    data : array_like
-        input data
+    data : :class:`~pandas.DataFrame`, :class:`~pandas.Series` or :class:`~numpy.ndarray`
+        input data with time along the first axis. An array with shape (n_samples, n_axes) is treated like a dataframe
+        with the integer column labels ``0 ... n_axes - 1`` (in column order) and a :class:`~pandas.RangeIndex`; a
+        1-D array or a series has a single axis.
     window_samples : int, optional
         window size in samples or ``None`` if window size is specified in seconds + sampling rate. Default: ``None``
     window_sec : int, optional
@@ -86,7 +87,11 @@ def sliding_windows_imu(
     Returns
     -------
     :class:`~pandas.DataFrame`
-        sliding windows from input data
+        sliding windows from input data with one row per window and the multi-level columns described above.
+        The index entry of a window is the index entry of its first sample (type, name, and time zone are preserved;
+        for an array it is the integer sample position). The last window is padded with NaN if the data does not fill
+        it. Data with one window gives a dataframe with one row, and data without samples a dataframe with zero rows
+        and the same columns.
 
 
     See Also
@@ -95,39 +100,29 @@ def sliding_windows_imu(
         create sliding window of input array. low-level function with less input parameter configuration possibilities
 
     """
-    index = None
-    index_resample = None
-    if isinstance(data, pd.DataFrame | pd.Series):
-        index = data.index
+    if isinstance(data, pd.Series):
+        data = data.to_frame()
+    elif not isinstance(data, pd.DataFrame):
+        data = np.asarray(data)
+        if data.ndim not in (1, 2):
+            raise ValueError(f"`data` must be a 1-D or 2-D array, got {data.ndim} dimensions.")
+        data = pd.DataFrame(data[:, None] if data.ndim == 1 else data)
 
-    data_window = sliding_window(
-        data,
+    window, overlap = sanitize_sliding_window_input(
         window_samples=window_samples,
         window_sec=window_sec,
         sampling_rate=sampling_rate,
         overlap_samples=overlap_samples,
         overlap_percent=overlap_percent,
     )
-    if index is not None:
-        index_resample = sliding_window(
-            index.values,
-            window_samples=window_samples,
-            window_sec=window_sec,
-            sampling_rate=sampling_rate,
-            overlap_samples=overlap_samples,
-            overlap_percent=overlap_percent,
-        )[:, 0]
-        if isinstance(index, pd.DatetimeIndex):
-            index_resample = pd.DatetimeIndex(index_resample)
-            index_resample = index_resample.tz_localize(utc).tz_convert(index.tzinfo)
-        else:
-            index_resample = pd.Index(index_resample)
-        index_resample = index_resample.set_names(index.names)
+    # array with shape (n_windows, window, n_axes); never squeezed, so zero or one window keep their dimensions
+    data_window = sliding_window(data, window_samples=window, overlap_samples=overlap)
+    # each window is labelled by the index entry of its first sample, selected by position (keeps type and timezone)
+    index_resample = data.index[_window_start_positions(len(data), window, overlap)]
+    index_resample = index_resample.set_names(data.index.names)
 
-    data_window = np.transpose(data_window)
     data_window = {
-        axis: pd.DataFrame(np.transpose(data), index=index_resample)
-        for axis, data in zip(data.columns, data_window, strict=False)
+        axis: pd.DataFrame(data_window[:, :, i], index=index_resample) for i, axis in enumerate(data.columns)
     }
     data_window = pd.concat(data_window, axis=1)
     if data_window.columns.nlevels == 2:

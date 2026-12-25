@@ -5,9 +5,10 @@ import datetime
 import numpy as np
 import pandas as pd
 
-from biopsykit.utils._datatype_validation_helper import _assert_num_columns
+from biopsykit.signals.imu._input import ACC_AXES, _as_acc_dataframe
+from biopsykit.utils._datatype_validation_helper import _assert_has_columns
 from biopsykit.utils._types_internal import arr_t
-from biopsykit.utils.array_handling import sliding_window
+from biopsykit.utils.array_handling import _window_start_positions, sanitize_sliding_window_input, sliding_window
 
 
 class RestPeriods:
@@ -45,8 +46,11 @@ class RestPeriods:
 
         Parameters
         ----------
-        data : array_like
-            input acceleration data. Must be 3-d.
+        data : :class:`~pandas.DataFrame` or :class:`~numpy.ndarray`
+            input acceleration data with three axes. A dataframe must contain the columns ``acc_x``, ``acc_y``, and
+            ``acc_z`` (further columns are ignored if they do not contain "acc"). An array must have the shape
+            (n_samples, 3) with the columns x, y, z in this order; it is treated like a dataframe with these column
+            names and a :class:`~pandas.RangeIndex`, so the sample position is its time.
 
         Returns
         -------
@@ -54,9 +58,8 @@ class RestPeriods:
             dataframe with start, end, and total duration of each rest period detected by the algorithm
 
         """
-        data = data.filter(like="acc") if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
-
-        _assert_num_columns(data, 3)
+        data = _as_acc_dataframe(data)
+        _assert_has_columns(data, [list(ACC_AXES)])
 
         # rolling median 5 second
         data = data.rolling(int(5 * self.sampling_rate), min_periods=0).median()
@@ -122,14 +125,11 @@ class RestPeriods:
         return self._major_rest_period(data, total_duration, grp_max)
 
     def _resample_index(self, data: pd.DataFrame, window_s: int, overlap: float):
-        index_resample = sliding_window(
-            data.index.values, window_sec=window_s, sampling_rate=self.sampling_rate, overlap_percent=overlap
-        )[:, 0]
-
-        if isinstance(data.index, pd.DatetimeIndex):
-            index_resample = pd.to_datetime(index_resample, unit="us", utc=True)
-            index_resample = pd.DatetimeIndex(index_resample).tz_convert(data.index.tzinfo)
-        return index_resample
+        window, step_overlap = sanitize_sliding_window_input(
+            window_sec=window_s, sampling_rate=self.sampling_rate, overlap_percent=overlap
+        )
+        # select labels by position: keeps the index type (integer, naive or timezone-aware datetime)
+        return data.index[_window_start_positions(len(data), window, step_overlap)]
 
     def _major_rest_period(
         self, data: pd.DataFrame, total_duration: datetime.timedelta | float, grp_max: pd.DataFrame
