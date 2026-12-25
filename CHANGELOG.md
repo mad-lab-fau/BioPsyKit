@@ -368,6 +368,10 @@
     (before: the last index level).
 
 ### Bugfixes
+
+- `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
+  analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
+  (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.

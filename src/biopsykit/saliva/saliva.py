@@ -94,9 +94,8 @@ def max_value(
             )
         return dict_result
 
-    data = _drop_samples(data, _samples_to_remove(order, remove_first, remove_s0))
-
-    data = _unstack_samples(data[saliva_type], order)
+    remove = _samples_to_remove(order, remove_first, remove_s0)
+    data = _unstack_samples(data[saliva_type], order).drop(columns=remove)
 
     max_val = data.max(axis=1)
 
@@ -169,11 +168,10 @@ def initial_value(
             )
         return dict_result
 
-    data = _drop_samples(data, _samples_to_remove(order, remove_first, remove_s0))
+    remove = _samples_to_remove(order, remove_first, remove_s0)
+    data = _unstack_samples(data[saliva_type], order).drop(columns=remove)
 
-    data = _unstack_samples(data[saliva_type], order)
-
-    ini_val = data.iloc[:, 0]
+    ini_val = data.iloc[:, 0] if data.shape[1] else pd.Series(np.nan, index=data.index)
 
     out = pd.DataFrame(
         ini_val.values,
@@ -202,7 +200,7 @@ def max_increase(
     all `subsequent` samples.
 
     If the first sample should be excluded from computation, e.g., because the first sample was just collected for
-    controlling against high initial saliva levels, ``remove_s0`` needs to set to ``True``.
+    controlling against high initial saliva levels, set ``remove_first=True``.
 
     The output is either the absolute increase or the relative increase to the first sample in percent
     (if ``percent`` is ``True``).
@@ -257,13 +255,13 @@ def max_increase(
             )
         return dict_result
 
-    data = _drop_samples(data, _samples_to_remove(order, remove_first, remove_s0))
+    remove = _samples_to_remove(order, remove_first, remove_s0)
+    data = _unstack_samples(data[saliva_type], order).drop(columns=remove)
 
-    data = _unstack_samples(data[saliva_type], order)
-
-    max_inc = data.iloc[:, 1:].max(axis=1) - data.iloc[:, 0]
+    ini_val = data.iloc[:, 0] if data.shape[1] else pd.Series(np.nan, index=data.index)
+    max_inc = data.iloc[:, 1:].max(axis=1) - ini_val
     if percent:
-        max_inc = 100.0 * max_inc / np.abs(data.iloc[:, 0])
+        max_inc = 100.0 * max_inc / np.abs(ini_val)
 
     out = pd.DataFrame(
         max_inc,
@@ -300,7 +298,7 @@ def auc(
     * AUC with respect to the first sample, i.e., AUC with respect to `increase` (:math:`AUC_{I}`)
 
     If the first sample should be excluded from computation, e.g., because the first sample was just collected for
-    controlling against high initial saliva levels, ``remove_s0`` needs to set to ``True``.
+    controlling against high initial saliva levels, set ``remove_first=True``.
 
     If saliva samples were collected during an acute stress task :math:`AUC_{I}` can additionally be computed
     only for the saliva values *after* the stressor by setting ``compute_auc_post`` to ``True``.
@@ -357,8 +355,9 @@ def auc(
           index levels of ``data``. Every sample and participant of ``data`` needs an entry, additional entries are
           ignored.
 
-        List or array sample times always include the first sample, also if ``remove_s0`` is ``True`` (pandas sample
-        times need no entry for the removed sample). Missing sample times (NaN) give NaN for the affected features.
+        List or array sample times always include the first sample, also if ``remove_first`` or ``remove_s0`` is
+        ``True`` (pandas sample times need no entry for the removed sample). Missing sample times (NaN) give NaN
+        for the affected features.
         Per-participant sample times of a single participant are treated as shared sample times.
     order : str or list-like, optional
         Order of the saliva samples, similar to the ``order`` parameter of seaborn functions. The order defines which
@@ -424,18 +423,23 @@ def auc(
     sample_times = _get_sample_times(data, saliva_type, sample_times, remove, order=order)
     _check_sample_times(sample_times)
 
-    data = _drop_samples(data, remove)
-
     # one row per participant, one column per sample (in sample order, matching ``sample_times``)
-    data = _unstack_samples(data[saliva_type], order)
+    data = _unstack_samples(data[saliva_type], order).drop(columns=remove)
 
-    auc_data = {
-        "auc_g": _trapezoid(data, sample_times),
-        "auc_i": _trapezoid(data.sub(data.iloc[:, 0], axis=0), sample_times),
-    }
-
-    if compute_auc_post:
-        auc_data = _auc_compute_auc_post(data, auc_data, sample_times)
+    if data.shape[1] == 0:
+        auc_data = {"auc_g": np.full(len(data), np.nan), "auc_i": np.full(len(data), np.nan)}
+        if compute_auc_post:
+            auc_data["auc_i_post"] = np.full(len(data), np.nan)
+    else:
+        invalid = data.isna().any(axis=1) | np.isnan(np.broadcast_to(sample_times, data.shape)).any(axis=1)
+        auc_data = {
+            "auc_g": _trapezoid(data, sample_times),
+            "auc_i": _trapezoid(data.sub(data.iloc[:, 0], axis=0), sample_times),
+        }
+        if compute_auc_post:
+            auc_data = _auc_compute_auc_post(data, auc_data, sample_times)
+        for key in ("auc_g", "auc_i"):
+            auc_data[key][invalid] = np.nan
 
     out = pd.DataFrame(auc_data, index=data.index).add_prefix(f"{saliva_type}_")
     out.columns.name = "saliva_feature"

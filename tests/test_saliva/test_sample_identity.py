@@ -476,3 +476,18 @@ def test_datetime_sample_order():
     times = pd.to_timedelta(data["time"], unit="min")
     result = sample_times_datetime_to_minute(times, order=["pre", "post", "followup"])
     np.testing.assert_array_equal(result.loc[data.index], data["time"])
+
+
+def test_remove_first_retains_participants_without_remaining_samples():
+    from biopsykit import saliva
+
+    data = pre_post_data().drop(index=[("s0", "post"), ("s0", "followup")])
+    order = ["pre", "post", "followup"]
+    for function in (saliva.initial_value, saliva.max_value, saliva.max_increase, saliva.auc):
+        result = function(data, order=order, remove_first=True)
+        assert list(result.index) == ["s0", "s1"]
+        assert result.loc["s0"].isna().all()
+    only_first = data.loc[(slice(None), ["pre"]), :]
+    for function in (saliva.initial_value, saliva.max_value, saliva.max_increase, saliva.auc):
+        result = function(only_first, remove_first=True)
+        assert result.isna().all().all()

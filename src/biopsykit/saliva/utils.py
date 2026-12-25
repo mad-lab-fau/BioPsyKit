@@ -612,7 +612,8 @@ def _get_sample_times(
     """
     _assert_unique_sample_index(data)
     # samples used for the computation (without the removed samples)
-    wide = _unstack_samples(_drop_samples(data, remove)[saliva_type], order)
+    wide_all = _unstack_samples(data[saliva_type], order)
+    wide = wide_all if remove is None else wide_all.drop(columns=remove)
     if sample_times is None:
         times = _sample_times_from_column(data, saliva_type, order)
     elif isinstance(sample_times, pd.Series | pd.DataFrame):
@@ -620,7 +621,7 @@ def _get_sample_times(
         times = _labeled_sample_times(sample_times, wide)
     else:
         # positional times always include the first sample
-        times = _positional_sample_times(sample_times, _unstack_samples(data[saliva_type], order))
+        times = _positional_sample_times(sample_times, wide_all)
 
     if isinstance(times, pd.Series):
         return times.loc[wide.columns].to_numpy()
