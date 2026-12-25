@@ -432,12 +432,13 @@ of :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrection`, an
 :attr:`~biopsykit.signals.ecg.EcgProcessingPipeline.ecg_processed_`. It replaces the legacy
 :obj:`~biopsykit.utils.dtypes.EcgResultDataFrame`. The index is the time index of the ECG signal.
 
-The dataframe is expected to have *at least* the following column:
+The dataframe is expected to have the following column:
 
 * ``ecg``: ECG signal (in the unit of the input signal, it is not converted)
 
-Optionally, the dataframe contains the annotations of the R-peak extraction and outlier correction
-(use ``require_annotations=True`` in :func:`~biopsykit.utils.dtypes.is_ecg_processed_dataframe` to require them):
+In addition, the dataframe contains the annotations of the R-peak extraction and outlier correction
+(all are required by default in :func:`~biopsykit.utils.dtypes.is_ecg_processed_dataframe`; pass
+``require_annotations=False`` to require only ``ecg``):
 
 * ``r_peak_indicator``: 1 where an R-peak was detected, 0 else (originally detected R-peaks, not changed by the
   outlier correction)
@@ -1587,7 +1588,7 @@ def is_ecg_result_dataframe(data: EcgRawDataFrame, raise_exception: bool | None 
 
 
 def is_ecg_processed_dataframe(
-    data: EcgProcessedDataFrame, require_annotations: bool | None = False, raise_exception: bool | None = True
+    data: EcgProcessedDataFrame, require_annotations: bool | None = True, raise_exception: bool | None = True
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.EcgProcessedDataFrame`.
 
@@ -1600,8 +1601,12 @@ def is_ecg_processed_dataframe(
     data : :class:`~pandas.DataFrame`
         data to check if it is a ``EcgProcessedDataFrame``
     require_annotations : bool, optional
-        ``True`` to additionally require all annotation columns (``r_peak_indicator``, ``ecg_quality``,
-        ``r_peak_outlier``, ``heart_rate_bpm``). Default: ``False``
+        ``True`` to require all annotation columns (``r_peak_indicator``, ``ecg_quality``, ``r_peak_outlier``,
+        ``heart_rate_bpm``), which every built-in producer returns. This distinguishes processed from raw ECG.
+        Use ``False`` to require only ``ecg`` (e.g., for ``ecg_processed_`` of an
+        :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` with a custom extractor that does not provide
+        ``ecg_processed_``: the pipeline falls back to the cleaned ECG and only adds ``r_peak_outlier`` and
+        ``heart_rate_bpm``); the known columns that are present are still validated. Default: ``True``
     raise_exception : bool, optional
         whether to raise an exception or return a bool value
 
