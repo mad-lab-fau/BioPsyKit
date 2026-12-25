@@ -72,7 +72,8 @@ def _align_to_heartbeat_ids(
             )
         raise ValidationError(
             f"{reference_name} and {other_name} must contain the same heartbeat IDs. "
-            f"Missing in {other_name}: {_format_heartbeat_ids(missing)}; additional in {other_name}: {_format_heartbeat_ids(extra)}."
+            f"Missing in {other_name}: {_format_heartbeat_ids(missing)}; "
+            f"additional in {other_name}: {_format_heartbeat_ids(extra)}."
             f"{dtype_hint}"
         )
     return other.reindex(reference.index)
