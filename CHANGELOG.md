@@ -45,8 +45,11 @@
   settings and the sample timestamps. The timezone of the input is preserved. With default parameters, the band power
   values are identical to `EegProcessor.relative_band_energy`, whose `eeg_result` timestamps are unchanged (evenly
   spaced from the first to the last input timestamp, always converted to `Europe/Berlin`, so they do not match the
-  windows; e.g., 10 s at 250 Hz: 73 windows 0.124 s apart, legacy spacing 0.1388 s). NaN samples give NaN only for the
-  windows that contain them (#119).
+  windows; e.g., 10 s at 250 Hz: 73 windows 0.124 s apart, legacy spacing 0.1388 s). `center` is the exact midpoint
+  between the first and last sample of a window (not rounded to the index resolution). NaN samples and missing
+  timestamps (`NaT`) give NaN power and `NaT` coordinates only for the windows that contain them. Gaps inside a window
+  and a `sampling_rate_hz` that differs from the index spacing are not detected (the caller is responsible for the
+  sampling rate). Without `mne`, `extract` raises an `ImportError` (`biopsykit[mne]` extra) (#119).
 
 ### Breaking changes
 
