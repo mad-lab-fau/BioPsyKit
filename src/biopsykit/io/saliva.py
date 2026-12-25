@@ -33,22 +33,26 @@ def load_saliva_plate(
     ``regex_str`` would output:
 
         * "Vp01 S1"
-          => ``r"(Vp\d+) (S\d)"`` (this is the default pattern, you can also just set ``regex_str`` to ``None``)
+          => ``r"(Vp\d+) (S\d+)"`` (this is the default pattern, you can also just set ``regex_str`` to ``None``)
           => data ``[Vp01, S1]`` in two columns: ``subject``, ``sample``
-          (unless column names are explicitly specified in ``data_col_names``)
-        * "Vp01 T1 S1" ... "Vp01 T1 S5" (only *numeric* characters in day/sample)
-          => ``r"(Vp\d+) (T\d) (S\d)"``
-          => three columns: ``subject``, ``sample`` with data ``[Vp01, T1, S1]``
-          (unless column names are explicitly specified in ``data_col_names``)
+          (unless column names are explicitly specified in ``id_col_names``)
+        * "Vp01 T1 S1" ... "Vp01 T1 S12" (only *numeric* characters in day/sample)
+          => ``r"(Vp\d+) (T\d+) (S\d+)"``
+          => three columns: ``subject``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          (unless column names are explicitly specified in ``id_col_names``)
         * "Vp01 T1 S1" ... "Vp01 T1 SA" (also *letter* characters in day/sample)
-          => ``r"(Vp\d+) (T\w) (S\w)"``
-          => three columns: ``subject``, ``sample`` with data ``[Vp01, T1, S1]``
-          (unless column names are explicitly specified in ``data_col_names``)
+          => ``r"(Vp\d+) (T\w+) (S\w+)"``
+          => three columns: ``subject``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          (unless column names are explicitly specified in ``id_col_names``)
+
+    Use ``\d+`` (or ``\w+``) instead of ``\d`` (or ``\w``) in the capture groups: a single ``\d`` only matches
+    one character, so "Vp01 S10" would be read as sample ``S1``. If two sample identifiers are mapped to the same
+    (subject, [day,] sample) combination, a ``ValueError`` is raised.
 
     If you **don't** want to extract the 'S' or 'T' prefixes in saliva or day IDs, respectively,
     you have to move it **out** of the capture group in the ``regex_str`` (round brackets), like this:
-    ``(S\d)`` (would give ``S1``, ``S2``, ...)
-    => ``S(\d)`` (would give ``1``, ``2``, ...)
+    ``(S\d+)`` (would give ``S1``, ``S2``, ...)
+    => ``S(\d+)`` (would give ``1``, ``2``, ...)
 
 
     Parameters
@@ -66,7 +70,7 @@ def load_saliva_plate(
         names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject ID, day ID and sample ID from the sample identifier.
-        ``None`` to use default regex string (``r"(Vp\d+) (S\d)"``)
+        ``None`` to use default regex string (``r"(Vp\d+) (S\d+)"``)
     sample_times: list of int, optional
         times at which saliva samples were collected
     condition_list: 1d-array, optional
@@ -85,6 +89,7 @@ def load_saliva_plate(
         if file is no Excel file (.xls or .xlsx)
     ValueError
         if any saliva sample can not be converted into a float (e.g. because there was text in one of the columns)
+        or if two sample identifiers are mapped to the same (subject, [day,] sample) combination by ``regex_str``
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if imported data can not be parsed to a SalivaRawDataFrame
 

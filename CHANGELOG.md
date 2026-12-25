@@ -394,7 +394,16 @@
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
-
+- `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
+  `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
+  and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
+  Before, `"Vp01 S10"` was read as sample `S1`, so with 10 or more samples two samples got the same label (#114).
+  Day/sample IDs with one character load as before (the example data and test files give identical DataFrames). The
+  documented patterns now use `\d+` (e.g., `r"(Vp\d+) (T\d+) (S\d+)"`). If the extracted IDs of two rows are equal
+  (e.g., with a custom single-digit `regex_str` or duplicate rows in the file), the plate loaders now raise a
+  `ValueError` that lists the colliding sample identifiers. Before, such duplicates were loaded silently:
+  `biopsykit.saliva.mean_se` merged both samples into one group, while `max_increase`, `auc`, and `standard_features`
+  failed with a pandas reshape error.
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
