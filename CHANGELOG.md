@@ -42,6 +42,16 @@
 
 ### Breaking changes
 
+- `biopsykit.saliva`: Initial value, maximum increase, standard features (argmax) and mean/SE now use
+  the same default sample ordering as AUC and slope. This can change results for previously misordered samples.
+
+- `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
+  `include_outer_fold`. With the default `None`, the index level `outer_fold` (position of the split in
+  `outer_cv.split()`) is appended if at least one sample was tested in more than one outer fold (e.g.,
+  `RepeatedStratifiedKFold`), so that the repeated rows of a sample can be told apart (the repetition is
+  `outer_fold // n_splits`). Before, these exports contained duplicate index entries per sample. For splitters that do
+  not partition the samples (e.g., `ShuffleSplit`), pass `include_outer_fold=True` to get the same output schema for
+  every draw. Outputs of non-repeated CV are unchanged (#111).
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` uses one fixed minimum for all methods (class constants
   `MIN_DURATION_S = 1.0` and `MIN_SAMPLING_RATE_HZ = 100.0`), aligned with ECG (#138, #100). A signal with fewer than
   `ceil(1 s * sampling_rate_hz)` samples raises `InsufficientSignalDurationError` (a `ValueError`). This affects short
@@ -55,16 +65,6 @@
   where the edge fit previously raised an error. Butterworth and elliptic filters still propagate NaN to the
   whole output. Filling missing samples for `savgol` can change the dtype inferred by SciPy for sparse input.
   Integer filtering is corrected as described under Bugfixes.
-- `biopsykit.saliva`: Initial value, maximum increase, standard features (argmax) and mean/SE now use
-  the same default sample ordering as AUC and slope. This can change results for previously misordered samples.
-
-- `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
-  `include_outer_fold`. With the default `None`, the index level `outer_fold` (position of the split in
-  `outer_cv.split()`) is appended if at least one sample was tested in more than one outer fold (e.g.,
-  `RepeatedStratifiedKFold`), so that the repeated rows of a sample can be told apart (the repetition is
-  `outer_fold // n_splits`). Before, these exports contained duplicate index entries per sample. For splitters that do
-  not partition the samples (e.g., `ShuffleSplit`), pass `include_outer_fold=True` to get the same output schema for
-  every draw. Outputs of non-repeated CV are unchanged (#111).
 - `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
   `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows
   Forouzanfar et al. (2018): a B-point is an outlier if its *absolute* deviation from the median exceeds 3 times the
@@ -407,15 +407,23 @@
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
-
+- `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
+  `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
+  and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
+  Before, `"Vp01 S10"` was read as sample `S1`, so with 10 or more samples two samples got the same label (#114).
+  Day/sample IDs with one character load as before (the example data and test files give identical DataFrames). The
+  documented patterns now use `\d+` (e.g., `r"(Vp\d+) (T\d+) (S\d+)"`). If the extracted IDs of two rows are equal
+  (e.g., with a custom single-digit `regex_str` or duplicate rows in the file), the plate loaders now raise a
+  `ValueError` that lists the colliding sample identifiers. Before, such duplicates were loaded silently:
+  `biopsykit.saliva.mean_se` merged both samples into one group, while `max_increase`, `auc`, and `standard_features`
+  failed with a pandas reshape error.
+- `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
+  analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
+  (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
   Butterworth output changes from -15928.208 to -0.467 and the first elliptic output from -23508.343 to -2.998.
-
-- `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
-  analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
-  (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.

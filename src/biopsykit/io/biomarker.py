@@ -52,22 +52,26 @@ def load_saliva_plate(
     ``regex_str`` would output:
 
         * "Vp01 S1"
-          => ``r"(Vp\d+) (S\d)"`` (this is the default pattern, you can also just set ``regex_str`` to ``None``)
+          => ``r"(Vp\d+) (S\d+)"`` (this is the default pattern, you can also just set ``regex_str`` to ``None``)
           => data ``[Vp01, S1]`` in two columns: ``subject``, ``sample``
-          (unless column names are explicitly specified in ``data_col_names``)
-        * "Vp01 T1 S1" ... "Vp01 T1 S5" (only *numeric* characters in day/sample)
-          => ``r"(Vp\d+) (T\d) (S\d)"``
-          => three columns: ``subject``, ``sample`` with data ``[Vp01, T1, S1]``
-          (unless column names are explicitly specified in ``data_col_names``)
+          (unless column names are explicitly specified in ``id_col_names``)
+        * "Vp01 T1 S1" ... "Vp01 T1 S12" (only *numeric* characters in day/sample)
+          => ``r"(Vp\d+) (T\d+) (S\d+)"``
+          => three columns: ``subject``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          (unless column names are explicitly specified in ``id_col_names``)
         * "Vp01 T1 S1" ... "Vp01 T1 SA" (also *letter* characters in day/sample)
-          => ``r"(Vp\d+) (T\w) (S\w)"``
-          => three columns: ``subject``, ``sample`` with data ``[Vp01, T1, S1]``
-          (unless column names are explicitly specified in ``data_col_names``)
+          => ``r"(Vp\d+) (T\w+) (S\w+)"``
+          => three columns: ``subject``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          (unless column names are explicitly specified in ``id_col_names``)
+
+    Use ``\d+`` (or ``\w+``) instead of ``\d`` (or ``\w``) in the capture groups: a single ``\d`` only matches
+    one character, so "Vp01 S10" would be read as sample ``S1``. If two sample identifiers are mapped to the same
+    (subject, [day,] sample) combination, a ``ValueError`` is raised.
 
     If you **don't** want to extract the 'S' or 'T' prefixes in saliva or day IDs, respectively,
     you have to move it **out** of the capture group in the ``regex_str`` (round brackets), like this:
-    ``(S\d)`` (would give ``S1``, ``S2``, ...)
-    => ``S(\d)`` (would give ``1``, ``2``, ...)
+    ``(S\d+)`` (would give ``S1``, ``S2``, ...)
+    => ``S(\d+)`` (would give ``1``, ``2``, ...)
 
 
     Parameters
@@ -85,7 +89,7 @@ def load_saliva_plate(
         names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject ID, day ID and sample ID from the sample identifier.
-        ``None`` to use default regex string (``r"(Vp\d+) (S\d)"``)
+        ``None`` to use default regex string (``r"(Vp\d+) (S\d+)"``)
     sample_times: list of int, optional
         times at which saliva samples were collected
     condition_list: 1d-array, optional
@@ -104,12 +108,13 @@ def load_saliva_plate(
         if file is no Excel file (.xls or .xlsx)
     ValueError
         if any saliva sample can not be converted into a float (e.g. because there was text in one of the columns)
+        or if two sample identifiers are mapped to the same (subject, [day,] sample) combination by ``regex_str``
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if imported data can not be parsed to a SalivaRawDataFrame
 
     """
     if regex_str is None:
-        regex_str = r"(Vp\d+) (S\d)"
+        regex_str = r"(Vp\d+) (S\d+)"
 
     return _SalivaRawDataFrame(
         load_biomarker_results(
@@ -291,7 +296,9 @@ def load_biomarker_results(
         names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject, day, and sample ID from sample ID column.
-        ``None`` to use the default regular expression ``r"(VP\\d+)-(T\\w)-(B\\w)"``.
+        ``None`` to use the default regular expression ``r"(VP\d+)-(T\w+)-(B\w+)"``.
+        Use ``\d+`` (or ``\w+``) in the capture groups so that IDs with more than one character
+        (e.g., ``B10``) are extracted completely.
     sample_times: list of int, optional
         times at which samples were collected or ``None`` if no sample times should be specified.
         Default: ``None``
@@ -320,6 +327,9 @@ def load_biomarker_results(
     ------
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
         if file is no Excel file
+    ValueError
+        if two sample identifiers are mapped to the same ID combination by ``regex_str`` (e.g., "Vp01 S1" and
+        "Vp01 S10" with ``r"(Vp\d+) (S\d)"``)
     """
     # ensure pathlib
     file_path = Path(file_path)
@@ -327,7 +337,7 @@ def load_biomarker_results(
 
     # TODO add remove_nan option (all or any)
     if regex_str is None:
-        regex_str = r"(VP\d+)-(T\w)-(B\w)"
+        regex_str = r"(VP\d+)-(T\w+)-(B\w+)"
 
     if sample_id_col is None:
         sample_id_col = "sample ID"
@@ -341,6 +351,7 @@ def load_biomarker_results(
     id_col_names = _get_id_columns(id_col_names, cols)
 
     df_biomarker[id_col_names] = cols
+    _assert_unique_sample_ids(df_biomarker, sample_id_col, id_col_names, regex_str)
 
     df_biomarker = df_biomarker.drop(columns=[sample_id_col], errors="ignore")
     df_biomarker = df_biomarker.rename(columns={data_col: biomarker_type})
@@ -396,6 +407,37 @@ def _try_read_plate_excel(file_path: Path, sample_id_col: str, data_col: str, **
             last_exception = e
             continue
     raise ValueError("Could not read plate Excel file. Please check the file format.") from last_exception
+
+
+def _assert_unique_sample_ids(
+    data: pd.DataFrame, sample_id_col: str, id_col_names: Sequence[str], regex_str: str
+) -> None:
+    """Check that the IDs extracted from the sample identifiers are unique.
+
+    Rows whose sample identifier could not be parsed (NaN in any extracted ID column) are not considered here.
+
+    Raises
+    ------
+    ValueError
+        if two or more sample identifiers are mapped to the same ID combination
+
+    """
+    id_cols = list(id_col_names)
+    parsed = data[id_cols].notna().all(axis=1)
+    duplicated = data[id_cols].duplicated(keep=False) & parsed
+    if not duplicated.any():
+        return
+    data_dup = data.loc[duplicated, [*id_cols, sample_id_col]]
+    details = "; ".join(
+        f"{tuple(key)}: {group[sample_id_col].astype(str).tolist()}"
+        for key, group in data_dup.groupby(id_cols, sort=False)
+    )
+    raise ValueError(
+        f"Extracted IDs {id_cols} are not unique for the sample identifiers in column '{sample_id_col}' "
+        f"(regex_str={regex_str!r}): {details}. "
+        "Check whether 'regex_str' captures all characters of the IDs (e.g., use '(S\\d+)' instead of '(S\\d)' "
+        "for 10 or more samples) or remove duplicate rows from the file."
+    )
 
 
 def _read_dataframe(file_path: Path, **kwargs):

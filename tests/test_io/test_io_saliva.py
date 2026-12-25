@@ -6,6 +6,8 @@ import pandas as pd
 import pytest
 from pandas._testing import assert_frame_equal, assert_index_equal
 
+from biopsykit.example_data import get_saliva_example_plate_format
+from biopsykit.io.biomarker import load_biomarker_results
 from biopsykit.io.saliva import load_saliva_plate, load_saliva_wide_format, save_saliva
 from biopsykit.utils.exceptions import FileExtensionError, ValidationError
 
@@ -475,6 +477,23 @@ class TestIoSaliva:
                 ),
             ),
             (
+                "cortisol_plate_samples.xlsx",
+                ["subject", "sample"],
+                r"(Vp\d+) (S\d+)",
+                pd.MultiIndex.from_product(
+                    [["Vp01", "Vp02", "Vp03"], ["S0", "S1", "S2", "S3"]], names=["subject", "sample"]
+                ),
+            ),
+            (
+                "cortisol_plate_samples_days.xlsx",
+                ["subject", "day", "sample"],
+                r"(Vp\d+) (T\d+) (S\d+)",
+                pd.MultiIndex.from_product(
+                    [["Vp01", "Vp02"], ["T1", "T2"], ["S0", "S1", "S2"]],
+                    names=["subject", "day", "sample"],
+                ),
+            ),
+            (
                 "cortisol_plate_samples_days.xlsx",
                 ["subject", "day", "sample"],
                 r"Vp(\d+) (T\d) S(\d)",
@@ -676,3 +695,93 @@ class TestIoSaliva:
             additional_index_cols=additional_index_cols,
         )
         assert_frame_equal(data_out, expected)
+
+
+def _write_plate_file(file_path: Path, sample_ids, biomarker_col: str = "cortisol (nmol/l)") -> Path:
+    data = pd.DataFrame({"sample ID": sample_ids, biomarker_col: np.arange(len(sample_ids), dtype=float)})
+    with pd.ExcelWriter(file_path) as writer:
+        data.to_excel(writer, index=False, startrow=2)
+    return file_path
+
+
+class TestIoPlateSampleIds:
+    """Sample identifiers with more than one digit (#114)."""
+
+    def test_default_regex_multi_digit_samples(self, tmp_path):
+        sample_ids = [f"Vp{subject:02d} S{sample}" for subject in (1, 2) for sample in range(12)]
+        file_path = _write_plate_file(tmp_path.joinpath("plate.xlsx"), sample_ids)
+
+        data_out = load_saliva_plate(file_path, saliva_type="cortisol")
+
+        expected_index = pd.MultiIndex.from_product(
+            [["Vp01", "Vp02"], [f"S{sample}" for sample in range(12)]], names=["subject", "sample"]
+        )
+        assert_index_equal(data_out.index, expected_index)
+        # "Vp01 S10" and "Vp01 S1" are distinct samples with their own values
+        assert data_out.loc[("Vp01", "S1"), "cortisol"] == 1.0
+        assert data_out.loc[("Vp01", "S10"), "cortisol"] == 10.0
+        assert data_out.loc[("Vp02", "S11"), "cortisol"] == 23.0
+
+    def test_day_regex_multi_digit_days(self, tmp_path):
+        sample_ids = [f"Vp01 T{day} S{sample}" for day in (1, 10) for sample in (1, 10)]
+        file_path = _write_plate_file(tmp_path.joinpath("plate_days.xlsx"), sample_ids)
+
+        data_out = load_saliva_plate(file_path, saliva_type="cortisol", regex_str=r"(Vp\d+) (T\d+) (S\d+)")
+
+        expected_index = pd.MultiIndex.from_product(
+            [["Vp01"], ["T1", "T10"], ["S1", "S10"]], names=["subject", "day", "sample"]
+        )
+        assert_index_equal(data_out.index, expected_index)
+        assert data_out["cortisol"].tolist() == [0.0, 1.0, 2.0, 3.0]
+
+    @pytest.mark.parametrize(
+        ("regex_str", "match"),
+        [
+            (r"(Vp\d+) (S\d)", r"\('Vp01', 'S1'\): \['Vp01 S1', 'Vp01 S10'\]"),
+            (r"(Vp\d+) S(\d)", r"\('Vp01', '1'\): \['Vp01 S1', 'Vp01 S10'\]"),
+        ],
+    )
+    def test_single_digit_regex_duplicates_raise(self, tmp_path, regex_str, match):
+        sample_ids = [f"Vp01 S{sample}" for sample in range(11)]
+        file_path = _write_plate_file(tmp_path.joinpath("plate.xlsx"), sample_ids)
+
+        with pytest.raises(ValueError, match=match):
+            load_saliva_plate(file_path, saliva_type="cortisol", regex_str=regex_str)
+
+    def test_duplicate_rows_raise(self, tmp_path):
+        file_path = _write_plate_file(tmp_path.joinpath("plate.xlsx"), ["Vp01 S0", "Vp01 S1", "Vp01 S1"])
+
+        with pytest.raises(ValueError, match=r"\('Vp01', 'S1'\): \['Vp01 S1', 'Vp01 S1'\]"):
+            load_saliva_plate(file_path, saliva_type="cortisol")
+
+    def test_load_biomarker_results_default_regex_multi_character_ids(self, tmp_path):
+        sample_ids = [f"VP01-T{day}-B{sample}" for day in (1, 10) for sample in (1, 10)]
+        file_path = _write_plate_file(tmp_path.joinpath("biomarker.xlsx"), sample_ids)
+
+        data_out = load_biomarker_results(file_path, biomarker_type="cortisol")
+
+        expected_index = pd.MultiIndex.from_product(
+            [["VP01"], ["T1", "T10"], ["B1", "B10"]], names=["subject", "day", "sample"]
+        )
+        assert_index_equal(data_out.index, expected_index)
+
+    @pytest.mark.parametrize(
+        "file_path",
+        ["cortisol_plate_samples.xlsx", "cortisol_plate_samples_days.xlsx"],
+    )
+    def test_multi_digit_regex_unchanged_for_single_digit_ids(self, file_path):
+        single, multi = (
+            (r"(Vp\d+) (S\d)", r"(Vp\d+) (S\d+)")
+            if "days" not in file_path
+            else (r"(Vp\d+) (T\d) (S\d)", r"(Vp\d+) (T\d+) (S\d+)")
+        )
+        file_path = TEST_FILE_PATH.joinpath(file_path)
+        assert_frame_equal(
+            load_saliva_plate(file_path, saliva_type="cortisol", regex_str=multi),
+            load_saliva_plate(file_path, saliva_type="cortisol", regex_str=single),
+        )
+
+    def test_example_data_unchanged(self):
+        assert_frame_equal(
+            get_saliva_example_plate_format(), get_saliva_example_plate_format(regex_str=r"(Vp\d+) (S\d)")
+        )
