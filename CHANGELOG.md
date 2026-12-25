@@ -498,9 +498,9 @@
   join). Both entry points no longer fail with `unknown is not supported` when all outer folds have the same size
   (`metric_summary` stores the fold labels as an object array whose numeric folds scikit-learn cannot classify); object
   folds that hold only numbers are converted to a numeric array, string and mixed labels and the stored summary are
-  not changed. If this conversion, or the comparison of a converted fold with a list, tuple or array of the other labels,
-  would go through `float64` and merge integer labels above `2**53`, a `ValueError` is raised instead of a changed
-  score. The function no longer emits a pandas `FutureWarning` from `DataFrame.stack`.
+  not changed. If this conversion, or the comparison of a converted fold with a list, tuple or array of the other
+  labels, would go through `float64` and merge integer labels above `2**53`, a `ValueError` is raised instead of a
+  changed score. The function no longer emits a pandas `FutureWarning` from `DataFrame.stack`.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
