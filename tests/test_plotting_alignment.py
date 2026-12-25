@@ -477,7 +477,15 @@ def _artist_counts(ax):
         ({"pairs": [("A", "B")], "pvalues": [True]}, "list of numbers"),
         ({"pairs": [("A", "B", "A")], "pvalues": [0.01]}, "exactly two boxes"),
         ({"pairs": "AB", "pvalues": [0.01]}, "list of box pairs"),
-        ({"pairs": [("A", "B")], "test": "not-a-test"}, "Invalid statistical annotation"),
+        ({"pairs": [("A", "B")], "test": "not-a-test"}, "not supported"),
+        ({"pairs": [("A", "B")], "test": "Mann-Whitney"}, "not supported"),
+        ({"pairs": [("A", "B")], "test": "Mann-Whitney", "pvalues": [0.01]}, "not supported"),
+        ({"pairs": [("A", "B")], "perform_stat_test": True, "pvalues": [0.01]}, "not supported"),
+        ({"pairs": [("A", "B")]}, "'pvalues' are required"),
+        ({"pairs": [("A", "B")], "pvalues": None}, "'pvalues' are required"),
+        ({"pairs": [("A", "B")], "pvalues": 0.01}, "one-dimensional"),
+        ({"pairs": [("A", "B")], "pvalues": [np.nan]}, r"Missing \(NaN or None\).*\(\'A\', \'B\'\)"),
+        ({"pairs": [("A", "B"), ("B", "A")], "pvalues": [0.01, None]}, r"Missing \(NaN or None\).*'B', 'A'"),
     ],
 )
 def test_feature_boxplot_rejects_invalid_statistics_without_drawing(stats, message):
@@ -499,14 +507,6 @@ def test_feature_boxplot_invalid_statistics_do_not_leave_new_figure():
     with pytest.raises(ValueError, match="between 0 and 1"):
         feature_boxplot(data, x="phase", y="value", stats_kwargs={"pairs": [("A", "B")], "pvalues": [2]})
     assert plt.get_fignums() == []
-
-
-def test_feature_boxplot_keeps_nan_pvalue_without_bracket():
-    data = _boxplot_data().xs("first", level="feature", drop_level=False)
-    fig, ax = feature_boxplot(data, x="phase", y="value", stats_kwargs={"pairs": [("A", "B")], "pvalues": [np.nan]})
-    fig.canvas.draw()
-    assert [text.get_text() for text in ax.texts] == []
-    plt.close(fig)
 
 
 def test_feature_boxplot_validates_hue_pairs_before_drawing():
@@ -642,3 +642,182 @@ def test_multi_feature_boxplot_per_feature_statistics_stay_aligned_with_axes():
     fig.canvas.draw()
     assert [[text.get_text() for text in ax.texts] for ax in axs] == [["***"], []]
     plt.close(fig)
+
+
+def _prefix_data(features=("hr", "hrv")):
+    n = len(features)
+    return pd.DataFrame(
+        {
+            "feature": [f for f in features for _ in range(8)],
+            "value": range(8 * n),
+            "phase": (["A"] * 4 + ["B"] * 4) * n,
+            "condition": ["control", "control", "treatment", "treatment"] * 2 * n,
+        }
+    ).set_index("feature", append=True)
+
+
+_PAIR_A = (("A", "control"), ("A", "treatment"))
+_PAIR_B = (("B", "control"), ("B", "treatment"))
+
+
+@pytest.mark.parametrize("reverse_pvalues", [False, True])
+@pytest.mark.parametrize("reverse_pairs", [False, True])
+@pytest.mark.parametrize("features", [["hr", "hrv"], ["hrv", "hr"]])
+def test_multi_feature_boxplot_matches_feature_keys_exactly(features, reverse_pairs, reverse_pvalues):
+    pairs = {"hr": [_PAIR_A], "hrv": [_PAIR_B]}
+    pvalues = {"hr": [0.0005], "hrv": [0.02]}
+    if reverse_pairs:
+        pairs = dict(reversed(pairs.items()))
+    if reverse_pvalues:
+        pvalues = dict(reversed(pvalues.items()))
+    fig, axs = multi_feature_boxplot(
+        _prefix_data(),
+        x="phase",
+        y="value",
+        features=features,
+        group="feature",
+        hue="condition",
+        stats_kwargs={"pairs": pairs, "pvalues": pvalues, "verbose": 0},
+    )
+    fig.canvas.draw()
+    brackets = dict(zip(features, [[text.get_text() for text in ax.texts] for ax in axs], strict=True))
+    assert brackets == {"hr": ["***"], "hrv": ["*"]}
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_keeps_prefix_feature_without_pairs_unannotated_and_ignores_extra_keys():
+    stats = {
+        "pairs": {"hrv": [_PAIR_B], "unplotted": [("x", "y")]},
+        "pvalues": {"hrv": [0.02], "unplotted": [0.5, 0.6]},
+        "verbose": 0,
+    }
+    original = deepcopy(stats)
+    fig, axs = multi_feature_boxplot(
+        _prefix_data(),
+        x="phase",
+        y="value",
+        features=["hr", "hrv"],
+        group="feature",
+        hue="condition",
+        stats_kwargs=stats,
+    )
+    fig.canvas.draw()
+    assert [[text.get_text() for text in ax.texts] for ax in axs] == [[], ["*"]]
+    assert stats == original
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_tuple_keys_group_features():
+    stats = {"pairs": {("hr", "hrv"): [_PAIR_A]}, "pvalues": {("hr", "hrv"): [0.0005]}, "verbose": 0}
+    fig, axs = multi_feature_boxplot(
+        _prefix_data(),
+        x="phase",
+        y="value",
+        features=["hr", "hrv"],
+        group="feature",
+        hue="condition",
+        stats_kwargs=stats,
+    )
+    fig.canvas.draw()
+    assert [[text.get_text() for text in ax.texts] for ax in axs] == [["***"], ["***"]]
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("stats", "message"),
+    [
+        ({"pairs": {"hrv": [_PAIR_B]}, "pvalues": {"hr": [0.01]}}, "does not match the number of box pairs"),
+        (
+            {"pairs": {"hr": [_PAIR_A], "hrv": [_PAIR_B]}, "pvalues": {"hr": [0.01]}},
+            "no entry for the box pairs stored under key 'hrv'",
+        ),
+        ({"pairs": {"hrv": [_PAIR_B]}}, "'pvalues' are required"),
+        ({"pairs": {"hrv": [_PAIR_B]}, "pvalues": {"hrv": [np.nan]}}, "Missing"),
+        ({"pairs": {"hrv": [_PAIR_B]}, "pvalues": {"hrv": [None]}}, "Missing"),
+        ({"pairs": {"hrv": [_PAIR_B]}, "pvalues": {"hrv": [0.01]}, "test": "Mann-Whitney"}, "not supported"),
+        ({"pairs": {"hrv": [_PAIR_B]}, "pvalues": {"hrv": [0.01]}, "perform_stat_test": True}, "not supported"),
+        ({"pairs": [_PAIR_B], "pvalues": {"hrv": [0.01]}}, "must be a dict"),
+        ({"pairs": {"hrv": [_PAIR_B]}, "pvalues": [0.01]}, "must be a dict"),
+    ],
+)
+def test_multi_feature_boxplot_rejects_unusable_statistics_before_drawing(stats, message):
+    fig, axs = plt.subplots(ncols=2)
+    with pytest.raises(ValueError, match=message):
+        multi_feature_boxplot(
+            _prefix_data(),
+            x="phase",
+            y="value",
+            features=["hr", "hrv"],
+            group="feature",
+            hue="condition",
+            axs=list(axs),
+            stats_kwargs=stats,
+        )
+    assert [_artist_counts(ax) for ax in axs] == [(0, 0, 0, 0, 0)] * 2
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_rejects_feature_without_values_before_drawing():
+    data = _prefix_data()
+    data.loc[data.index.get_level_values("feature") == "hrv", "value"] = np.nan
+    fig, axs = plt.subplots(ncols=2)
+    with pytest.raises(ValueError, match="No non-missing 'value' values for 'hrv'"):
+        multi_feature_boxplot(data, x="phase", y="value", features=["hr", "hrv"], group="feature", axs=list(axs))
+    assert [_artist_counts(ax) for ax in axs] == [(0, 0, 0, 0, 0)] * 2
+    plt.close(fig)
+
+
+def test_feature_boxplot_rejects_data_without_values_before_drawing():
+    data = _boxplot_data().xs("first", level="feature", drop_level=False).assign(value=np.nan)
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="No non-missing 'value' values"):
+        feature_boxplot(data, x="phase", y="value", ax=ax)
+    assert _artist_counts(ax) == (0, 0, 0, 0, 0)
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_keeps_box_without_values_and_unobserved_combinations():
+    data = _boxplot_data()
+    data.loc[(data["phase"] == "B") & (data["condition"] == "treatment"), "value"] = np.nan
+    fig, axs = multi_feature_boxplot(
+        data,
+        x="phase",
+        y="value",
+        features=["first", "second"],
+        group="feature",
+        hue="condition",
+        hue_order=["control", "treatment", "unused"],
+    )
+    fig.canvas.draw()
+    assert all(ax.patches for ax in axs)
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_rejects_duplicate_axes():
+    fig, axs = plt.subplots(ncols=2)
+    with pytest.raises(ValueError, match="more than once"):
+        multi_feature_boxplot(
+            _boxplot_data(), x="phase", y="value", features=["first", "second"], group="feature", axs=[axs[0], axs[0]]
+        )
+    assert [_artist_counts(ax) for ax in axs] == [(0, 0, 0, 0, 0)] * 2
+    plt.close(fig)
+
+
+def test_multi_feature_boxplot_rejects_axes_of_subfigures_and_different_figures():
+    fig = plt.figure()
+    axs = [sub.subplots() for sub in fig.subfigures(1, 2)]
+    with pytest.raises(ValueError, match="subfigure"):
+        multi_feature_boxplot(
+            _boxplot_data(), x="phase", y="value", features=["first", "second"], group="feature", axs=axs
+        )
+    assert [_artist_counts(ax) for ax in axs] == [(0, 0, 0, 0, 0)] * 2
+    plt.close(fig)
+
+    fig1, ax1 = plt.subplots()
+    fig2, ax2 = plt.subplots()
+    with pytest.raises(ValueError, match="same figure"):
+        multi_feature_boxplot(
+            _boxplot_data(), x="phase", y="value", features=["first", "second"], group="feature", axs=[ax1, ax2]
+        )
+    plt.close(fig1)
+    plt.close(fig2)
