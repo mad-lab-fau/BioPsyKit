@@ -47,29 +47,80 @@ class BaseBPointOutlierCorrection(Algorithm):
     def detect_b_point_outlier(stationary_data: pd.DataFrame) -> pd.DataFrame:
         """Detect outliers in stationary B-Point data.
 
-        Outliers are detected based on the median absolute deviation of the stationary data. If the difference between
-        the stationary data and the median is greater than 3 times the median absolute deviation, the data point is
-        considered an outlier.
+        Outliers are detected based on the scaled median absolute deviation (MAD) of the stationary data, following
+        Forouzanfar et al. (2018): "The outliers were detected as those points that were three times of the scaled
+        median absolute deviation (MAD) away from the median", i.e., B-points that "occur too early or too late compared
+        to the rest of the data points". A B-point is an outlier if its absolute deviation from the median is greater
+        than ``3 * 1.4826 * MAD``. The scaled MAD (MAD multiplied by ``1 / Phi^-1(3/4) ~ 1.4826``, computed with
+        :func:`scipy.stats.median_abs_deviation` and ``scale="normal"``) is a consistent estimator of the standard
+        deviation for normally distributed data and corresponds to the default of MATLAB's ``isoutlier``.
+
+        Missing values are handled as follows:
+
+        * Median and MAD are computed from the finite values only, so missing values do not prevent the detection of
+          outliers among the remaining values.
+        * Missing values (NaN, e.g., heartbeats without a detected B-point) are always returned as outliers, so that
+          the outlier correction algorithms estimate (impute) them together with the detected outliers.
+        * If all values are missing, all of them are returned.
+        * If the MAD is zero (i.e., at least half of the values are equal to the median), every finite value that
+          differs from the median is an outlier, and no value is an outlier if all finite values are equal.
 
         Parameters
         ----------
         stationary_data : :class:`~pandas.DataFrame`
-            DataFrame containing the stationary B-Point data
+            DataFrame containing the stationary B-Point data in the column ``statio_data``
 
         Returns
         -------
         :class:`~pandas.DataFrame`
-            DataFrame containing the detected outliers
+            DataFrame containing the detected outliers (including missing values), index functions as id of heartbeat
+
+        Raises
+        ------
+        ValueError
+            If the stationary data contain infinite values
+
+        Notes
+        -----
+        As in the published method, the baseline that is subtracted to stationarize the B-point data is computed from
+        all B-points, including the outliers. A large outlier therefore also shifts the baseline (and thus the
+        stationarized values) of its neighboring heartbeats, so that neighbors of a large outlier can be flagged and
+        over-corrected as well.
+
+        References
+        ----------
+        Forouzanfar, M., Baker, F. C., De Zambotti, M., McCall, C., Giovangrandi, L., & Kovacs, G. T. A. (2018).
+        Toward a better noninvasive assessment of preejection period: A novel automatic algorithm for B-point detection
+        and correction on thoracic impedance cardiogram. Psychophysiology, 55(8), e13072.
+        https://doi.org/10.1111/psyp.13072
 
         """
-        median = np.nanmedian(stationary_data["statio_data"])
-        median_abs_dev = median_abs_deviation(stationary_data["statio_data"], axis=0, nan_policy="propagate")
-        outliers = pd.DataFrame(index=stationary_data.index, columns=["outliers"])
-        outliers["outliers"] = False
-        outliers.loc[(stationary_data["statio_data"] - median) > (3 * median_abs_dev), "outliers"] = True
-        outliers.loc[stationary_data["statio_data"].isna(), "outliers"] = True
+        values = stationary_data["statio_data"].to_numpy(dtype=float, na_value=np.nan)
+        if np.isinf(values).any():
+            inf_ids = stationary_data.index[np.isinf(values)].tolist()
+            raise ValueError(
+                f"Stationary B-point data must not contain infinite values, but found infinite values for heartbeat(s) "
+                f"{inf_ids}."
+            )
 
+        is_missing = np.isnan(values)
+        is_outlier = is_missing.copy()
+        finite_values = values[~is_missing]
+        if finite_values.size > 0:
+            median = np.median(finite_values)
+            median_abs_dev = median_abs_deviation(finite_values, scale="normal")
+            is_outlier[~is_missing] = np.abs(finite_values - median) > (3 * median_abs_dev)
+
+        outliers = pd.DataFrame({"outliers": is_outlier}, index=stationary_data.index)
         return outliers[outliers["outliers"]]
+
+    @staticmethod
+    def _format_heartbeat_ids(index: pd.Index, max_ids: int = 10) -> str:
+        """Format heartbeat ids for messages, showing at most ``max_ids`` ids."""
+        ids = [str(heartbeat_id) for heartbeat_id in index[:max_ids]]
+        if len(index) > max_ids:
+            ids.append("...")
+        return "[" + ", ".join(ids) + "]"
 
     @staticmethod
     def stationarize_b_points(b_points: pd.DataFrame, c_points: pd.DataFrame, sampling_rate_hz: float) -> pd.DataFrame:

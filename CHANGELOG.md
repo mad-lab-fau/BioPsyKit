@@ -15,8 +15,57 @@
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
+- `biopsykit.classification`: `SklearnPipelinePermuter.fit` and `fit_and_save_intermediate` accept a DataFrame `X`
+  (and a Series or single-column DataFrame `y` with the identical index). The index labels of `X` (must be unique), its
+  column names, and the number of samples are stored with the results of each pipeline combination
+  (`param_searches`, also in pickles); the values are fitted as NumPy arrays, so results are unchanged.
+  `predictions_as_df` and `predict_proba_from_estimator` match the rows of `data` to the fitted samples by these labels
+  (any row order, additional samples are ignored, the output follows the row order of `data`) and the columns to the
+  fitted features by name. Missing fitted labels, duplicated labels, a different number of index levels, or different
+  feature columns raise a `ValueError` (#111).
+- `biopsykit.classification`: `predictions_as_df` has a new optional parameter `label_col` (index level or column of
+  `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
+  `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
+  without sample labels. The default (`None`) skips the check (#111).
 
 ### Breaking changes
+
+- `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
+  `include_outer_fold`. With the default `None`, the index level `outer_fold` (position of the split in
+  `outer_cv.split()`) is appended if at least one sample was tested in more than one outer fold (e.g.,
+  `RepeatedStratifiedKFold`), so that the repeated rows of a sample can be told apart (the repetition is
+  `outer_fold // n_splits`). Before, these exports contained duplicate index entries per sample. For splitters that do
+  not partition the samples (e.g., `ShuffleSplit`), pass `include_outer_fold=True` to get the same output schema for
+  every draw. Outputs of non-repeated CV are unchanged (#111).
+- `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
+  `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows
+  Forouzanfar et al. (2018): a B-point is an outlier if its *absolute* deviation from the median exceeds 3 times the
+  *scaled* MAD (MAD x 1.4826, as MATLAB's `isoutlier`), i.e., if it occurs too early or too late (#95). Before, only
+  positive deviations (B-points too early) were flagged, the threshold used the unscaled MAD (about 1.48 times tighter
+  than published), and a single missing B-point made the MAD NaN, so no finite outlier was detected in that cycle.
+  Median and MAD are now computed from finite values only; missing B-points are still returned for imputation; infinite
+  values raise a `ValueError`. Both algorithms now emit a `UserWarning` when they stop at their maximum number of
+  correction cycles (29 and 199) while outliers are still detected (before, they stopped silently). Results change for
+  most inputs. On the PEP test data (`tests/test_data/pep/pep_test_ecg.csv`/`pep_test_icg.csv`, 1000 Hz, 15 heartbeats;
+  `HeartbeatSegmentationNeurokit`, `CPointExtractionScipyFindPeaks`, `BPointExtractionForouzanfar2018`,
+  `QPeakExtractionMartinez2004Neurokit`, `PepExtraction`, all defaults), 7 (linear interpolation) and 8 (Forouzanfar)
+  instead of 4 and 3 B-points are corrected and the mean PEP changes from 92.0 to 87.7 ms and from 91.8 to 86.9 ms;
+  both converge after 3 cycles. A B-point shifted 100 samples later is now corrected (3891 to 3788/3787; detected value
+  3791; mean PEP 110.0 to 91.5 ms and 100.7 to 91.7 ms) instead of being kept (PEP 198 ms). Known limitation (as in the
+  published method): the stationarization baseline is computed with the outliers included, so neighbors of a large
+  outlier can be over-corrected. For a B-point shifted 100 samples earlier, its neighbors move up to 52 samples
+  earlier and the mean PEP drops from 90.6 to 71.0 ms (linear interpolation) and from 89.8 to 72.7 ms (Forouzanfar).
+- `biopsykit.io.psg`: `PSGDataset.load_data` (and therefore `load_data_folder` and `from_edf_file`) selects
+  datastreams by substring, like `pandas.DataFrame.filter(like=...)`, and raises the documented `ValueError` when a
+  requested datastream matches no channel of the EDF file (#109). Each entry of `datastreams` selects all channels
+  whose name contains it (case-sensitive), e.g. `"EEG"` loads `"EEG Fpz"` and `"EEG Cz"`; exact channel names keep
+  working. The error message names the unmatched datastreams and lists the available ones. Before, the error was
+  caught, the available channels were printed, and a partial result with only the found datastreams was returned, and
+  MNE `pick` selectors loaded only the *first* matching channel under the requested key (e.g. channel types such as
+  `"eeg"`, `"data"`/`"all"`, or integer positions such as `0`). Now, a requested datastream that matches no channel
+  name raises instead of silently giving fewer datastreams, a substring loads all matching channels under their
+  channel names, an empty `datastreams` list raises `ValueError` (pass `None` to load all), and non-string entries
+  raise `ValueError`. Values of loaded channels are unchanged.
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
@@ -94,7 +143,7 @@
   warning, `"ignore"` is silent): if the detection yields too few R-peaks, `rpeaks_`/`rpeaks_hrv_` are empty typed
   frames, `rpeaks_raw_` keeps the detected R-peaks and HRV is NaN; if only the HRV steps lack R-peaks, detected and
   corrected R-peaks and the outlier mask are kept and only HRV is NaN. The extractor's quality-failure and
-  partly-missing-sample warnings are suppressed with `"ignore"`. Round-1 review additions: all step parameters of the
+  partly-missing-sample warnings are suppressed with `"ignore"`. All step parameters of the
   pipeline are validated before any processing in every mode (before: invalid `quality_threshold`, `imputation_type`,
   `hrv_types` were ignored under `"warn"`/`"ignore"` when no R-peaks were found), and every invalid parameter,
   including a wrong Python type, raises `ValueError` (before: `TypeError`/`AttributeError`, e.g. for
@@ -111,7 +160,32 @@
   peaks are an `EcgProcessingError`). Remaining NeuroKit calls (HRV extraction, correlation segmentation, Lipponen
   correction, interpolations) raise `EcgProcessingError` with the cause chained; constant RR intervals make the
   nonlinear HRV fail in NeuroKit and raise `EcgProcessingError` for any number of R-peaks.
-  `RPeakOutlierDetectionCorrelation` checks `ceil(4 * sampling_rate_hz)` samples (before: `int(4 * fs)`-based).
+  `RPeakOutlierDetectionCorrelation` checks `ceil(4 * sampling_rate_hz)` samples (before: `int(fs) * 4`, which is shorter
+  than 4 s at a non-integer rate).
+  The pipeline checks every step's class (`ValueError` for a missing step such as `r_peak_algo=None`, or an algorithm of
+  another step such as a `HrvExtraction` as `outlier_correction_algo`) before cloning or running anything; one shared
+  numeric validator covers all thresholds (`ValueError` for timedelta/datetime values, bools, NaN/inf, numbers too large
+  for a float, and wrong types), and `handle_missing_events` is validated for any object (`pd.NA`, `None`, lists).
+  The step check compares the signature of the action method with the keyword arguments the pipeline passes
+  (`extract(ecg, sampling_rate_hz)`, `detect_outlier(ecg, rpeaks, sampling_rate_hz)`, ...), also in
+  `compute_hrv_from_rpeaks`, `correct_rpeaks_for_hrv` and `resolve_hrv_algos` (via `inspect.signature(...).bind`, so required
+  positional-only parameters are rejected too), and for every detector inside an `RPeakOutlierDetectionChain`, including
+  nested chains: an incompatible algorithm such as
+  `QPeakExtractionVanLien2013` as `r_peak_algo` or `hrv_extraction_algo` is a `ValueError` before any processing
+  (before: a raw `TypeError` during the run, or silently accepted when no R-peaks were found); compatible custom
+  algorithms (e.g., an extractor that only sets `points_`) keep working. `imputation_params["window_size"]` rejects
+  `timedelta64`/`datetime64` values, which passed the integer check.
+  `HrvExtraction` parameters and algorithm types are validated before the Lipponen correction runs in
+  `compute_hrv_results` and `compute_hrv_from_rpeaks`. One shared ECG validator (dataframe, exactly one non-MultiIndex
+  numeric non-boolean column `ecg`, NaN allowed) is applied at the pipeline input (before preprocessing), in
+  `RPeakExtractionNeurokit`, `RPeakOutlierDetectionCorrelation`, `RPeakOutlierDetectionChain` and
+  `RPeakOutlierCorrection`: `ValidationError` for strings, dicts, booleans, complex values and MultiIndex columns,
+  `ValueError` for infinite values (before: `TypeError`, `IndexError`, `AttributeError`, or silent acceptance); a
+  duplicate `r_peak_time` column in `RPeakOutlierCorrection` is a `ValidationError`. `RPeakExtractionNeurokit` derives
+  `r_peak_time` from the detected positions and raises `EcgProcessingError` if NeuroKit's indicator array does not mark
+  exactly these positions (before: shifted or all-zero indicators gave wrong or fabricated times); R-peaks of the example
+  ECGs are unchanged. `RPeakOutlierDetectionQuality` has a new parameter `handle_missing_events` (default `"warn"`,
+  unchanged behavior); the pipeline forwards its policy, so `"ignore"` is silent.
   A phase without any R-peak in `compute_hrv_results` now also warns.
   `BaseProtocol.compute_hrv_results` and `compute_hrv_from_rpeaks` return a NaN row and a warning naming subject and
   phase (and subphase) for a phase with too few R-peaks instead of aborting the whole run with
@@ -325,6 +399,17 @@
   raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
   traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
   translated messages (regression with classification metrics, missing scoring metric) are unchanged.
+- `biopsykit.classification`: `nested_cv_param_search` no longer silently drops the confusion matrix of an outer fold
+  (#135). Before, every `ValueError` from `confusion_matrix` was caught, so that fold had no `conf_matrix` entry while
+  all other per-fold lists had one, and reports could pair a confusion matrix with the wrong fold. Whether a confusion
+  matrix is computed is now decided from the estimator type (`sklearn.base.is_regressor`) and the target type (binary
+  or multiclass), not from the error message. For classification, `conf_matrix` has one entry per outer fold and
+  errors propagate; an estimator that predicts continuous values for a label target raises a `ValueError` that points
+  to `RegressorMixin`. For regressors and non-label targets (continuous, multi-output), `conf_matrix` stays an empty
+  list as before, and the per-fold "Cannot compute confusion matrix for regression tasks." warning (emitted for
+  integer regression targets) is removed. If the param grid swaps the final step so that the best estimators of the
+  outer folds are a mix of classifiers and regressors, a `ValueError` is raised instead of returning fewer
+  confusion matrices than folds. Classification results are unchanged.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
@@ -346,6 +431,11 @@
 - `biopsykit.io.fibion`: Fibion CSV loading works without the optional MNE backend. EDF loading imports it on demand
   and names the correct `biopsykit[mne]` extra if it is missing. EDF file and folder paths accept strings as documented.
 - Align out-of-fold predictions by stored test positions and probability columns by the fitted model's class labels.
+- `biopsykit.classification`: Out-of-fold predictions and probabilities of a pipeline fitted with a DataFrame `X` are
+  matched to the rows of `data` by sample label (#111). Before, `predictions_as_df` and `predict_proba_from_estimator`
+  matched rows by position only, so `data` in a different row order than during fitting silently gave the predictions
+  and probabilities of other samples. CV scores and metrics are unchanged, and for `data` in the fitted row order the
+  outputs are identical to before.
 - Retain complete terminal variable-length heartbeats ending at the recording length. Q-peak assignment includes
   heartbeat starts and excludes ends; the SciPy Q-peak extractor returns the expected result column and handles
   candidates outside all heartbeats.
@@ -390,6 +480,12 @@
 
 ### Changes
 
+- `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` emit a `UserWarning` for
+  pipelines fitted without sample labels (with a NumPy array `X`, also together with a Series `y`, or by an earlier
+  version) because the row order of `data` cannot be verified; rows are still matched by position. If such a pipeline
+  was fitted by this version, `data` with a different number of rows than fitted raises a `ValueError`.
+  `predict_proba_from_estimator` raises a `ValueError` if the labels in `label_col` of `data` differ from the labels
+  used for fitting (this also catches misordered rows without stored sample labels) (#111).
 - `biopsykit.plotting`: `multi_feature_boxplot` returns a list of axes when creating subplots, including a one-element
   list for a single feature. Previously, a single feature raised an error and multiple features returned a NumPy array.
   This also applies to the `saliva_multi_feature_boxplot` wrappers in `biopsykit.protocols.plotting` and `BaseProtocol`.

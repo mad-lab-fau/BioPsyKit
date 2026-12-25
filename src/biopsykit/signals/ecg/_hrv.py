@@ -13,9 +13,11 @@ from biopsykit.signals.ecg._rpeak_validation import (
     _check_rpeak_values,
     _validate_rpeaks_schema,
     _validate_sampling_rate_hz,
+    _validate_step,
 )
+from biopsykit.signals.ecg.event_extraction import BaseEcgExtraction
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
-from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
+from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrection, RPeakOutlierCorrectionHrvLipponen2019
 from biopsykit.utils.exceptions import InsufficientRPeaksError
 
 __all__ = ["HRV_ALGO_DEFAULT", "compute_hrv_from_rpeaks", "correct_rpeaks_for_hrv", "resolve_hrv_algos"]
@@ -59,8 +61,38 @@ def resolve_hrv_algos(
         hrv_extraction_algo = HrvExtraction()
     elif not isinstance(hrv_extraction_algo, HrvExtraction):
         raise ValueError("hrv_extraction_algo must be a HrvExtraction or None.")
+    _check_hrv_algos(hrv_r_peak_correction_algo, hrv_extraction_algo)
     correction = None if hrv_r_peak_correction_algo is None else hrv_r_peak_correction_algo.clone()
     return correction, hrv_extraction_algo.clone()
+
+
+def _check_hrv_algos(
+    correction: RPeakOutlierCorrectionHrvLipponen2019 | None,
+    extraction: HrvExtraction | None,
+    *,
+    optional: bool = False,
+) -> None:
+    """Validate type and parameters of both HRV algorithms; must run before any correction is executed.
+
+    Raises
+    ------
+    ValueError
+        If an algorithm has the wrong type or invalid parameters (e.g., an invalid ``hrv_types``).
+
+    """
+    _validate_step(
+        "hrv_r_peak_correction_algo",
+        correction,
+        RPeakOutlierCorrectionHrvLipponen2019,
+        "correct_outlier_hrv",
+        optional=True,
+        reject=(RPeakOutlierCorrection,),
+    )
+    _validate_step(
+        "hrv_extraction_algo", extraction, HrvExtraction, "extract_hrv", optional=optional, reject=(BaseEcgExtraction,)
+    )
+    if extraction is not None:
+        extraction._assert_params()
 
 
 def _check_sampling_rate(sampling_rate_hz: float) -> float:
@@ -109,6 +141,7 @@ def correct_rpeaks_for_hrv(
         If there are too few R-peaks.
 
     """
+    _check_hrv_algos(correction, None, optional=True)
     sampling_rate_hz = _check_sampling_rate(sampling_rate_hz)
     if _check_rpeaks(rpeaks, require_rr_interval=correction is not None):
         raise ValueError(
@@ -168,6 +201,7 @@ def compute_hrv_from_rpeaks(
         If NeuroKit fails on valid input.
 
     """
+    _check_hrv_algos(correction, extraction)
     sampling_rate_hz = _check_sampling_rate(sampling_rate_hz)
     _check_rpeaks(rpeaks, require_rr_interval=correction is not None)
     where = f" for {label}" if label else ""

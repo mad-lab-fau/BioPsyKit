@@ -6,6 +6,18 @@ from tpcp import Algorithm
 HANDLE_MISSING_EVENTS = Literal["raise", "warn", "ignore"]
 
 
+def _check_handle_missing_events(value: object, name: str = "handle_missing_events") -> str:
+    """Return ``value`` if it is a valid ``handle_missing_events`` policy, else raise ``ValueError``.
+
+    Safe for any object (``None``, ``pd.NA``, lists, arrays): only the strings ``"raise"``, ``"warn"`` and
+    ``"ignore"`` are valid, and no comparison with other objects is made.
+    """
+    valid = get_args(HANDLE_MISSING_EVENTS)
+    if not isinstance(value, str) or value not in valid:
+        raise ValueError(f"Invalid value {value!r} for '{name}'. Must be one of {valid}.")
+    return value
+
+
 class CanHandleMissingEventsMixin(Algorithm):
     def __init__(self, handle_missing_events: HANDLE_MISSING_EVENTS = "warn"):
         """Mixin class to handle missing events in the input dataframes.
@@ -21,11 +33,7 @@ class CanHandleMissingEventsMixin(Algorithm):
         self.handle_missing_events = handle_missing_events
 
     def _check_valid_missing_handling(self):
-        if self.handle_missing_events not in get_args(HANDLE_MISSING_EVENTS):
-            raise ValueError(
-                f"Invalid value '{self.handle_missing_events}' for 'handle_missing_events'. "
-                f"Must be one of {get_args(HANDLE_MISSING_EVENTS)}."
-            )
+        _check_handle_missing_events(self.handle_missing_events)
 
 
 class BaseExtraction(Algorithm):

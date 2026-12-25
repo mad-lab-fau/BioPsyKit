@@ -45,7 +45,7 @@ child outputs.
 The pipeline's ``handle_missing_events`` parameter is forwarded to every cloned
 child that exposes that parameter, including nested detector chains. The pipeline
 policy takes precedence over a configured child's policy for this execution;
-the configured child itself remains unchanged. This forwarding does not change
+the configured child itself remains unchanged (an invalid policy of a child is still an error). This forwarding does not change
 the individual algorithms' behavior when no events are detected.
 
 Too few R-peaks
@@ -82,9 +82,10 @@ A false R-peak can be detected shortly after a gap; the outlier detection handle
 Repeated and failed runs
 ------------------------
 
-Each run first clears the previous result set. All enabled stages must finish
-successfully before the pipeline publishes new outputs and executed children.
-A failed run therefore exposes neither stale results from a previous recording
-nor partial results from the failed execution. Exceptions still propagate.
+Each run first clears the previous result set. The configuration and the ECG are validated before any stage runs.
+Outputs and executed children are published together once all enabled stages have finished: either successfully, or
+with the empty/NaN results described above for too few R-peaks under ``"warn"`` and ``"ignore"``. A run that raises
+(invalid configuration or input, or ``"raise"`` with too few R-peaks) therefore exposes neither stale results from a
+previous recording nor partial results from the failed execution. Exceptions still propagate.
 Subsequent successful runs use fresh child clones and replace all optional
 outputs, including setting disabled outputs to ``None``.

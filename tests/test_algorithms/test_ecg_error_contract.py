@@ -505,24 +505,12 @@ def test_hrv_extraction_infinite_rpeaks_raise_value_error(bad, extracted):
 from types import SimpleNamespace  # noqa: E402
 
 from biopsykit.signals.ecg import EcgProcessingPipeline  # noqa: E402
-from biopsykit.signals.ecg.preprocessing import BaseEcgPreprocessing  # noqa: E402
 
 RESULT_ATTRS = EcgProcessingPipeline._RESULT_ATTRS  # noqa: SLF001
 
 
-class _IdentityPreprocessing(BaseEcgPreprocessing):
-    """Stub that passes the signal through (the real cleaning has its own error contract, see PR #127)."""
-
-    def clean(self, *, ecg, sampling_rate_hz):  # noqa: ARG002
-        self.ecg_clean_ = ecg.copy()
-        return self
-
-
-def _pipeline(mode, compute_hrv=True, identity_preprocessing=False):
-    pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=compute_hrv, handle_missing_events=mode)
-    if identity_preprocessing:
-        pipeline.set_params(preprocessing_algo=_IdentityPreprocessing())
-    return pipeline
+def _pipeline(mode, compute_hrv=True):
+    return EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=compute_hrv, handle_missing_events=mode)
 
 
 def _run(pipeline, ecg, fs):
@@ -587,18 +575,18 @@ def test_pipeline_invalid_handle_missing_events_raises_value_error(example_ecg):
 
 @pytest.mark.parametrize("compute_hrv", [True, False])
 @pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize("case", ["empty", "too_short", "flat", "all_nan_stub", "too_few_peaks"], ids=lambda c: c)
+@pytest.mark.parametrize("case", ["empty", "too_short", "flat", "all_nan", "too_few_peaks"], ids=lambda c: c)
 def test_pipeline_unavailable_rpeaks_follow_handle_missing_events(case, mode, compute_hrv, example_ecg):
     ecg, fs = example_ecg
     ecg = {
         "empty": _crop(ecg, 0, fs),
         "too_short": _crop(ecg, 0.5, fs),
         "flat": _crop(ecg, 20, fs).assign(ecg=0.0),
-        "all_nan_stub": _crop(ecg, 20, fs).assign(ecg=np.nan),
+        "all_nan": _crop(ecg, 20, fs).assign(ecg=np.nan),
         "too_few_peaks": _crop(ecg, 2, fs),
     }[case]
     expected_error = InsufficientSignalDurationError if case in ("empty", "too_short") else InsufficientRPeaksError
-    pipeline = _pipeline(mode, compute_hrv, identity_preprocessing=case == "all_nan_stub")
+    pipeline = _pipeline(mode, compute_hrv)
     if mode == "raise":
         with pytest.raises(expected_error) as err:
             _run(pipeline, ecg, fs)

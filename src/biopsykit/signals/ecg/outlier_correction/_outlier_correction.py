@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from numbers import Integral
 from typing import Any, ClassVar
 
 import neurokit2 as nk
@@ -7,7 +8,13 @@ import pandas as pd
 from tpcp import Algorithm
 from typing_extensions import Self
 
-from biopsykit.signals.ecg._rpeak_validation import _assert_min_rpeaks, _call_backend, _validate_rpeak_columns
+from biopsykit.signals.ecg._rpeak_validation import (
+    _assert_min_rpeaks,
+    _call_backend,
+    _check_real_parameter,
+    _validate_ecg_input,
+    _validate_rpeak_columns,
+)
 from biopsykit.utils.exceptions import ValidationError
 
 __all__ = ["RPeakOutlierCorrection"]
@@ -85,13 +92,13 @@ class RPeakOutlierCorrection(Algorithm):
             return
         if not isinstance(params, dict):
             raise ValueError(f"imputation_params must be a dict or None. Got {params!r}.")  # noqa: TRY004
-        window_size = params.get("window_size")
-        if "window_size" in params and (
-            not isinstance(window_size, (int, np.integer))
-            or isinstance(window_size, (bool, np.bool_))
-            or window_size < 1
-        ):
-            raise ValueError(f"imputation_params['window_size'] must be a positive integer. Got {window_size!r}.")
+        if "window_size" in params:
+            window_size = params["window_size"]
+            if not isinstance(window_size, Integral) or isinstance(window_size, (np.timedelta64, np.datetime64)):
+                raise ValueError(f"imputation_params['window_size'] must be a positive integer. Got {window_size!r}.")
+            _check_real_parameter(
+                "imputation_params['window_size']", window_size, minimum=1, maximum=np.iinfo(np.int32).max
+            )
 
     @staticmethod
     def _combine_detection_results(rpeaks: pd.DataFrame, results: pd.DataFrame | Sequence[pd.DataFrame]) -> pd.Series:
@@ -166,9 +173,10 @@ class RPeakOutlierCorrection(Algorithm):
         Raises
         ------
         ValueError
-            If ``imputation_type`` or ``imputation_params`` is invalid.
+            If ``imputation_type`` or ``imputation_params`` is invalid, or ``ecg`` contains infinite values.
         ValidationError
-            If ``ecg`` is not a dataframe, ``rpeaks`` is not a valid R-peak result dataframe (columns
+            If ``ecg`` is not a dataframe with a real-valued numeric column ``ecg`` (no MultiIndex columns),
+            ``rpeaks`` is not a valid R-peak result dataframe (columns
             ``r_peak_time``, ``r_peak_sample``, ``rr_interval_ms``, and ``r_peak_quality``; unique index),
             ``outlier_detection_results`` are not boolean dataframes without missing values and with the index of
             ``rpeaks``, or the ``r_peak_time`` of an outlier is not in the index of ``ecg``.
@@ -176,11 +184,13 @@ class RPeakOutlierCorrection(Algorithm):
             If there are fewer than 3 R-peaks (before or after outlier removal).
 
         """
-        if not isinstance(ecg, pd.DataFrame):
-            raise ValidationError("The ECG data must be a dataframe.")
-        _validate_rpeak_columns(rpeaks, ("r_peak_sample", "rr_interval_ms", "r_peak_quality"), unique_index=True)
-        if "r_peak_time" not in rpeaks.columns:
-            raise ValidationError("The R-peak data are missing the required column 'r_peak_time'.")
+        _validate_ecg_input(ecg)
+        _validate_rpeak_columns(
+            rpeaks,
+            ("r_peak_sample", "rr_interval_ms", "r_peak_quality"),
+            unique_index=True,
+            other_columns=("r_peak_time",),
+        )
         self._assert_params()
         _assert_min_rpeaks(rpeaks, self._required_rpeaks(), type(self).__name__)
         outlier_detection_results = self._combine_detection_results(rpeaks, outlier_detection_results)

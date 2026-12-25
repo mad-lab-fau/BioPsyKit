@@ -6,11 +6,8 @@ import numpy as np
 import pandas as pd
 from typing_extensions import Self
 
-from biopsykit.signals.ecg._rpeak_validation import _call_backend, _check_real_parameter
-from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import (
-    BaseRPeakOutlierDetection,
-    _validate_ecg_column,
-)
+from biopsykit.signals.ecg._rpeak_validation import _call_backend, _check_real_parameter, _validate_ecg_input
+from biopsykit.signals.ecg.outlier_correction._base_outlier_detection import BaseRPeakOutlierDetection
 from biopsykit.utils.exceptions import InsufficientSignalDurationError
 
 __all__ = ["RPeakOutlierDetectionCorrelation"]
@@ -73,12 +70,13 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
         Raises
         ------
         ValueError
-            If ``correlation_threshold`` is not between 0 and 1.
+            If ``correlation_threshold`` is not a finite real number between 0 and 1, or ``ecg`` contains infinite
+            values.
         EcgProcessingError
             If ``sampling_rate_hz`` is not a finite positive number.
         ValidationError
             If ``rpeaks`` is not a dataframe with the column ``r_peak_sample``, its index is not unique, or ``ecg``
-            is not a dataframe with the column ``ecg``.
+            is not a dataframe with the real-valued numeric column ``ecg`` (no MultiIndex columns).
         EcgProcessingError
             If the NeuroKit heartbeat segmentation fails on valid input.
         InsufficientRPeaksError
@@ -89,7 +87,7 @@ class RPeakOutlierDetectionCorrelation(BaseRPeakOutlierDetection):
         """
         self._validate_inputs(rpeaks, sampling_rate_hz)
 
-        _validate_ecg_column(ecg)
+        _validate_ecg_input(ecg)
         min_samples = math.ceil(self._MIN_DURATION_S * sampling_rate_hz)
         if len(ecg) < min_samples:
             raise InsufficientSignalDurationError(
