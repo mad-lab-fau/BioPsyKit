@@ -64,7 +64,7 @@ def test_non_positive_rr_intervals_raise_in_direct_calls(bad_rr):
         RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=rpeaks, sampling_rate_hz=250)
 
 
-def test_unused_last_rr_interval_may_be_missing_but_other_gaps_raise():
+def test_unused_last_rr_interval_may_be_missing_but_infinite_values_raise():
     samples = 1000 + 250 * np.arange(20)
     reference = RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(
         rpeaks=_rpeaks(samples, 250), sampling_rate_hz=250
@@ -75,7 +75,6 @@ def test_unused_last_rr_interval_may_be_missing_but_other_gaps_raise():
     pd.testing.assert_frame_equal(result.points_, reference.points_)
 
     for column, row, value in (
-        ("rr_interval_ms", 5, np.nan),
         ("rr_interval_ms", 5, np.inf),
         ("r_peak_sample", 0, np.nan),
         ("r_peak_sample", 0, np.inf),
@@ -85,3 +84,29 @@ def test_unused_last_rr_interval_may_be_missing_but_other_gaps_raise():
         broken.loc[row, column] = value
         with pytest.raises(ValueError, match="present and finite"):
             RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=broken, sampling_rate_hz=250)
+
+
+@pytest.mark.parametrize("gap_rows", [[5], [0, 5], [5, 6], [17, 18]])
+def test_missing_rr_interval_splits_into_segments(gap_rows):
+    # a missing RR interval spans a gap: both sides are corrected separately, each from its measured first R-peak
+    fs = 250
+    samples = 1000 + 250 * np.arange(20)
+    samples[6:] += 1000  # 4 s gap between R-peak 5 and 6
+    rpeaks = _rpeaks(samples, fs)
+    rpeaks.loc[gap_rows, "rr_interval_ms"] = np.nan
+    result = RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=rpeaks, sampling_rate_hz=fs).points_
+    assert list(result.columns) == ["r_peak_sample", "rr_interval_ms"]
+    # a regular rhythm keeps its sample positions, also directly after each gap
+    np.testing.assert_array_equal(result["r_peak_sample"], np.delete(samples, []))
+    expected_rr = np.append(np.diff(samples) / fs * 1000, np.nan)
+    expected_rr[gap_rows] = np.nan
+    np.testing.assert_array_equal(result["rr_interval_ms"], expected_rr)
+
+
+def test_output_rr_interval_matches_corrected_samples_without_gaps():
+    fs = 250
+    samples = 1000 + 250 * np.arange(20)
+    result = RPeakOutlierCorrectionHrvLipponen2019().correct_outlier(rpeaks=_rpeaks(samples, fs), sampling_rate_hz=fs)
+    rr = result.points_["rr_interval_ms"].to_numpy()
+    np.testing.assert_allclose(rr[:-1], np.diff(result.points_["r_peak_sample"]) / fs * 1000)
+    assert np.isnan(rr[-1])
