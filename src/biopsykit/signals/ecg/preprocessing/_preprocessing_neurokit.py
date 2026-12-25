@@ -98,7 +98,12 @@ class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
         Notes
         -----
         An all-NaN signal returns all-NaN output for any length, without calling NeuroKit. Signals that are long
-        enough are processed exactly as before.
+        enough and contain no missing values are processed exactly as before.
+
+        Missing values (NaN) stay missing: for filtering, each gap is filled with the last valid value before it
+        (forward fill; leading gaps with the first valid value), and the filtered values at the missing positions are
+        set back to NaN afterwards. All other samples are kept. Close to a gap, they can contain small filter
+        transients, as at the start and end of any filtered signal.
 
         """
         is_ecg_raw_dataframe(ecg)
@@ -132,7 +137,16 @@ class EcgPreprocessingNeurokit(BaseEcgPreprocessing):
                 f"{min_duration_s:g} s ({min_samples} samples)."
             )
 
-        clean_signal = nk.ecg_clean(ecg, sampling_rate=sampling_rate_hz, method=self.method)
+        missing = ecg.isna().to_numpy()
+        if not missing.any():
+            clean_signal = nk.ecg_clean(ecg, sampling_rate=sampling_rate_hz, method=self.method)
+        else:
+            # Fill gaps only for filtering (as NeuroKit itself would, but without its warning), then restore them.
+            ecg_filled = ecg.astype("float64").ffill().bfill()
+            clean_signal = np.asarray(
+                nk.ecg_clean(ecg_filled, sampling_rate=sampling_rate_hz, method=self.method), dtype=float
+            )
+            clean_signal[missing] = np.nan
         self.ecg_clean_ = pd.DataFrame(clean_signal, index=ecg.index, columns=["ecg"])
 
         return self
