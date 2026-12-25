@@ -10,6 +10,8 @@ import sklearn.metrics
 
 from biopsykit.utils._types_internal import str_t
 
+_MAX_EXACT_FLOAT_INT = 2**53
+
 
 def _numeric_fold_labels(labels):
     """Return the labels of one fold as a numeric array if they are stored as an object array of numbers.
@@ -19,12 +21,52 @@ def _numeric_fold_labels(labels):
     (``unknown is not supported``). Such a fold is converted to its numeric dtype. String, mixed and all other labels
     are passed on unchanged.
 
+    Integer labels of a fold that also contains floats would be inferred as ``float64``, which merges integers
+    above ``2**53`` with their neighbors (e.g., ``2**53 + 1`` and ``2**53``). This changes the label identity and thus
+    the score, so such a fold raises a ``ValueError`` instead of being converted.
+
     """
     if isinstance(labels, np.ndarray) and labels.dtype == object and labels.ndim == 1:
         inferred = pd.Series(labels).infer_objects().to_numpy()
-        if inferred.dtype.kind in "biuf":
-            return inferred
+        if inferred.dtype.kind not in "biuf":
+            return labels
+        if inferred.dtype.kind == "f" and any(
+            isinstance(x, int | np.integer) and not isinstance(x, bool) and abs(int(x)) > _MAX_EXACT_FLOAT_INT
+            for x in labels
+        ):
+            raise ValueError(
+                "Integer labels with an absolute value above 2**53 cannot be scored together with float labels in "
+                "the same fold because the conversion to float would merge distinct labels."
+            )
+        return inferred
     return labels
+
+
+def _fold_label_pair(true_labels, predicted_labels):
+    """Convert the true and the predicted labels of one fold to numeric arrays (see `_numeric_fold_labels`).
+
+    If the two arrays end up with an integer and a float dtype (or signed and unsigned integers), scikit-learn
+    compares their labels as ``float64``. Integer labels above ``2**53`` would then be merged with neighboring labels,
+    so such a pair raises a ``ValueError``. Folds that did not need a conversion are passed on unchanged.
+
+    """
+    true_converted = _numeric_fold_labels(true_labels)
+    predicted_converted = _numeric_fold_labels(predicted_labels)
+    if true_converted is true_labels and predicted_converted is predicted_labels:
+        return true_labels, predicted_labels
+    arrays = [x for x in (true_converted, predicted_converted) if isinstance(x, np.ndarray) and x.dtype.kind in "iuf"]
+    if len(arrays) == 2 and np.result_type(*arrays).kind == "f":
+        for array in arrays:
+            if (
+                array.dtype.kind in "iu"
+                and array.size
+                and max(abs(int(array.max())), abs(int(array.min()))) > (_MAX_EXACT_FLOAT_INT)
+            ):
+                raise ValueError(
+                    "Integer labels with an absolute value above 2**53 cannot be scored together with float labels "
+                    "because the comparison as float would merge distinct labels."
+                )
+    return true_converted, predicted_converted
 
 
 def _apply_score(row: pd.Series, score_func, pos_label: str):
@@ -37,7 +79,7 @@ def _apply_score(row: pd.Series, score_func, pos_label: str):
     if "zero_division" in params:
         kwargs["zero_division"] = 0
     scores = [
-        score_func(_numeric_fold_labels(true_labels), _numeric_fold_labels(predicted_labels), **kwargs)
+        score_func(*_fold_label_pair(true_labels, predicted_labels), **kwargs)
         for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=True)
     ]
     return pd.Series(scores)
@@ -105,7 +147,9 @@ def compute_additional_metrics(metric_summary: pd.DataFrame, metrics: str_t, pos
     ``(y_true, y_pred)`` (e.g., ``confusion_matrix``, ``roc_curve``) fail with the error of the called function
     (usually a ``TypeError`` or ``ValueError``). Probabilities or decision scores are not available, so metrics that
     expect them (e.g., ``roc_auc_score``, ``log_loss``, ``brier_score_loss``) are computed from hard labels and do not
-    measure the quality of predicted probabilities. Calls that worked before keep working and give the same values.
+    measure the quality of predicted probabilities. Calls that worked before keep working and give the same
+    values. Numeric labels stored as object arrays are converted to numeric arrays; integer labels above ``2**53`` that
+    a conversion to float would merge raise a ``ValueError``.
 
     The mean and the standard deviation over the folds are added as columns ``mean_test_<name>`` and
     ``std_test_<name>``, where ``<name>`` is the name of the ``sklearn.metrics`` function, e.g.,

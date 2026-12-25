@@ -209,3 +209,48 @@ def test_numeric_fold_labels_only_convert_object_arrays_of_numbers():
     assert _numeric_fold_labels(np.array([0.5, 1.0], dtype=object)).dtype.kind == "f"
     for labels in (np.array(["a", "b"], dtype=object), np.array([0, "b"], dtype=object), [0, 1], np.array([0, 1])):
         assert _numeric_fold_labels(labels) is labels
+
+
+BIG = 2**53
+
+
+def object_folds(values):
+    # two identical folds stored as a 2d object array, as `metric_summary` does for equal-sized folds
+    return np.array([np.array(values, dtype=object)] * 2, dtype=object)
+
+
+@pytest.mark.parametrize("compute", [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute])
+@pytest.mark.parametrize(
+    ("true", "pred"),
+    [
+        ([BIG + 1, BIG, 0.0], [BIG, BIG, 0.0]),  # float in the true fold
+        ([BIG + 1, BIG, 0], [float(BIG), float(BIG), 0.0]),  # int true labels, float predicted labels
+        ([BIG, 0, 1], [BIG + 1, 0.0, 1.0]),  # float in the predicted fold only
+    ],
+)
+def test_lossy_float_conversion_of_large_integer_labels_is_rejected(compute, true, pred):
+    # converting to float64 would merge 2**53 + 1 and 2**53 and report an accuracy of 1 instead of 2/3
+    with pytest.raises(ValueError, match="2\\*\\*53"):
+        compute(make_summary(object_folds(true), object_folds(pred)), "accuracy")
+
+
+@pytest.mark.parametrize("compute", [lambda s, m: compute_additional_metrics(s, m, pos_label=1), permuter_compute])
+@pytest.mark.parametrize(
+    ("true", "pred", "expected"),
+    [
+        ([0, 1, 1], [0, 1, 0], 2 / 3),
+        ([0, 1, 1], [0.0, 1.0, 0.0], 2 / 3),
+        ([BIG + 1, BIG, 0], [BIG, BIG, 0], 2 / 3),  # int only: exact in int64
+        ([BIG, 0.0, 1], [BIG, 0.0, 0], 2 / 3),  # exactly representable as float
+    ],
+)
+def test_ordinary_and_exact_numeric_object_folds_keep_their_scores(compute, true, pred, expected):
+    result = compute(make_summary(object_folds(true), object_folds(pred)), "accuracy")
+    col = next(c for c in result.columns if c.startswith("mean_test_"))
+    assert result[col].iloc[0] == pytest.approx(expected)
+
+
+def test_numeric_fold_labels_reject_large_integers_mixed_with_floats():
+    with pytest.raises(ValueError, match="2\\*\\*53"):
+        _numeric_fold_labels(np.array([BIG + 1, 0.5], dtype=object))
+    assert _numeric_fold_labels(np.array([BIG + 1, 1], dtype=object)).dtype.kind == "i"
