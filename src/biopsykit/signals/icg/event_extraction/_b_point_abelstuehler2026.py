@@ -28,11 +28,11 @@ from biopsykit.utils.dtypes import (
     BPointDataFrame,
     CPointDataFrame,
     HeartbeatSegmentationDataFrame,
-    IcgRawDataFrame,
+    IcgDerivativeDataFrame,
     is_b_point_dataframe,
     is_c_point_dataframe,
     is_heartbeat_segmentation_dataframe,
-    is_icg_raw_dataframe,
+    is_icg_derivative_dataframe,
 )
 from biopsykit.utils.exceptions import EventExtractionError
 
@@ -129,7 +129,7 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
     def extract(
         self,
         *,
-        icg: IcgRawDataFrame,
+        icg: IcgDerivativeDataFrame,
         heartbeats: HeartbeatSegmentationDataFrame,
         c_points: CPointDataFrame,
         sampling_rate_hz: float,
@@ -138,8 +138,9 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
 
         Parameters
         ----------
-        icg : IcgRawDataFrame
-            The raw ICG signal data.
+        icg : IcgDerivativeDataFrame
+            ICG derivative signal (column ``icg_der``, :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`).
+            The raw impedance (column ``icg``) raises a ``ValidationError``.
         heartbeats : HeartbeatSegmentationDataFrame
             The heartbeat segmentation data.
         c_points : CPointDataFrame
@@ -155,7 +156,7 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
         """
         self._check_valid_missing_handling()
         model = self._get_model()
-        is_icg_raw_dataframe(icg)
+        is_icg_derivative_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
@@ -260,7 +261,7 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
     def extract_training_features(
         cls,
         *,
-        icg: IcgRawDataFrame,
+        icg: IcgDerivativeDataFrame,
         heartbeats: HeartbeatSegmentationDataFrame,
         c_points: CPointDataFrame,
         b_points: BPointDataFrame,
@@ -279,8 +280,9 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
 
         Parameters
         ----------
-        icg : IcgRawDataFrame
-            The raw ICG signal data.
+        icg : IcgDerivativeDataFrame
+            ICG derivative signal (column ``icg_der``, :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`).
+            The raw impedance (column ``icg``) raises a ``ValidationError``.
         heartbeats : HeartbeatSegmentationDataFrame
             The heartbeat segmentation data.
         c_points : CPointDataFrame
@@ -298,7 +300,7 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
             heartbeat-relative B-point location in milliseconds.
 
         """
-        is_icg_raw_dataframe(icg)
+        is_icg_derivative_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
         is_b_point_dataframe(b_points)

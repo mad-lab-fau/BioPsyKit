@@ -3,7 +3,12 @@ from biopsykit.signals._base_extraction import BaseExtraction
 __all__ = ["BaseBPointExtraction", "bpoint_algo_docfiller"]
 
 from biopsykit.utils._docutils import make_filldoc
-from biopsykit.utils.dtypes import BPointDataFrame, CPointDataFrame, HeartbeatSegmentationDataFrame, IcgRawDataFrame
+from biopsykit.utils.dtypes import (
+    BPointDataFrame,
+    CPointDataFrame,
+    HeartbeatSegmentationDataFrame,
+    IcgDerivativeDataFrame,
+)
 
 bpoint_algo_docfiller = make_filldoc(
     {
@@ -37,7 +42,7 @@ class BaseBPointExtraction(BaseExtraction):
     def extract(
         self,
         *,
-        icg: IcgRawDataFrame,
+        icg: IcgDerivativeDataFrame,
         heartbeats: HeartbeatSegmentationDataFrame,
         c_points: CPointDataFrame,
         sampling_rate_hz: float | None,
