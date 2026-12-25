@@ -4,6 +4,51 @@
 
 ### Dependencies
 
+- `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
+  saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
+  excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
+  "0" and "S0" when present.
+- `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
+  keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
+  (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
+  transition. The default `"raise"` keeps the previous `ValueError`.
+- `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
+  that receive too few R-peaks.
+- `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
+  too short for a processing step (used by ECG and ICG preprocessing, see #100, #138).
+- `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
+  dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
+  `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
+- `biopsykit.saliva`: `auc` and `slope` accept a keyword-only `order` parameter (similar to seaborn's `order`) that
+  defines the order of the saliva samples (#114): a list of sample labels (e.g., `order=["pre", "post", "followup"]`),
+  or the name of a column or index level of `data` whose values define the order (e.g., `order="time"`). List or array
+  sample times and `slope(sample_idx=...)` follow this order, and sample times must increase in it. Use it for sample
+  labels whose sorted order is not the order of collection (e.g., `pre`/`post`/`followup` or pseudonyms). `order`
+  must contain every sample label of `data` and give the same order for every participant, otherwise a `ValueError` is
+  raised. `order=None` (default) keeps the default sample order.
+- `biopsykit.classification`: `SklearnPipelinePermuter.fit` and `fit_and_save_intermediate` accept a DataFrame `X`
+  (and a Series or single-column DataFrame `y` with the identical index). The index labels of `X` (must be unique), its
+  column names, and the number of samples are stored with the results of each pipeline combination
+  (`param_searches`, also in pickles); the values are fitted as NumPy arrays, so results are unchanged.
+  `predictions_as_df` and `predict_proba_from_estimator` match the rows of `data` to the fitted samples by these labels
+  (any row order, additional samples are ignored, the output follows the row order of `data`) and the columns to the
+  fitted features by name. Missing fitted labels, duplicated labels, a different number of index levels, or different
+  feature columns raise a `ValueError` (#111).
+- `biopsykit.classification`: `predictions_as_df` has a new optional parameter `label_col` (index level or column of
+  `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
+  `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
+  without sample labels. The default (`None`) skips the check (#111).
+- `biopsykit.signals.eeg`: New `EegBandPower` algorithm (and `DEFAULT_FREQ_BANDS`) computes (relative) band power in
+  Welch windows via `extract(data, sampling_rate_hz=...)` and returns `band_power_` (indexed by window center) and
+  `windows_` (`start`, `center`, `end` timestamps and `start_sample`, `end_sample`), derived from the actual Welch
+  settings and the sample timestamps. The timezone of the input is preserved. With default parameters, the band power
+  values are identical to `EegProcessor.relative_band_energy`, whose `eeg_result` timestamps are unchanged (evenly
+  spaced from the first to the last input timestamp, always converted to `Europe/Berlin`, so they do not match the
+  windows; e.g., 10 s at 250 Hz: 73 windows 0.124 s apart, legacy spacing 0.1388 s). `center` is the exact midpoint
+  between the first and last sample of a window (not rounded to the index resolution). NaN samples and missing
+  timestamps (`NaT`) give NaN power and `NaT` coordinates only for the windows that contain them. Gaps inside a window
+  and a `sampling_rate_hz` that differs from the index spacing are not detected (the caller is responsible for the
+  sampling rate). Without `mne`, `extract` raises an `ImportError` (`biopsykit[mne]` extra) (#119).
 - `biopsykit`: NumPy 2 is required (`numpy>=2,<3`; 0.14.0 required `numpy>=1.26,<2`). Matplotlib must be
   `>=3.9,<4` (0.14.0: `<3.9`), which makes BioPsyKit compatible with packages that need matplotlib 3.9 or newer.
 - `biopsykit`: NeuroKit2 `>=0.2.13,<0.3`, pandas `>=2.2.2,<3`, SciPy `>=1.13,<2`, scikit-learn `>=1.5,<2`, and the
