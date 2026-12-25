@@ -4,6 +4,11 @@
 
 ### New Features
 
+- `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
+  saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
+  excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
+  "0" and "S0" when present.
+
 - `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
   keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
   (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
@@ -15,6 +20,13 @@
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
+- `biopsykit.saliva`: `auc` and `slope` accept a keyword-only `order` parameter (similar to seaborn's `order`) that
+  defines the order of the saliva samples (#114): a list of sample labels (e.g., `order=["pre", "post", "followup"]`),
+  or the name of a column or index level of `data` whose values define the order (e.g., `order="time"`). List or array
+  sample times and `slope(sample_idx=...)` follow this order, and sample times must increase in it. Use it for sample
+  labels whose sorted order is not the order of collection (e.g., `pre`/`post`/`followup` or pseudonyms). `order`
+  must contain every sample label of `data` and give the same order for every participant, otherwise a `ValueError` is
+  raised. `order=None` (default) keeps the default sample order.
 - `biopsykit.classification`: `SklearnPipelinePermuter.fit` and `fit_and_save_intermediate` accept a DataFrame `X`
   (and a Series or single-column DataFrame `y` with the identical index). The index labels of `X` (must be unique), its
   column names, and the number of samples are stored with the results of each pipeline combination
@@ -29,6 +41,9 @@
   without sample labels. The default (`None`) skips the check (#111).
 
 ### Breaking changes
+
+- `biopsykit.saliva`: Initial value, maximum increase, standard features (argmax) and mean/SE now use
+  the same default sample ordering as AUC and slope. This can change results for previously misordered samples.
 
 - `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
   `include_outer_fold`. With the default `None`, the index level `outer_fold` (position of the split in
@@ -327,6 +342,30 @@
   `ValueError`s). Some inputs that NeuroKit could filter before now raise, e.g., `neurokit` at 45 Hz, `biosppy` at
   95 Hz, or `biosppy` with 4.8 s at 100 Hz. All-NaN input of any length gives all-NaN output. Results for inputs that
   meet the minimums are unchanged.
+- `biopsykit.saliva`: Sample IDs and sample times are matched by identity (#114).
+  - `get_saliva_column_suggestions` matches each run of digits with one `(\d+)` group instead of one `(\d)` group per
+    digit (e.g., `^scort(\d+)$` instead of `^scort(\d)$`) and escapes other regex characters (`^cort\.(\d+)$`).
+    `extract_saliva_columns` raises a `ValueError` that names the candidate patterns for ambiguous column names, and a
+    `ValueError` instead of an `IndexError` if no saliva column is found.
+  - `auc` and `slope` match sample times given as pandas `Series` or `DataFrame` by label instead of by position: a
+    `Series` indexed by sample label (shared times), a long-format `Series` (or one-column `DataFrame`) with
+    participant and `sample` index levels (e.g., from `saliva.utils.sample_times_datetime_to_minute`), or a wide
+    `DataFrame` with one row per participant and one column per sample, whose index levels are participant index
+    levels of `data`. Every used sample and participant needs an entry (otherwise a `ValueError` names the missing
+    labels), duplicate labels raise a `ValueError`, additional labels are ignored, and missing times give NaN. Inputs
+    that worked by position before now raise a `ValueError`, e.g., a `Series` without sample labels (default
+    `RangeIndex`) or a one-row `DataFrame` with an unnamed index; pass `.to_numpy()` (or a list) to match by position.
+  - Lists and arrays stay positional, with columns in *sample order*: by default, string sample labels are sorted
+    with numbers compared by value (`S2` before `S10`), categorical labels keep their category order, and other labels
+    (e.g., integers) are sorted by value (before: the stored level order); the new `order` parameter sets any other
+    order. `slope(sample_idx=...)` refers to this order.
+    The order only differs from before for string labels with numbers of different width (e.g., `S1`, ..., `S10`) and
+    for unsorted non-string levels; labels such as `0`, ..., `6` or `S0`, ..., `S9` keep their order.
+  - With `remove_s0=True`, the time of the removed sample is dropped by label. Data without an `S0`/`0` sample no
+    longer drop their first sample time (before, the remaining times were shifted, e.g., `auc_g` 180 instead of 140
+    for cortisol `[1, 3, 5]` at `[-10, 0, 30]`).
+  - Duplicate samples in `data` raise a `ValueError` that names them, and `slope` unstacks the `sample` index level
+    (before: the last index level).
 - `biopsykit.signals.ecg`: Missing ECG samples (NaN gaps) stay missing through the whole ECG pipeline instead of being
   filled silently. Results change only for ECG signals with missing values; signals without missing values give
   identical results.
@@ -355,6 +394,10 @@
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
 ### Bugfixes
+
+- `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
+  analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
+  (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
@@ -452,6 +495,15 @@
   sample times with a NaN in the `time` column are now recognized as shared, so `auc_i_post` is no longer silently dropped.
 - `biopsykit.saliva.slope`: Infinite sample times raise a `ValueError`. Sample times must be strictly increasing
   among the non-missing times.
+- `biopsykit.saliva`: Multi-digit sample IDs and shuffled sample-time labels no longer give wrong results (#114).
+  `get_saliva_column_suggestions` returns one pattern for `cortisol1`, ..., `cortisol10` (before: two patterns, so
+  `extract_saliva_columns` raised); digits in analyte names (`il6`, `IL-6`, ...) stay literal. `auc` and `slope` match
+  pandas sample times by participant and sample label and sort sample labels with numbers compared by value (`S2`
+  before `S10`). Before, string labels with numbers of different width were sorted lexicographically, so positional
+  times were assigned to the wrong samples and a `time` column raised "must be increasing" (e.g., one subject with
+  samples `S1`, ..., `S11`, times 0, 10, ..., 100, and cortisol `(t / 10) ** 2` gave `auc_g` 3530 instead of 3350).
+  Per-participant times for a single sample (shape `(n_participants, 1)`) no longer raise. Results on
+  `get_saliva_example()` (with and without a `time` column) and `get_saliva_example_plate_format()` are bit-identical.
 - Estimate the final RR interval from observed peak spacings, excluding the placeholder zero. Values derived from
   the final beat or interpolated tail may change.
 - Static-moment feature extraction clips intervals to its requested time window and returns zero counts and NaN
