@@ -1,0 +1,140 @@
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from biopsykit.metadata import bmi
+from biopsykit.questionnaires import pss
+from biopsykit.questionnaires.utils import compute_scores, invert
+from biopsykit.utils._datatype_validation_helper import _assert_num_columns, _assert_value_range
+from biopsykit.utils.exceptions import ValidationError, ValueRangeError
+
+SCORE_RANGE = [0, 3]
+
+
+def _pss_items(values) -> pd.DataFrame:
+    return pd.DataFrame(values, columns=[f"PSS_{i:02d}" for i in range(1, 11)], dtype=float)
+
+
+class TestAssertValueRangeMissingData:
+    @pytest.mark.parametrize(
+        "data",
+        [
+            pd.DataFrame([[np.nan]]),
+            pd.DataFrame([[np.nan, np.nan], [np.nan, np.nan]]),
+            pd.Series([np.nan, np.nan]),
+            pd.DataFrame({"a": pd.array([pd.NA, pd.NA], dtype="Int64")}),
+            pd.DataFrame({"a": pd.array([pd.NA, pd.NA], dtype="Float64")}),
+            pd.DataFrame({"a": pd.Series([None, None], dtype=object)}),
+            pd.DataFrame({"a": pd.Series([pd.NA, np.nan], dtype=object)}),
+            pd.DataFrame(columns=["a", "b"], dtype=float),
+        ],
+        ids=["single-nan", "table-nan", "series-nan", "Int64-NA", "Float64-NA", "None", "object-NA", "empty"],
+    )
+    def test_entirely_missing_data_is_valid_without_warning(self, data):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert _assert_value_range(data, SCORE_RANGE) is True
+
+    def test_missing_participant_row_and_subscale_column_are_valid(self):
+        data = pd.DataFrame({"a": [1.0, np.nan, 3.0], "b": [np.nan] * 3, "c": [0.0, np.nan, 2.0]})
+        assert _assert_value_range(data, SCORE_RANGE) is True
+
+    def test_nullable_integers_with_missing_values(self):
+        data = pd.DataFrame({"a": pd.array([0, pd.NA, 3], dtype="Int64")})
+        assert _assert_value_range(data, SCORE_RANGE) is True
+        data = pd.DataFrame({"a": pd.array([0, pd.NA, 4], dtype="Int64")})
+        with pytest.raises(ValueRangeError):
+            _assert_value_range(data, SCORE_RANGE)
+
+    @pytest.mark.parametrize("value", [0, 0.0, 3, 3.0])
+    def test_zero_and_boundary_values_are_valid(self, value):
+        assert _assert_value_range(pd.DataFrame([[value, np.nan]]), SCORE_RANGE) is True
+
+    @pytest.mark.parametrize("value", [-1, 3.5, 4, -0.001])
+    def test_observed_out_of_range_item_raises_despite_missing_values(self, value):
+        data = pd.DataFrame([[1.0, np.nan], [np.nan, np.nan], [value, 2.0]])
+        with pytest.raises(ValueRangeError, match="out of the expected range"):
+            _assert_value_range(data, SCORE_RANGE)
+        assert _assert_value_range(data, SCORE_RANGE, raise_exception=False) is False
+
+    @pytest.mark.parametrize("value", [np.inf, -np.inf])
+    def test_infinite_values_are_rejected(self, value):
+        data = pd.DataFrame([[1.0, np.nan], [value, 2.0]])
+        with pytest.raises(ValueRangeError, match="not finite"):
+            _assert_value_range(data, SCORE_RANGE)
+        assert _assert_value_range(data, SCORE_RANGE, raise_exception=False) is False
+
+    def test_non_numeric_values_raise_value_range_error(self):
+        with pytest.raises(ValueRangeError, match="numeric"):
+            _assert_value_range(pd.DataFrame([["a", 1]]), SCORE_RANGE)
+
+    def test_shape_validation_is_separate(self):
+        data = pd.DataFrame([[np.nan, np.nan]])
+        assert _assert_value_range(data, SCORE_RANGE) is True
+        with pytest.raises(ValidationError, match="number of columns"):
+            _assert_num_columns(data, 10)
+
+
+class TestMissingDataInQuestionnaires:
+    def test_pss_entirely_missing_table_is_nan(self):
+        data = _pss_items(np.full((2, 10), np.nan))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = pss(data)
+        assert result.shape == (2, 3)
+        assert result.isna().all().all()
+
+    def test_pss_missing_row_does_not_change_other_rows(self):
+        valid = np.array([[0, 1, 2, 3, 4, 0, 1, 2, 3, 4]], dtype=float)
+        with_missing = _pss_items(np.vstack([valid, np.full((1, 10), np.nan)]))
+        result = pss(with_missing)
+        expected = pss(_pss_items(valid))
+        pd.testing.assert_frame_equal(result.iloc[[0]], expected)
+        assert result.iloc[1].isna().all()
+
+    def test_pss_missing_subscale_is_nan_other_subscale_kept(self):
+        values = np.array([[0, 1, 2, 3, 4, 0, 1, 2, 3, 4]], dtype=float)
+        data = _pss_items(values)
+        data.loc[:, ["PSS_04", "PSS_05", "PSS_07", "PSS_08"]] = np.nan  # items of the self-efficacy subscale
+        result = pss(data)
+        assert np.isnan(result.loc[0, "PSS_SelfEff"])
+        assert not np.isnan(result.loc[0, "PSS_Helpless"])
+
+    def test_pss_zero_is_valid_and_out_of_range_item_is_rejected(self):
+        data = _pss_items(np.zeros((1, 10)))
+        result = pss(data)  # reverse-coded items of the self-efficacy subscale give 4 * 4 = 16
+        assert result.iloc[0].tolist() == [0.0, 16.0, 16.0]
+        data.iloc[0, 3] = np.nan
+        data.iloc[0, 0] = 5
+        with pytest.raises(ValueRangeError):
+            pss(data)
+
+    def test_pss_infinite_item_is_rejected(self):
+        data = _pss_items(np.ones((1, 10)))
+        data.iloc[0, 2] = np.inf
+        with pytest.raises(ValueRangeError, match="not finite"):
+            pss(data)
+
+    def test_pss_wrong_number_of_columns_still_raises_validation_error(self):
+        with pytest.raises(ValidationError):
+            pss(pd.DataFrame(np.full((2, 9), np.nan)))
+
+    def test_compute_scores_entirely_missing_table(self):
+        data = _pss_items(np.full((2, 10), np.nan))
+        result = compute_scores(data, {"PSS": list(data.columns)})
+        assert result.isna().all().all()
+
+    @pytest.mark.parametrize("data", [pd.Series([np.nan, np.nan]), pd.DataFrame({"a": [np.nan, np.nan]})])
+    def test_invert_entirely_missing_data_stays_missing(self, data):
+        result = invert(data, score_range=SCORE_RANGE)
+        assert result.isna().all().all()
+
+    def test_bmi_missing_weight_and_height_give_nan(self):
+        data = pd.DataFrame({"weight": [70.0, np.nan, np.nan], "height": [175.0, 180.0, np.nan]})
+        result = bmi(data)
+        assert result["BMI"].round(2).tolist()[0] == 22.86
+        assert result["BMI"].iloc[1:].isna().all()
+        with pytest.raises(ValueRangeError):
+            bmi(pd.DataFrame({"weight": [np.nan, 5.0], "height": [np.nan, 175.0]}))

@@ -392,11 +392,17 @@ def _assert_value_range(
     value_range: Sequence[int | float],
     raise_exception: bool | None = True,
 ) -> bool | None:
-    """Check if all values are within the specified range.
+    """Check if all observed values are within the specified range.
+
+    Only observed (non-missing) values are validated. Missing values (``NaN``, ``None``, ``pd.NA``) are ignored and
+    left untouched, so that missing data propagates to the results: a table, a subscale, or a participant without any
+    observed value is valid. Observed values must be finite (infinite values are rejected) and within ``value_range``
+    (inclusive, i.e., ``0`` is valid for a range of ``[0, 3]``). Shape validation (e.g., number of columns) is done by
+    separate functions such as :func:`_assert_num_columns`.
 
     Parameters
     ----------
-    data : :class:`~pandas.DataFrame`
+    data : :class:`~pandas.DataFrame` or :class:`~pandas.Series`
         data to check values
     value_range : tuple of numbers
         value range in the format [min_val, max_val]
@@ -405,17 +411,31 @@ def _assert_value_range(
 
     Returns
     -------
-    ``True`` if all values in ``data`` are within ``value_range``, ``False`` otherwise
+    ``True`` if all observed values in ``data`` are within ``value_range``, ``False`` otherwise
     (if ``raise_exception`` is ``False``)
 
     Raises
     ------
     :exc:`~biopsykit.exceptions.ValueRangeError`
-        if ``raise_exception`` is ``True`` and any value of ``data`` is not within ``value_range``
+        if ``raise_exception`` is ``True`` and any observed value of ``data`` is infinite, not numeric, or not within
+        ``value_range``
 
     """
-    max_val = np.nanmax(data)
-    min_val = np.nanmin(data)
+    observed = _observed_numeric_values(data)
+    if observed.size == 0:
+        # only missing values (or no values at all): nothing to validate, missing data propagates
+        return True
+
+    if not np.isfinite(observed).all():
+        if raise_exception:
+            raise ValueRangeError(
+                "Some of the values are not finite (+/-inf). "
+                "Missing values must be encoded as NaN, not as infinite values."
+            )
+        return False
+
+    min_val = observed.min()
+    max_val = observed.max()
     if not (min_val >= value_range[0] and max_val <= value_range[1]):
         if raise_exception:
             raise ValueRangeError(
@@ -427,6 +447,21 @@ def _assert_value_range(
             )
         return False
     return True
+
+
+def _observed_numeric_values(data: pd.DataFrame | pd.Series) -> np.ndarray:
+    """Return all non-missing values of ``data`` as flat float array.
+
+    Missing values (``NaN``, ``None``, ``pd.NA``, ``pd.NaT``) are dropped. Infinite values are kept so that they can be
+    rejected by the caller.
+
+    """
+    values = pd.DataFrame(data).to_numpy(dtype=object).ravel()
+    values = values[~pd.isna(values)]
+    try:
+        return values.astype(float)
+    except (TypeError, ValueError) as e:
+        raise ValueRangeError(f"The values must be numeric to be checked against a value range: {e}") from e
 
 
 def _assert_num_columns(
