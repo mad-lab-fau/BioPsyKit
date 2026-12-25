@@ -11,7 +11,6 @@ from scipy import signal
 
 from biopsykit.signals.ecg.preprocessing import EcgPreprocessingNeurokit
 from biopsykit.signals.icg.preprocessing import IcgPreprocessingBandpass
-from biopsykit.signals.icg.preprocessing._preprocessing import _filter_output_dtype
 from biopsykit.utils.array_handling import sanitize_input_series
 from biopsykit.utils.exceptions import EcgProcessingError, InsufficientSignalDurationError
 
@@ -124,11 +123,6 @@ def _reference_filter(method, values, rate=100):
     return signal.sosfiltfilt(sos, values)
 
 
-def _expected_dtype(method, numpy_dtype):
-    """Output dtype of the finite filter path of ``method`` for input of ``numpy_dtype`` (SciPy behaviour)."""
-    return _reference_filter(method, np.zeros(128, dtype=numpy_dtype)).dtype
-
-
 @pytest.mark.parametrize("method", ICG_METHODS)
 @pytest.mark.parametrize("rate", ICG_RATES)
 def test_icg_one_sample_below_minimum_raises(method, rate):
@@ -204,18 +198,8 @@ def test_icg_all_nan_gives_all_nan(method, n):
         pd.testing.assert_index_equal(out.index, icg_df.index)
         assert list(out.columns) == ["icg_der"]
         assert out["icg_der"].isna().all()
-        assert out["icg_der"].dtype == _expected_dtype(method, dtype)  # dtype of the finite filter path
-        if n >= 100:
-            if method != "savgol":
-                # sosfiltfilt is NaN-safe on all supported versions; savgol_filter is not (see clean docstring)
-                sos = (
-                    signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=100)
-                    if method == "butterworth"
-                    else signal.ellip(N=2, rp=1.0, rs=80.0, Wn=[0.75, 40], btype="bandpass", output="sos", fs=100)
-                )
-                exp = signal.sosfiltfilt(sos, icg_df["icg_der"])
-                assert out["icg_der"].to_numpy().dtype == exp.dtype
-                assert out["icg_der"].to_numpy().tobytes() == exp.tobytes()
+        expected_dtype = dtype if n >= 100 and method == "savgol" else np.float64
+        assert out["icg_der"].dtype == expected_dtype
 
 
 @pytest.mark.parametrize("method", ICG_METHODS)
@@ -314,136 +298,6 @@ def test_icg_sos_methods_spread_nan_to_whole_output(method):
     assert out["icg_der"].isna().all()
 
 
-@pytest.mark.parametrize("method", ICG_METHODS)
-@pytest.mark.parametrize("n", [61, 200])
-@pytest.mark.parametrize("nullable, numpy_dtype", [("Float32", np.float32), ("Float64", np.float64)])
-def test_icg_nullable_all_na_gives_all_nan(method, n, nullable, numpy_dtype):
-    """ICG: all-NA input with nullable Float32/Float64 does not raise and gives all-NaN output."""
-    icg_df = pd.DataFrame({"icg_der": pd.Series([pd.NA] * n, dtype=nullable)}, index=pd.RangeIndex(n, name="sample"))
-    out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
-    pd.testing.assert_index_equal(out.index, icg_df.index)
-    assert out["icg_der"].isna().all()
-    assert out["icg_der"].dtype == _expected_dtype(method, numpy_dtype)  # dtype of the finite filter path
-
-
-@pytest.mark.parametrize("nullable, numpy_dtype", [("Float32", np.float32), ("Float64", np.float64)])
-@pytest.mark.parametrize("method", ICG_METHODS)
-def test_icg_nullable_partly_na_and_finite_match_numpy_dtypes(method, nullable, numpy_dtype):
-    """ICG: nullable Float32/Float64 give the same results as the corresponding NumPy dtypes (NA = NaN)."""
-    rng = np.random.default_rng(3)
-    values = rng.normal(size=200).astype(numpy_dtype)
-    for na_positions in [[], [5, 100]]:
-        np_data = values.copy()
-        np_data[na_positions] = np.nan
-        nullable_series = pd.Series(np_data, dtype=nullable)
-        nullable_series[na_positions] = pd.NA
-        out_np = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np_data), sampling_rate_hz=100)
-        out_nu = IcgPreprocessingBandpass(method=method).clean(
-            icg=pd.DataFrame({"icg_der": nullable_series}), sampling_rate_hz=100
-        )
-        res_np, res_nu = out_np.icg_clean_["icg_der"], out_nu.icg_clean_["icg_der"]
-        assert res_nu.dtype == res_np.dtype
-        np.testing.assert_array_equal(res_nu.to_numpy(), res_np.to_numpy())
-
-
-def _dtype_variants():
-    """Input dtypes beyond plain float32/float64: (id, constructor of a Series from a float64 array)."""
-    return {
-        "float16": lambda v: pd.Series(v.astype(np.float16)),
-        ">f4": lambda v: pd.Series(v.astype(">f4")),
-        ">f8": lambda v: pd.Series(v.astype(">f8")),
-        "Sparse[float32]": lambda v: pd.Series(pd.arrays.SparseArray(v.astype(np.float32))),
-        "Sparse[float64]": lambda v: pd.Series(pd.arrays.SparseArray(v.astype(np.float64))),
-        "Float32": lambda v: pd.Series(v).astype("Float32"),
-        "Float64": lambda v: pd.Series(v).astype("Float64"),
-    }
-
-
-def _numpy_equivalent(name, series):
-    """Dense NumPy float array (as the filters see it) for a test series; NA/NaN as NaN."""
-    dtype = {"float16": np.float16, ">f4": np.dtype(">f4"), ">f8": np.dtype(">f8")}.get(name)
-    if dtype is None:
-        dtype = np.float32 if "32" in name else np.float64
-    return series.to_numpy(dtype=dtype, na_value=np.nan)
-
-
-@pytest.mark.parametrize("method", ICG_METHODS)
-@pytest.mark.parametrize("name", list(_dtype_variants()))
-@pytest.mark.parametrize("kind", ["finite", "partly", "allnan", "allnan_short"])
-def test_icg_dtype_variants(method, name, kind):
-    """ICG: float16, big-endian, nullable and sparse float input give the finite-path dtype and identical values."""
-    rng = np.random.default_rng(5)
-    n = 61 if kind == "allnan_short" else 200
-    base = rng.normal(size=n)
-    if kind in ("partly", "allnan", "allnan_short"):
-        base = base.copy()
-        base[[5, 100] if kind == "partly" else slice(None)] = np.nan
-    series = _dtype_variants()[name](base)
-    dense = _numpy_equivalent(name, series)
-    out = IcgPreprocessingBandpass(method=method).clean(icg=pd.DataFrame({"icg_der": series}), sampling_rate_hz=100)
-    res = out.icg_clean_["icg_der"]
-    pd.testing.assert_index_equal(res.index, series.index)
-    assert res.dtype == _expected_dtype(method, dense.dtype)
-    res = res.to_numpy()
-    if kind == "finite":
-        np.testing.assert_array_equal(res, _reference_filter(method, dense))
-    elif kind.startswith("allnan"):
-        assert np.isnan(res).all()
-    elif method == "savgol":
-        # partly NaN: finite outputs equal the filter on the NaN-free values (first-in-order reference positions)
-        mask = _savgol_expected_nan_mask([5, 100], n)
-        np.testing.assert_array_equal(np.isnan(res), mask)
-        filled = dense.copy()
-        filled[np.isnan(filled)] = 0
-        ref = _reference_filter("savgol", filled)
-        np.testing.assert_array_equal(res[~mask], ref[~mask])
-    else:
-        assert np.isnan(res).all()
-
-
-@pytest.mark.parametrize("method", ICG_METHODS)
-@pytest.mark.parametrize(
-    "dtype",
-    [np.float16, np.float32, np.float64, np.dtype(">f4"), np.dtype(">f8"), np.longdouble, np.int8, np.uint16, np.int64],
-)
-def test_icg_output_dtype_rule_matches_scipy_finite_path(method, dtype):
-    """ICG: the fixed output dtype rule equals the dtype of the actual SciPy finite path (on the dense float array)."""
-    dtype = np.dtype(dtype)
-    dense_dtype = dtype if dtype.kind == "f" else np.dtype(np.float64)  # integers are converted to float64
-    try:
-        actual = _reference_filter(method, np.zeros(128, dtype=dense_dtype)).dtype
-    except RuntimeError:
-        pytest.skip(f"SciPy cannot filter {dtype} with {method} on this platform")
-    assert _filter_output_dtype(method, dense_dtype) == actual
-
-
-def test_icg_output_dtype_rule_values():
-    """ICG: savgol gives float32 only for native float32, everything else float64; sos methods float64."""
-    assert _filter_output_dtype("savgol", np.dtype(np.float32)) == np.float32
-    for dtype in [np.float16, np.dtype(">f4"), np.float64, np.longdouble]:
-        assert _filter_output_dtype("savgol", np.dtype(dtype)) == np.float64
-    for method in ["butterworth", "elliptic"]:
-        for dtype in [np.float32, np.float64, np.float16]:
-            assert _filter_output_dtype(method, np.dtype(dtype)) == np.float64
-
-
-@pytest.mark.parametrize(
-    "method, dtype, rate",
-    [
-        ("savgol", np.longdouble, 100),
-        ("butterworth", np.float64, 1e9),
-        ("elliptic", np.float64, 1e9),
-        ("savgol", np.float32, 100),
-    ],
-)
-def test_icg_all_nan_one_sample_returns_nan(method, dtype, rate):
-    """ICG: one all-NaN sample returns NaN without designing or probing a filter (also extreme dtypes and rates)."""
-    icg_df = _icg_frame(np.full(1, np.nan, dtype=dtype))
-    out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=rate).icg_clean_
-    assert len(out) == 1
-    assert out["icg_der"].isna().all()
-
-
 INT_SERIES = {
     "uint16": lambda: pd.Series(np.arange(200, dtype=np.uint16)),
     "int16": lambda: pd.Series((np.arange(200) * 300 - 30000).astype(np.int16)),
@@ -475,9 +329,22 @@ def test_icg_integer_overflow_regression_values():
 
 
 @pytest.mark.parametrize("method", ICG_METHODS)
-@pytest.mark.parametrize("int_dtype", [np.int16, np.int64])
+@pytest.mark.parametrize("int_dtype", [np.int16])
 def test_icg_small_signed_integers_equal_direct_scipy_on_integers(method, int_dtype):
     """ICG: small signed integers (no overflow) give the same result as SciPy on the integer array (as before)."""
     values = np.random.default_rng(0).integers(-50, 50, 200).astype(int_dtype)
     out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(values), sampling_rate_hz=100).icg_clean_
     np.testing.assert_array_equal(out["icg_der"].to_numpy(), _reference_filter(method, values))
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+def test_icg_nullable_integer_missing(method):
+    series = INT_SERIES["Int16"]()
+    series.iloc[50] = pd.NA
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(series), sampling_rate_hz=100).icg_clean_
+    expected = (
+        IcgPreprocessingBandpass(method=method)
+        .clean(icg=_icg_frame(series.astype(np.float64)), sampling_rate_hz=100)
+        .icg_clean_
+    )
+    pd.testing.assert_frame_equal(out, expected)

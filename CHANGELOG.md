@@ -37,14 +37,12 @@
   returned as all-NaN. A sampling rate below 100 Hz raises a `ValueError` (before, `butterworth` needed more than
   50 Hz and `elliptic` more than 80 Hz). `sampling_rate_hz` must be a finite positive real number (not `bool`) and is
   validated first, also for empty and one-sample input; `method` is validated before the empty-input shortcut. Empty
-  input still returns an empty frame, entirely NaN input gives all-NaN output (short or `savgol`: without filtering,
-  with the dtype of the finite filter path), and finite output values for signals that are long enough are
-  bit-for-bit unchanged, with identical missing positions (no claim about the sign bit of NaN values), except for
-  integer input with overflowing padding (see Bugfixes) and `Sparse[float32]` input with `savgol` and partly NaN values
-  (float32 instead of float64, differences up to about 1.5e-8, identical after rounding to float32). For `savgol`, missing values now give NaN for exactly the affected outputs
-  (interior outputs whose 61-sample window contains a NaN; the first/last 30 outputs if a NaN lies in the first/last 61
-  samples) on all NumPy/SciPy versions; before, newer NumPy versions raised an error for NaN in these edge samples.
-  `butterworth` and `elliptic` are unchanged (NaN spreads to the whole output).
+  input still returns an empty frame, and entirely missing short signals return an all-NaN frame. For `savgol`,
+  missing values now give NaN for exactly the affected outputs (interior outputs whose 61-sample window contains a
+  NaN; the first/last 30 outputs if a NaN lies in the first/last 61 samples), including on NumPy/SciPy versions
+  where the edge fit previously raised an error. Butterworth and elliptic filters still propagate NaN to the
+  whole output. Filling missing samples for `savgol` can change the dtype inferred by SciPy for sparse input.
+  Integer filtering is corrected as described under Bugfixes.
 - `biopsykit.classification`: `predictions_as_df` and `predict_proba_from_estimator` have a new parameter
   `include_outer_fold`. With the default `None`, the index level `outer_fold` (position of the split in
   `outer_cv.split()`) is appended if at least one sample was tested in more than one outer fold (e.g.,
@@ -258,14 +256,10 @@
   meet the minimums are unchanged.
 
 ### Bugfixes
-- `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` converts integer input to float64 before filtering. Before,
-  integers were passed to SciPy unchanged, and the reflected edge padding of `sosfiltfilt` (`butterworth`, `elliptic`)
-  overflowed or wrapped, which changed the whole output. Example (`np.arange(200, dtype=np.uint16)`, 100 Hz): first
-  output `butterworth` -15928.208 before and -0.467 now, `elliptic` -23508.343 before and -2.998 now (all 200 values
-  change). Signed `int16` and nullable `Int16` are affected as well if the end values are large enough (e.g.,
-  `np.arange(200) * 300 - 30000` as `int16`: first `butterworth` output -26558.868 before, -140.082 now). Unsigned
-  integers are affected whenever the padding is negative; small signed integers (e.g., `int16` values in [-50, 50)) and
-  `savgol` give bit-identical results. Float input is unaffected.
+- `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
+  prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
+  2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
+  Butterworth output changes from -15928.208 to -0.467 and the first elliptic output from -23508.343 to -2.998.
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
