@@ -15,7 +15,7 @@ from matplotlib.legend_handler import HandlerTuple
 
 from biopsykit.plotting import feature_boxplot, lineplot, multi_feature_boxplot
 from biopsykit.protocols._utils import _get_sample_times
-from biopsykit.saliva.utils import _remove_s0
+from biopsykit.saliva.utils import _drop_samples, _prepare_sample_order, _samples_to_remove
 from biopsykit.utils._types_internal import str_t
 from biopsykit.utils.data_processing import _TIME_INDEX_NAMES, _is_time_name, _validate_times, get_subphase_durations
 from biopsykit.utils.dtypes import (
@@ -869,7 +869,10 @@ def saliva_plot(  # pylint:disable=too-many-branches
     sample_times: Sequence[int] | dict[str, Sequence[int]] | None = None,
     test_times: Sequence[int] | None = None,
     sample_times_absolute: bool | None = False,
-    remove_s0: bool | None = False,
+    remove_s0: bool | None = None,
+    *,
+    order: str | Sequence | dict[str, Sequence] | None = None,
+    remove_first: bool = False,
     **kwargs,
 ) -> tuple[plt.Figure, plt.Axes] | None:
     r"""Plot saliva data during psychological protocol as mean ± standard error.
@@ -907,7 +910,11 @@ def saliva_plot(  # pylint:disable=too-many-branches
         added to the sample times), ``False`` if relative sample times were provided and absolute times should be
         computed based on test times specified by ``test_times``. Default: ``False``
     remove_s0 : bool, optional
-        whether to remove the first saliva sample for plotting or not. Default: ``False``
+        Deprecated. Remove samples labeled 0, "0", or "S0".
+    remove_first : bool, optional
+        Remove the first sample in sample order.
+    order : str or list-like, optional
+        Sample order as in :func:`~biopsykit.saliva.auc`.
     **kwargs
         additional parameters to be passed to the plot.
 
@@ -972,16 +979,19 @@ def saliva_plot(  # pylint:disable=too-many-branches
         palette = _get_palette(palette, len(data))
 
     for i, key in enumerate(data):
-        df = data[key]
-        if remove_s0:
-            df = _remove_s0(df)
+        df, labels = _prepare_sample_order(data[key], order.get(key) if isinstance(order, dict) else order)
+        remove = _samples_to_remove(labels, remove_first, remove_s0)
         if sample_times is None:
             st = None
         else:
             st = sample_times[key]
-            if remove_s0:
-                st = st[1:]
+            if st is not None:
+                if len(st) != len(labels):
+                    raise ValueError("Sample times must include every sample in sample order.")
+                st = np.asarray(st)[~labels.isin(remove)]
+        df = _drop_samples(df, remove)
         kwargs_copy = _saliva_plot_extract_style_params(key, linestyle, marker, palette, **kwargs)
+        kwargs_copy["sample_order"] = list(labels[~labels.isin(remove)])
         _saliva_plot(
             data=df,
             saliva_type=key,
@@ -1074,16 +1084,21 @@ def _saliva_plot(
     _assert_saliva_data_input(data, saliva_type)
 
     data = data.copy()
+    sample_order = kwargs.pop("sample_order")
 
     if sample_times is None and "time" not in data.reset_index().columns:
         x = "sample"
         xlabel = "Sample"
+        kwargs["order"] = sample_order
     else:
+        if sample_times is None:
+            sample_times = _saliva_times_from_data(data, sample_order)
         sample_times = _get_sample_times(data, sample_times, test_times, sample_times_absolute)
         if "time" in data.index.names:
             data.index = data.index.droplevel("time")
-        data["time"] = sample_times * int(len(data) / len(sample_times))
+        data["time"] = data.index.get_level_values("sample").map(dict(zip(sample_order, sample_times, strict=True)))
         x = "time"
+        kwargs["order"] = list(sample_times)
 
     kwargs.setdefault("hue", "condition" if "condition" in data.index.names else None)
     kwargs.setdefault("style", kwargs.get("hue"))
@@ -1108,6 +1123,16 @@ def _saliva_plot(
     lineplot(data=data, x=x, y=saliva_type, **kwargs)
 
     _saliva_plot_style_xaxis(xticks, xaxis_tick_locator, ax)
+
+
+def _saliva_times_from_data(data: pd.DataFrame, order: Sequence) -> list:
+    frame = data.reset_index()
+    if "time" not in frame:
+        raise ValueError("No sample times specified.")
+    times = frame.groupby("sample", observed=True)["time"]
+    if (times.nunique() != 1).any():  # noqa: PD101
+        raise ValueError("Each sample must have a unique time for plotting.")
+    return times.first().reindex(order).to_list()
 
 
 def _assert_saliva_data_input(data: pd.DataFrame, saliva_type: str):
