@@ -420,8 +420,8 @@ def _assert_value_range(
     Raises
     ------
     :exc:`~biopsykit.exceptions.ValueRangeError`
-        if ``raise_exception`` is ``True`` and any observed value of ``data`` is infinite, not real numbers (e.g., strings or complex numbers), or not within
-        ``value_range``
+        if ``raise_exception`` is ``True`` and any observed value of ``data`` is infinite, not a real number
+        (e.g., strings or complex numbers), or not within ``value_range``
 
     """
     try:
