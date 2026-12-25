@@ -555,6 +555,15 @@
   filtering changes described above.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
+- `biopsykit.plotting.lineplot`: Raw (not preaggregated) `y` values of object dtype holding finite `Decimal` values
+  and categorical columns with numeric categories are aggregated to mean and standard error by their numeric value
+  (as float64), identical to float input. Before, they raised a `TypeError` (`unsupported operand type(s) for -:
+  'float' and 'decimal.Decimal'` or `category dtype does not support aggregation 'mean'`), although the same values
+  already worked as preaggregated `mean` and `se` columns. Categories are never aggregated by their codes.
+  `Decimal("NaN")`, `None`, and `pd.NA` count as missing and propagate as NaN. Non-numeric values (e.g., strings,
+  also numeric strings, or non-numeric categories) raise a `TypeError`, and infinite or float-overflowing `Decimal`
+  values a `ValueError`, naming the column, before a figure is created. The input data is not modified, and float,
+  integer, nullable and preaggregated input behaves as before.
 
 ### Changes
 
