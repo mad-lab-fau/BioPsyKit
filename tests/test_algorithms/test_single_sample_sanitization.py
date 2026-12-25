@@ -418,7 +418,7 @@ def test_icg_output_dtype_rule_matches_scipy_finite_path(method, dtype):
 
 
 def test_icg_output_dtype_rule_values():
-    """ICG: savgol gives float32 only for native float32, everything else float64; sos methods always float64."""
+    """ICG: savgol gives float32 only for native float32, everything else float64; sos methods float64."""
     assert _filter_output_dtype("savgol", np.dtype(np.float32)) == np.float32
     for dtype in [np.float16, np.dtype(">f4"), np.float64, np.longdouble]:
         assert _filter_output_dtype("savgol", np.dtype(dtype)) == np.float64

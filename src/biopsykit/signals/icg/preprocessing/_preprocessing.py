@@ -72,12 +72,13 @@ def _filter_output_dtype(method: str, dtype: np.dtype) -> np.dtype:
     """Return the dtype that the finite filter path of ``method`` returns for a dense float array of ``dtype``.
 
     ``savgol_filter`` returns float32 only for native float32 input and float64 for everything else (float16,
-    non-native byte order, longdouble, ...). ``sosfiltfilt`` always returns float64 here. NaN results that are produced
-    without filtering use this dtype, so they match the finite path of the same method.
+    non-native byte order, longdouble, ...). ``sosfiltfilt`` returns float64, except that a longdouble that is wider
+    than float64 (e.g., float128 on x86 Linux) is kept; on platforms where longdouble is float64 the result is float64.
+    NaN results that are produced without filtering use this dtype, so they match the finite path of the same method.
     """
-    if method == "savgol" and dtype == np.dtype(np.float32):
-        return np.dtype(np.float32)
-    return np.dtype(np.float64)
+    if method == "savgol":
+        return np.dtype(np.float32) if dtype == np.dtype(np.float32) else np.dtype(np.float64)
+    return np.result_type(dtype, np.float64)
 
 
 def _savgol_nan_safe(values: np.ndarray) -> np.ndarray:
@@ -205,7 +206,7 @@ class IcgPreprocessingBandpass(Algorithm):
 
         Every NaN result that is produced without filtering has the dtype of the finite filter path of the same
         method: ``savgol`` gives float32 for float32 input (including ``Float32`` and ``Sparse[float32]``) and float64
-        otherwise, ``butterworth`` and ``elliptic`` always give float64.
+        otherwise, ``butterworth`` and ``elliptic`` give float64 (a longdouble wider than float64 is kept).
 
         Compared with the previous implementation, finite output values of signals that are long enough are
         bit-identical and the missing positions are identical, with these exceptions: (a) integer input whose
