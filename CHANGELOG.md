@@ -243,6 +243,17 @@
   meet the minimums are unchanged.
 
 ### Bugfixes
+- `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
+  `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
+  and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
+  Before, `"Vp01 S10"` was read as sample `S1`, so with 10 or more samples two samples got the same label (#114).
+  Day/sample IDs with one character load as before (the example data and test files give identical DataFrames). The
+  documented patterns now use `\d+` (e.g., `r"(Vp\d+) (T\d+) (S\d+)"`). If the extracted IDs of two rows are equal
+  (e.g., with a custom single-digit `regex_str` or duplicate rows in the file), the plate loaders now raise a
+  `ValueError` that lists the colliding sample identifiers. Before, such duplicates were loaded silently:
+  `biopsykit.saliva.mean_se` merged both samples into one group, while `max_increase`, `auc`, and `standard_features`
+  failed with a pandas reshape error.
+
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
