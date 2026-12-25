@@ -1,5 +1,6 @@
 """Internal helpers for dataset validation."""
 
+import numbers
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -421,7 +422,12 @@ def _assert_value_range(
         ``value_range``
 
     """
-    observed = _observed_numeric_values(data)
+    try:
+        observed = _observed_numeric_values(data)
+    except ValueRangeError:
+        if raise_exception:
+            raise
+        return False
     if observed.size == 0:
         # only missing values (or no values at all): nothing to validate, missing data propagates
         return True
@@ -453,15 +459,26 @@ def _observed_numeric_values(data: pd.DataFrame | pd.Series) -> np.ndarray:
     """Return all non-missing values of ``data`` as flat float array.
 
     Missing values (``NaN``, ``None``, ``pd.NA``, ``pd.NaT``) are dropped. Infinite values are kept so that they can be
-    rejected by the caller.
+    rejected by the caller. Only numeric values are accepted: strings (even numeric ones such as ``"1"``) or other
+    objects are never converted, ``data`` itself is never modified.
+
+    Raises
+    ------
+    :exc:`~biopsykit.utils.exceptions.ValueRangeError`
+        if ``data`` contains observed values that are not numeric
 
     """
-    values = pd.DataFrame(data).to_numpy(dtype=object).ravel()
-    values = values[~pd.isna(values)]
-    try:
-        return values.astype(float)
-    except (TypeError, ValueError) as e:
-        raise ValueRangeError(f"The values must be numeric to be checked against a value range: {e}") from e
+    chunks = []
+    for _, column in pd.DataFrame(data).items():
+        if pd.api.types.is_numeric_dtype(column.dtype):
+            values = column.to_numpy(dtype=float, na_value=np.nan)
+            chunks.append(values[~np.isnan(values)])
+            continue
+        observed = column[~pd.isna(column)]
+        if not all(isinstance(v, (numbers.Real, np.bool_)) for v in observed):
+            raise ValueRangeError("The values must be numeric to be checked against a value range.")
+        chunks.append(observed.to_numpy(dtype=float))
+    return np.concatenate(chunks) if chunks else np.array([], dtype=float)
 
 
 def _assert_num_columns(

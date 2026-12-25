@@ -66,9 +66,32 @@ class TestAssertValueRangeMissingData:
             _assert_value_range(data, SCORE_RANGE)
         assert _assert_value_range(data, SCORE_RANGE, raise_exception=False) is False
 
-    def test_non_numeric_values_raise_value_range_error(self):
+    @pytest.mark.parametrize(
+        "data",
+        [
+            pd.DataFrame({"a": ["1", "2"]}),
+            pd.DataFrame({"a": pd.Series(["1", np.nan], dtype=object), "b": [1.0, 2.0]}),
+            pd.DataFrame({"a": pd.Series([1, "2"], dtype=object)}),
+            pd.DataFrame({"a": pd.array(["1", pd.NA], dtype="string")}),
+            pd.Series(["a", 1]),
+        ],
+        ids=["numeric-strings", "string-with-nan", "mixed-object", "string-dtype", "series"],
+    )
+    def test_non_numeric_values_are_rejected_not_converted(self, data):
+        original = data.copy()
         with pytest.raises(ValueRangeError, match="numeric"):
-            _assert_value_range(pd.DataFrame([["a", 1]]), SCORE_RANGE)
+            _assert_value_range(data, SCORE_RANGE)
+        assert _assert_value_range(data, SCORE_RANGE, raise_exception=False) is False
+        if isinstance(data, pd.Series):
+            pd.testing.assert_series_equal(data, original)
+        else:
+            pd.testing.assert_frame_equal(data, original)
+
+    def test_object_column_with_numbers_is_valid_and_untouched(self):
+        data = pd.DataFrame({"a": pd.Series([1, 2.5, np.int64(3), None, pd.NA], dtype=object)})
+        original = data.copy()
+        assert _assert_value_range(data, SCORE_RANGE) is True
+        pd.testing.assert_frame_equal(data, original)
 
     def test_shape_validation_is_separate(self):
         data = pd.DataFrame([[np.nan, np.nan]])
@@ -138,3 +161,10 @@ class TestMissingDataInQuestionnaires:
         assert result["BMI"].iloc[1:].isna().all()
         with pytest.raises(ValueRangeError):
             bmi(pd.DataFrame({"weight": [np.nan, 5.0], "height": [np.nan, 175.0]}))
+
+    def test_pss_numeric_strings_are_rejected(self):
+        data = _pss_items(np.ones((1, 10))).astype(str)
+        original = data.copy()
+        with pytest.raises(ValueRangeError, match="numeric"):
+            pss(data)
+        pd.testing.assert_frame_equal(data, original)

@@ -412,8 +412,9 @@
   `ValueRangeError` (before, an entirely missing table raised it and emitted two "All-NaN axis" `RuntimeWarning`s while
   a missing participant row passed); the scores of these entries are NaN, all other results are unchanged (#106).
   Observed items must be finite (`inf`/`-inf` raise `ValueRangeError` with a dedicated message) and within the score
-  range, where the bounds (e.g., `0`) are valid. Nullable data (`Int64`, `Float64`, `pd.NA`, `None`) is handled like NaN (before, `pd.NA` in object columns raised `TypeError`). Non-numeric values raise
-  `ValueRangeError`, and an empty table is valid (before, a `ValueError` from NumPy). Shape checks (e.g., the number of
+  range, where the bounds (e.g., `0`) are valid. Nullable data (`Int64`, `Float64`, `pd.NA`, `None`) is handled like NaN (before, `pd.NA` in object columns raised `TypeError`). Non-numeric values (including
+  numeric strings such as `"1"`, which are never converted) raise `ValueRangeError`, or return `False` for
+  `raise_exception=False` (before, a `TypeError` in both cases), and an empty table is valid (before, a `ValueError` from NumPy). Shape checks (e.g., the number of
   columns) are unchanged. Scoring rules for partially missing items are unchanged.
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
