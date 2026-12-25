@@ -13,6 +13,13 @@
   keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
   (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
   transition. The default `"raise"` keeps the previous `ValueError`.
+- `biopsykit.utils.dtypes`: New `EcgProcessedDataFrame`, `ECG_PROCESSED_DATAFRAME_COLUMNS` and
+  `is_ecg_processed_dataframe(data, require_annotations=False, raise_exception=True)` validate the current processed
+  ECG schema (`ecg_processed_` of `RPeakExtractionNeurokit`, `RPeakOutlierCorrection` and `EcgProcessingPipeline`:
+  `ecg`, `r_peak_indicator`, `ecg_quality`, `r_peak_outlier`, `heart_rate_bpm`). The legacy `EcgResultDataFrame` /
+  `is_ecg_result_dataframe` (`ECG_Raw`, ...) and `RPeakDataFrame` / `is_r_peak_dataframe` (`R_Peak_Idx`,
+  `RR_Interval` in seconds) are unchanged and used by the deprecated `EcgProcessor`; their documentation now points
+  to the current types (`RR_Interval` s -> `rr_interval_ms` ms, see `legacy_convert_rpeak_data`) (#98).
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
 - `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
