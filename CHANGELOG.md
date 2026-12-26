@@ -656,6 +656,19 @@
   `load_logs_all_subjects`, `load_log_one_subject`, `load_withings_sleep_analyzer_raw_folder`) and
   `biopsykit.utils.file_handling.get_subject_dirs` now ignore macOS AppleDouble files (names starting with `._`)
   instead of failing or trying to parse them.
+- `biopsykit.plotting.lineplot`: Raw (not preaggregated) `y` values of object dtype holding finite `Decimal` values
+  and categorical columns with real, non-boolean numeric categories are aggregated to mean and standard error by their
+  numeric value (as float64), identical to float input. Before, they raised a `TypeError` (`unsupported operand
+  type(s) for -: 'float' and 'decimal.Decimal'` or `category dtype does not support aggregation 'mean'`), although
+  the same values already worked as preaggregated `mean` and `se` columns. Categories are never aggregated by their
+  codes. `Decimal("NaN")`, `None`, and `pd.NA` count as missing and propagate as NaN. Non-numeric values (e.g.,
+  strings, also numeric strings), complex values, and boolean or non-numeric categories raise a `TypeError`, and
+  infinite or float-overflowing `Decimal` values and integers a `ValueError`, naming the column, before a figure is
+  created. The input data is not modified. Raw object columns of Python numbers are now converted to float64 before
+  aggregation, so they give bit-identical results to float64 input; this can change the last digits (e.g., for 1000
+  values of `default_rng(0).normal(size=1000) * 1e3` in 5 phases of 200 values the mean of the first phase changes
+  from 15.263139659940608 to 15.263139659940594, largest difference of mean and error bars 5.7e-14). Float, integer,
+  nullable, and preaggregated input is otherwise unchanged.
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
   default string and categorical ordering. Raise a descriptive `ValueError` for missing x or hue values before
