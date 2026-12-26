@@ -11,13 +11,13 @@ from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import (
     CPointDataFrame,
     HeartbeatSegmentationDataFrame,
-    IcgRawDataFrame,
+    IcgDerivativeDataFrame,
     is_b_point_dataframe,
     is_c_point_dataframe,
     is_heartbeat_segmentation_dataframe,
-    is_icg_raw_dataframe,
+    is_icg_derivative_dataframe,
 )
-from biopsykit.utils.exceptions import EventExtractionError, ValidationError
+from biopsykit.utils.exceptions import EventExtractionError
 
 __all__ = ["BPointExtractionForouzanfar2018"]
 
@@ -84,7 +84,7 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
     def extract(  # noqa: PLR0915
         self,
         *,
-        icg: IcgRawDataFrame,
+        icg: IcgDerivativeDataFrame,
         heartbeats: HeartbeatSegmentationDataFrame,
         c_points: CPointDataFrame,
         sampling_rate_hz: float | None,  # noqa: ARG002
@@ -101,7 +101,8 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
         Parameters
         ----------
         icg : :class:`~pandas.DataFrame`
-            ICG derivative signal
+            ICG derivative signal (column ``icg_der``, :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`).
+            The raw impedance (column ``icg``) raises a ``ValidationError``.
         heartbeats : :class:`~pandas.DataFrame`
             Segmented heartbeats. Each row contains start, end, and R-peak location (in samples
             from beginning of signal) of that heartbeat, index functions as unique id of heartbeat.
@@ -127,7 +128,7 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
         """
         # sanitize input signal
         self._check_valid_missing_handling()
-        is_icg_raw_dataframe(icg)
+        is_icg_derivative_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
         c_points = self._align_c_points(heartbeats, c_points)
@@ -236,15 +237,6 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
 
         self.points_ = b_points
         return self
-
-    @staticmethod
-    def _align_c_points(heartbeats: HeartbeatSegmentationDataFrame, c_points: CPointDataFrame) -> CPointDataFrame:
-        """Validate beat identity and align C-points to chronological heartbeat order."""
-        if not heartbeats.index.is_unique or not c_points.index.is_unique:
-            raise ValidationError("heartbeats and c_points must have unique heartbeat IDs.")
-        if not (heartbeats.index.isin(c_points.index).all() and c_points.index.isin(heartbeats.index).all()):
-            raise ValidationError("heartbeats and c_points must contain the same heartbeat IDs.")
-        return c_points.reindex(heartbeats.index)
 
     @staticmethod
     def _get_a_point(icg: pd.Series, search_interval: int, c_point: int):
