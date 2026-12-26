@@ -11,7 +11,7 @@ from scipy import signal
 from tpcp import Algorithm, Parameter
 
 from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
-from biopsykit.utils.dtypes import is_icg_raw_dataframe
+from biopsykit.utils.dtypes import is_icg_derivative_dataframe
 from biopsykit.utils.exceptions import InsufficientSignalDurationError
 
 _SAVGOL_WINDOW_LENGTH = 61
@@ -52,7 +52,8 @@ def _savgol_nan_safe(icg: pd.Series) -> np.ndarray:
 class IcgPreprocessingBandpass(Algorithm):
     """Preprocessing algorithm for ICG signals using a band-pass filter.
 
-    This algorithm applies a band-pass filter to the ICG signal to clean it from noise.
+    This algorithm applies a band-pass filter to the ICG derivative signal (column ``icg_der``) to clean it from
+    noise. The cleaned signal is returned in the column ``icg_der`` as well.
 
     Parameters
     ----------
@@ -62,7 +63,7 @@ class IcgPreprocessingBandpass(Algorithm):
     Attributes
     ----------
     icg_clean_ : :class:`~pandas.DataFrame`
-        Cleaned ICG signal
+        Cleaned ICG derivative signal (column ``icg_der``)
 
     """
 
@@ -95,7 +96,9 @@ class IcgPreprocessingBandpass(Algorithm):
         Parameters
         ----------
         icg : :class:`~pandas.DataFrame`
-            pandas DataFrame containing the raw ICG signal
+            pandas DataFrame with the column ``icg_der`` (ICG derivative signal, usually in Ohm/s,
+            :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`). The raw impedance (column ``icg``) is rejected with
+            a ``ValidationError`` instead of being treated as a derivative; it is not differentiated implicitly.
         sampling_rate_hz : float
             Sampling rate of the ICG signal in Hz. Must be at least ``MIN_SAMPLING_RATE_HZ`` (100 Hz).
 
@@ -105,6 +108,9 @@ class IcgPreprocessingBandpass(Algorithm):
 
         Raises
         ------
+        ValidationError
+            If ``icg`` is not a DataFrame with the column ``icg_der``, e.g., if it has only the column ``icg``
+            (raw impedance). :class:`~biopsykit.utils.exceptions.ValidationError` is a ``ValueError``.
         ValueError
             If ``sampling_rate_hz`` is not a finite positive real number (booleans are rejected), if it is below
             ``MIN_SAMPLING_RATE_HZ`` (100 Hz), or if the filter type is not one of
@@ -136,7 +142,7 @@ class IcgPreprocessingBandpass(Algorithm):
         inferred by SciPy (e.g., sparse float32 with a zero fill value may give float64 output).
 
         """
-        is_icg_raw_dataframe(icg)
+        is_icg_derivative_dataframe(icg)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
         icg = icg.iloc[:, 0]
 

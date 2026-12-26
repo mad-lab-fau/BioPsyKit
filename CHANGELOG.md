@@ -16,6 +16,9 @@
   that receive too few R-peaks.
 - `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
   too short for a processing step (used by ECG and ICG preprocessing, see #100, #138).
+- `biopsykit.utils.dtypes`: New `IcgDerivativeDataFrame` and `is_icg_derivative_dataframe` for the ICG derivative
+  (column `icg_der`, first time derivative of the thoracic impedance, usually in Ohm/s, with the C-point as positive
+  maximum, i.e., -dZ/dt). Units and sign cannot be checked from the data (#99).
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
@@ -83,6 +86,18 @@
   where the edge fit previously raised an error. Butterworth and elliptic filters still propagate NaN to the
   whole output. Filling missing samples for `savgol` can change the dtype inferred by SciPy for sparse input.
   Integer filtering is corrected as described under Bugfixes.
+- `biopsykit.signals.icg`, `biopsykit.utils.dtypes`: Raw ICG (impedance, column `icg`) and the ICG derivative (column
+  `icg_der`) are now distinct schemas (#99). `IcgPreprocessingBandpass.clean`, `CPointExtractionScipyFindPeaks` and all
+  B-point algorithms (including the Lozano et al. (2007) regressions, which do not read the signal values) require the
+  column `icg_der` and raise a `ValidationError` (a `ValueError`) for a DataFrame with only `icg`. Before, the check
+  accepted both and the single column was silently renamed to `icg_der`, so the same values gave identical C-/B-points
+  and a filtered output labeled `icg_der` whether they were labeled raw or derivative (a synthetic impedance in Ohm, the
+  integral of the `tests/test_data/pep` derivative, gave no C-point in any of the 15 heartbeats). Results for `icg_der`
+  input are unchanged. There is no implicit differentiation: compute the derivative yourself (e.g.,
+  `-np.gradient(z, 1 / fs)` for the usual -dZ/dt sign, so that the C-point is the positive maximum) and pass it as
+  `icg_der`. `is_icg_raw_dataframe` now accepts only `icg`; use `is_icg_derivative_dataframe` for `icg_der`. The cleaned
+  output of `IcgPreprocessingBandpass` is still labeled `icg_der`. The units are not checked (the peak prominence of
+  `CPointExtractionScipyFindPeaks` is 1 in signal units, i.e., Ohm/s).
 - `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
   `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows
   Forouzanfar et al. (2018): a B-point is an outlier if its *absolute* deviation from the median exceeds 3 times the

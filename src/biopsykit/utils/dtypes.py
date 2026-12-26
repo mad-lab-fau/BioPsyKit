@@ -37,6 +37,7 @@ __all__ = [
     "HeartRateStudyDataDict",
     "HeartRateSubjectDataDict",
     "HeartbeatSegmentationDataFrame",
+    "IcgDerivativeDataFrame",
     "IcgRawDataFrame",
     "ImuDataFrame",
     "MeanSeDataFrame",
@@ -70,6 +71,7 @@ __all__ = [
     "is_heartbeat_segmentation_dataframe",
     "is_hr_phase_dict",
     "is_hr_subject_data_dict",
+    "is_icg_derivative_dataframe",
     "is_icg_raw_dataframe",
     "is_imu_dataframe",
     "is_mean_se_dataframe",
@@ -141,6 +143,10 @@ class _SalivaMeanSeDataFrame(pd.DataFrame):
 
 
 class _IcgRawDataFrame(pd.DataFrame):
+    pass
+
+
+class _IcgDerivativeDataFrame(pd.DataFrame):
     pass
 
 
@@ -378,12 +384,34 @@ The following columns are further possible:
 """
 
 IcgRawDataFrame = _IcgRawDataFrame | pd.DataFrame
-""":class:`~pandas.DataFrame` containing raw ICG data of `one` subject.
+""":class:`~pandas.DataFrame` containing the raw ICG signal (thoracic impedance) of `one` subject.
 
-The dataframe is expected to have one of the following columns:
+The dataframe is expected to have the following column:
 
-* ``icg``: Raw ICG signal
-* ``icg_der``: Derivative of the ICG signal
+* ``icg``: Raw ICG signal, i.e., the thoracic impedance :math:`Z(t)` (usually in :math:`\\Omega`)
+
+This is **not** the derivative of the impedance. The event extraction and preprocessing algorithms of
+:mod:`biopsykit.signals.icg` require the derivative (see :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`);
+BioPsyKit does not differentiate implicitly.
+
+"""
+
+IcgDerivativeDataFrame = _IcgDerivativeDataFrame | pd.DataFrame
+""":class:`~pandas.DataFrame` containing the ICG derivative signal of `one` subject.
+
+The dataframe is expected to have the following column:
+
+* ``icg_der``: First time derivative of the thoracic impedance, usually in :math:`\\Omega/s`, in the sign convention
+  in which the C-point is the positive maximum of each heartbeat (i.e., :math:`-dZ/dt`, as exported by common ICG
+  hardware)
+
+The C-point and B-point algorithms of :mod:`biopsykit.signals.icg` and
+:class:`~biopsykit.signals.icg.preprocessing.IcgPreprocessingBandpass` require this schema. Neither the units nor the
+sign can be checked from the data; the column label is the only distinction from the raw impedance (``icg``, see
+:obj:`~biopsykit.utils.dtypes.IcgRawDataFrame`). Some algorithm parameters depend on the units (e.g., the peak
+prominence of ``CPointExtractionScipyFindPeaks`` is 1 in units of the signal, i.e., :math:`\\Omega/s`).
+If you only have the raw impedance, compute the derivative yourself (e.g., ``numpy.gradient(z, 1 / fs)`` and
+negate it for the :math:`-dZ/dt` convention) and store it in a column named ``icg_der``.
 
 """
 
@@ -1418,6 +1446,9 @@ def is_sleep_endpoint_dict(data: SleepEndpointDict, raise_exception: bool | None
 def is_icg_raw_dataframe(data: IcgRawDataFrame, raise_exception: bool | None = True) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.IcgRawDataFrame`.
 
+    A ``IcgRawDataFrame`` has the column ``icg`` (raw impedance). A dataframe with only the column ``icg_der`` is a
+    :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame` and is *not* accepted (before, both were accepted).
+
     Parameters
     ----------
     data : :class:`~pandas.DataFrame`
@@ -1439,15 +1470,66 @@ def is_icg_raw_dataframe(data: IcgRawDataFrame, raise_exception: bool | None = T
     --------
     :obj:`~biopsykit.utils.dtypes.IcgRawDataFrame`
         dataframe format
+    :func:`~biopsykit.utils.dtypes.is_icg_derivative_dataframe`
+        check for the ICG derivative
 
     """
     try:
         _assert_is_dtype(data, pd.DataFrame)
-        _assert_has_columns(data, column_sets=[["icg_der"], ["icg"]])
+        _assert_has_columns(data, column_sets=[["icg"]])
     except ValidationError as e:
         if raise_exception is True:
             raise ValidationError(
                 "The passed object does not seem to be a IcgRawDataFrame. "
+                f"The validation failed with the following error:\n\n{e!s}"
+            ) from e
+        return False
+    return True
+
+
+def is_icg_derivative_dataframe(data: IcgDerivativeDataFrame, raise_exception: bool | None = True) -> bool | None:
+    """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        data to check if it is a ``IcgDerivativeDataFrame``
+    raise_exception : bool, optional
+        whether to raise an exception or return a bool value
+
+    Returns
+    -------
+    ``True`` if ``data`` is a ``IcgDerivativeDataFrame``
+    ``False`` otherwise (if ``raise_exception`` is ``False``)
+
+    Raises
+    ------
+    ValidationError
+        if ``raise_exception`` is ``True`` and ``data`` is not a ``IcgDerivativeDataFrame``.
+        If ``data`` has the column ``icg`` (raw impedance) but not ``icg_der``, the error message says so: the raw
+        signal is never differentiated implicitly.
+
+    See Also
+    --------
+    :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`
+        dataframe format
+    :func:`~biopsykit.utils.dtypes.is_icg_raw_dataframe`
+        check for the raw ICG (impedance)
+
+    """
+    try:
+        _assert_is_dtype(data, pd.DataFrame)
+        if "icg_der" not in data.columns and "icg" in data.columns:
+            raise ValidationError(
+                "The dataframe has the column 'icg' (raw impedance), but the ICG derivative (column 'icg_der', "
+                "usually in Ohm/s, C-point as positive maximum) is required. Raw ICG is not differentiated "
+                "implicitly. Compute the derivative first and pass it in a column named 'icg_der'."
+            )
+        _assert_has_columns(data, column_sets=[["icg_der"]])
+    except ValidationError as e:
+        if raise_exception is True:
+            raise ValidationError(
+                "The passed object does not seem to be a IcgDerivativeDataFrame. "
                 f"The validation failed with the following error:\n\n{e!s}"
             ) from e
         return False
