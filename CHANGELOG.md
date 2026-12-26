@@ -638,6 +638,31 @@
   NaN from 20.0 to 23.0 s: before, the gap was bridged by one RR interval of 3289 ms, and `HRV_MeanNN`, `HRV_SDNN`,
   `HRV_RMSSD` were 702.53, 49.45, 38.65 ms; now they are 699.57, 44.09, 35.36 ms (without the gap: 699.89, 42.28,
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
+- `biopsykit.classification.model_selection`: `nested_cv_param_search` (and therefore `SklearnPipelinePermuter`)
+  evaluates the outer folds with the scikit-learn scorers on the best estimator (#62). Before, the raw metric function
+  was applied to the predicted labels with its default arguments. This changes the `test_<name>` scores of several
+  scorers without an error in earlier versions: averaged scores (e.g., `f1_macro` returned the binary `f1` for binary
+  targets), probability- or decision-based scores (e.g., `roc_auc` was computed from hard labels), and losses
+  (`neg_*` scorers had the wrong sign). Example (`make_classification(150, flip_y=0.3, weights=[0.7],
+  random_state=0)`, `LogisticRegression`, `StratifiedKFold(3, shuffle=True, random_state=1)` as outer CV,
+  `random_state=1`): `f1_macro` of the first fold changes from 0.539 to 0.688 and `roc_auc` from 0.675 to 0.820;
+  `accuracy` and `f1` are unchanged. Recompute affected results.
+
+  The CV splitters are copied and keep their configured `random_state`, unless `random_state` is passed. Before,
+  the `random_state` of the passed splitters was overwritten, with `None` if it was not specified, so shuffled splits
+  were not reproducible. `scoring` also accepts dictionaries of scorers, callables, and `None` (key `test_score`).
+  `refit=False` raises a `ValueError`, because the outer folds are evaluated with the refitted best estimator.
+- `biopsykit.protocols.cft.CftFeatureExtraction`: The baseline is computed from the baseline interval of the recording
+  (#61). Before, it was computed from the data already cut to the CFT interval, i.e., from exposure beats, so the
+  baseline and all features relative to it were wrong for `duration_baseline_sec > 0`. Example: 60 s at 100 bpm
+  followed by an exposure at 60 bpm (one beat per second, `duration_baseline_sec=60`) gave a baseline of 60 bpm and
+  no CFT onset, now 100 bpm and an onset. Baseline and CFT intervals are half-open `[start, end)` (before, both ends
+  were included), latencies and the time zero of the polynomial fit are relative to the configured CFT start instead
+  of the first beat in the interval, `cft_start_idx` is the position of the first CFT beat in the recording, and
+  `duration_recovery_sec` (before, without effect) extends the interval of the polynomial fit. Results without CFT
+  onset keep their onset columns with NaN. Unusable intervals and polynomial fits with fewer than three distinct beat
+  times raise a `FeatureComputationError`, invalid parameters a `ValueError`. The features to compute can be selected
+  with the new constructor parameter `cft_parameter`.
 
 ### New Features
 
@@ -830,6 +855,16 @@
   filtering changes described above.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
+- `biopsykit.signals.ecg`, `biopsykit.signals.icg`: Heartbeat IDs are preserved (#59).
+  `RPeakOutlierDetectionRRDiffIntervalStatistics` returns the outliers with the index of the R-peaks. Before, the index
+  was reset to `0, 1, ...`, so outliers were assigned to the wrong heartbeats for other IDs (e.g., 9 and 10 instead of
+  109 and 110 for IDs starting at 100). `BPointExtractionForouzanfar2018` uses the previous row of the heartbeat table
+  for the previous C-point instead of the ID minus one, so non-consecutive and non-integer IDs work. Duplicated
+  heartbeat IDs (both algorithms) and different IDs in `heartbeats` and `c_points` raise a `ValidationError`.
+- `biopsykit.utils.array_handling`, `biopsykit.signals.imu`: `bool_array_to_start_end_array` returns an empty integer
+  array of shape `(0, 2)` if no element is true (before, `[[0, 0]]`), and `find_static_moments` returns an empty
+  dataframe with integer columns `start` and `end` if there is no static moment (before, a spurious interval
+  `[0, -1]`) (#60).
 
 ### Changes
 
