@@ -2,21 +2,102 @@
 
 ## Unreleased
 
-### New Features
+### Breaking changes
+
+- `biopsykit.protocols.cft`: The `CFT` protocol methods (`baseline_hr`, `extract_cft_interval`, `onset`,
+  `peak_bradycardia`, `mean_bradycardia`, `poly_fit`, `compute_cft_parameter`, `cft_plot`) and `CftFeatureExtraction`
+  now use the same input format, interval convention, and code (#137). Both accept heartbeat-level data of one
+  recording (columns `r_peak_time`, `heart_rate_bpm`); the `CFT` methods additionally accept a time-indexed heart rate
+  series (`DatetimeIndex`, `TimedeltaIndex`, or a numeric index in seconds), converted by the new
+  `heart_rate_to_heartbeats` (exported from `biopsykit.protocols`; use it to pass such a series to
+  `CftFeatureExtraction`). The `CFT` methods and `CftFeatureExtraction` give identical features for the same data
+  (`onset` and `peak_brady` are called `onset_time` and `peak_brady_time` in the algorithm).
+
+  Intervals are selected by absolute time and are half-open `[start, end)` relative to the first heartbeat, as already
+  in `CftFeatureExtraction` (the same rule as the subphase splitting, #131, after #168). Before, the `CFT` methods used
+  `.loc[start:end]` and `between_time`: a heartbeat exactly at `cft_start` was part of the baseline and the CFT
+  interval, a heartbeat exactly at `cft_start + cft_duration` was part of the CFT interval, and in recordings longer
+  than 24 h the same time of day on another day was selected, too. Numeric second indices failed in
+  `compute_cft_parameter`, `onset`, `peak_bradycardia`, `poly_fit`, and `cft_plot`.
+
+  Latencies (`onset_latency`, `peak_brady_latency`) and the time zero of the polynomial fit of the `CFT` methods are
+  now relative to `cft_start` instead of the first heartbeat of the CFT interval. A recording without onset gives NaN
+  onset features instead of an `IndexError`, `peak_brady_slope` is NaN for a latency of 0, `poly_fit` raises a
+  `FeatureComputationError` for fewer than three distinct beat times, and the baseline is the mean of `heart_rate_bpm`
+  (not of the first column). `extract_cft_interval` returns the rows of the input. On `get_mist_hr_example()["MIST3"]`
+  with `CFT()` (60/120/60 s) no beat lies on a boundary: baseline (86.570 bpm), mean and peak bradycardia, and the
+  onset time are unchanged, `onset_latency` changes from 7.305 s to 7.875 s and `peak_brady_latency` from 27.433 s to
+  28.003 s (the exposure starts 0.570 s before its first beat), and the dependent slopes and polynomial coefficients
+  change slightly.
+
+  Missing times (`NaT`/`NaN` in `r_peak_time` or the time index) are no longer dropped silently or rejected, in both
+  APIs. No time is invented: a heartbeat without time lies between its nearest observed neighbours, which bounds the
+  intervals it can belong to. Features that depend on a heartbeat whose interval membership is unknown are NaN (e.g.,
+  a missing time between the baseline and exposure makes the baseline and all exposure features NaN, a missing time
+  after the last certain exposure beat makes mean, peak, and polynomial fit NaN but keeps the onset), all other
+  features and all other groups are unchanged. A missing time of the first heartbeat (the origin) makes all features
+  of that recording NaN. Before, `CftFeatureExtraction` excluded such beats from every interval without notice (e.g.,
+  a missing time inside the exposure changed the mean heart rate), and the `CFT` methods failed or selected by time of
+  day. `extract_cft_interval` and `cft_plot` raise a `ValueError` naming the affected positions. Results for data
+  without missing times are unchanged. Infinite and non-increasing observed times raise a `ValueError` in the `CFT`
+  methods. Missing heart rates keep their existing behavior (NaN values are ignored by baseline and exposure means, a
+  baseline of `[100, NaN]` is 100 bpm).
+- `biopsykit.utils.data_processing`, `biopsykit.protocols`: **Breaking** subphases are now half-open `[start, end)`
+  and `resample_sec` starts at 0 s (#131). Version 0.15.0 split subphases `(start, end]` (a sample exactly on a
+  boundary belonged to the earlier subphase, only a subphase starting at 0 included `t = 0`) and `resample_sec`
+  returned the times `1, ..., N` s. Now a subphase includes the sample at `start` and excludes the sample at `end`, so
+  a boundary sample belongs to the later subphase and `t = 0` to the first one, for datetime and numeric times, for
+  subphases given as durations and as `(start, end)` tuples, and also for the last subphase (a sample exactly at its
+  end is not part of it; set the duration of the last subphase to 0 to keep all samples until the end of the data).
+  `resample_sec` returns the times `0, ..., N-1` s (`N` is the duration rounded up, the first value of the data is at
+  0 s and nothing is extrapolated beyond the last sample), so the number of rows is unchanged and a subphase of `d`
+  seconds contains `d` samples. This applies to `split_dict_into_subphases`, `split_dataframe_into_subphases`,
+  `resample_sec`, `resample_dict_sec`, `BaseProtocol.compute_hr_results` / `compute_hr_ensemble` (with
+  `resample_sec=True`), and `compute_hrv_results` (R-peaks via `r_peak_time`). It is the rule `CftFeatureExtraction`
+  already used.
+
+  Results change where a sample lies on a boundary or is resampled. On `get_hr_subject_data_dict_example()`
+  (Vp01/Vp02, phases Preparation, Talk, Math) with `compute_hr_results` and the subphases `{"Start": 20, "Middle": 30,
+  "End": 10}` all 18 means of version 0.15.0 change (the 6 "Middle" means by at most 0.72 bpm, the others by up to
+  1.03 bpm, e.g., Vp01 Math Start 97.687 to 96.658 bpm, Vp02 Math Middle 107.517 to 108.238 bpm; mean absolute change
+  0.34 bpm). Phase means of the resampled example data change by at most 0.23 bpm. Normalized subphase results
+  (`hr_result_{Vp01,Vp02}.xlsx` via `legacy_convert_hr_data`, `normalize_to="Baseline"`, subphases 20/30/10) change by
+  up to 1.074 percentage points (Vp01 Stress Start). The shapes of `compute_hr_ensemble` are unchanged (first index
+  0 s instead of 1 s); normalized ensembles (`normalize_to="Preparation"`, `get_hr_subject_data_dict_example()`)
+  change by up to 0.142 at the same time labels, because the baseline mean moved. HRV results of the example R-peaks
+  are unchanged because no R-peak lies on a boundary. HR above baseline (`compute_hr_above_baseline`) is unchanged for
+  two reasons: the method splits per-beat data without `resample_sec`, and no beat lies on a boundary. Migration:
+  results pinned against 0.15.0 must be updated; code that indexed resampled data by `1..N` must use `0..N-1`; to
+  include a sample exactly at the end of the last subphase, use a last duration of 0.
+
+## Version 0.15.0 - December 25, 2026
+
+### Dependencies
 
 - `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
   saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
   excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
   "0" and "S0" when present.
-
 - `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
   keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
   (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
   transition. The default `"raise"` keeps the previous `ValueError`.
+- `biopsykit.utils.dtypes`: New `EcgProcessedDataFrame`, `ECG_PROCESSED_DATAFRAME_COLUMNS` and
+  `is_ecg_processed_dataframe(data, require_annotations=True, raise_exception=True)` validate the current processed
+  ECG schema (`ecg_processed_` of `RPeakExtractionNeurokit`, `RPeakOutlierCorrection` and `EcgProcessingPipeline`:
+  `ecg`, `r_peak_indicator`, `ecg_quality`, `r_peak_outlier`, `heart_rate_bpm`; all required by default, so raw ECG is
+  rejected; `require_annotations=False` requires only `ecg`, e.g., for a pipeline with a custom extractor without
+  `ecg_processed_`). The legacy `EcgResultDataFrame` /
+  `is_ecg_result_dataframe` (`ECG_Raw`, ...) and `RPeakDataFrame` / `is_r_peak_dataframe` (`R_Peak_Idx`,
+  `RR_Interval` in seconds) are unchanged and used by the deprecated `EcgProcessor`; their documentation now points
+  to the current types (`RR_Interval` s -> `rr_interval_ms` ms, see `legacy_convert_rpeak_data`) (#98).
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
 - `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
   too short for a processing step (used by ECG and ICG preprocessing, see #100, #138).
+- `biopsykit.utils.dtypes`: New `IcgDerivativeDataFrame` and `is_icg_derivative_dataframe` for the ICG derivative
+  (column `icg_der`, first time derivative of the thoracic impedance, usually in Ohm/s, with the C-point as positive
+  maximum, i.e., -dZ/dt). Units and sign cannot be checked from the data (#99).
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
@@ -39,6 +120,25 @@
   `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
   `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
   without sample labels. The default (`None`) skips the check (#111).
+- `biopsykit.signals.eeg`: New `EegBandPower` algorithm (and `DEFAULT_FREQ_BANDS`) computes (relative) band power in
+  Welch windows via `extract(data, sampling_rate_hz=...)` and returns `band_power_` (indexed by window center) and
+  `windows_` (`start`, `center`, `end` timestamps and `start_sample`, `end_sample`), derived from the actual Welch
+  settings and the sample timestamps. The timezone of the input is preserved. With default parameters, the band power
+  values are identical to `EegProcessor.relative_band_energy`, whose `eeg_result` timestamps are unchanged (evenly
+  spaced from the first to the last input timestamp, always converted to `Europe/Berlin`, so they do not match the
+  windows; e.g., 10 s at 250 Hz: 73 windows 0.124 s apart, legacy spacing 0.1388 s). `center` is the exact midpoint
+  between the first and last sample of a window (not rounded to the index resolution). NaN samples and missing
+  timestamps (`NaT`) give NaN power and `NaT` coordinates only for the windows that contain them. Gaps inside a window
+  and a `sampling_rate_hz` that differs from the index spacing are not detected (the caller is responsible for the
+  sampling rate). Without `mne`, `extract` raises an `ImportError` (`biopsykit[mne]` extra) (#119).
+- `biopsykit`: NumPy 2 is required (`numpy>=2,<3`; 0.14.0 required `numpy>=1.26,<2`). Matplotlib must be
+  `>=3.9,<4` (0.14.0: `<3.9`), which makes BioPsyKit compatible with packages that need matplotlib 3.9 or newer.
+- `biopsykit`: NeuroKit2 `>=0.2.13,<0.3`, pandas `>=2.2.2,<3`, SciPy `>=1.13,<2`, scikit-learn `>=1.5,<2`, and the
+  optional `mne` extra `>=1.10.0,<2`.
+- `biopsykit`: Python `>=3.10,<4.0` (tested with 3.10 to 3.13).
+- `biopsykit`: `ts2vg` is no longer installed; install it separately for NeuroKit's visibility-graph detectors.
+  Further new or raised minimum versions: see Changes.
+- This release contains many breaking changes, please read the section "Breaking changes" before upgrading.
 
 ### Breaking changes
 
@@ -65,6 +165,18 @@
   where the edge fit previously raised an error. Butterworth and elliptic filters still propagate NaN to the
   whole output. Filling missing samples for `savgol` can change the dtype inferred by SciPy for sparse input.
   Integer filtering is corrected as described under Bugfixes.
+- `biopsykit.signals.icg`, `biopsykit.utils.dtypes`: Raw ICG (impedance, column `icg`) and the ICG derivative (column
+  `icg_der`) are now distinct schemas (#99). `IcgPreprocessingBandpass.clean`, `CPointExtractionScipyFindPeaks` and all
+  B-point algorithms (including the Lozano et al. (2007) regressions, which do not read the signal values) require the
+  column `icg_der` and raise a `ValidationError` (a `ValueError`) for a DataFrame with only `icg`. Before, the check
+  accepted both and the single column was silently renamed to `icg_der`, so the same values gave identical C-/B-points
+  and a filtered output labeled `icg_der` whether they were labeled raw or derivative (a synthetic impedance in Ohm, the
+  integral of the `tests/test_data/pep` derivative, gave no C-point in any of the 15 heartbeats). Results for `icg_der`
+  input are unchanged. There is no implicit differentiation: compute the derivative yourself (e.g.,
+  `-np.gradient(z, 1 / fs)` for the usual -dZ/dt sign, so that the C-point is the positive maximum) and pass it as
+  `icg_der`. `is_icg_raw_dataframe` now accepts only `icg`; use `is_icg_derivative_dataframe` for `icg_der`. The cleaned
+  output of `IcgPreprocessingBandpass` is still labeled `icg_der`. The units are not checked (the peak prominence of
+  `CPointExtractionScipyFindPeaks` is 1 in signal units, i.e., Ohm/s).
 - `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
   `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows
   Forouzanfar et al. (2018): a B-point is an outlier if its *absolute* deviation from the median exceeds 3 times the
@@ -94,6 +206,15 @@
   name raises instead of silently giving fewer datastreams, a substring loads all matching channels under their
   channel names, an empty `datastreams` list raises `ValueError` (pass `None` to load all), and non-string entries
   raise `ValueError`. Values of loaded channels are unchanged.
+- `biopsykit.io.psg`: `PSGDataset.load_ground_truth(path)` loads the workbook given in `path` (str or Path), as
+  documented (#108). Before, `path` was treated as a file inside the `edf` folder of a project layout: a str raised
+  `AttributeError: 'str' object has no attribute 'parents'`, and a Path loaded `<path>/../../labels/PSG_analyse.xlsx`
+  instead of the selected file (silently another recording's labels if that file existed, otherwise a warning and an
+  empty DataFrame). Sheet `Schlafprofil`, `header=7`, and the first column as index are unchanged. A missing file now
+  raises `FileNotFoundError` instead of warning and returning an empty DataFrame, an existing directory raises
+  `IsADirectoryError`, and an existing `.edf` file raises a `ValueError` that points to the legacy loader. To keep the
+  old behavior, use the new `PSGDataset.load_ground_truth_legacy(edf_path)` (same discovery, warning, and empty
+  result) or `PSGDataset.legacy_ground_truth_path(edf_path)` to get the workbook path.
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
@@ -224,6 +345,14 @@
   The German Worry subscale now includes item 23, which changes its calculated scores.
 - `biopsykit.signals.imu.static_moment_detection.find_static_moments`: Interval ends are now exclusive, matching slices
   `[start:end]`. Convert saved outputs from earlier versions by adding one to their `end` column.
+- `biopsykit.utils.array_handling`: `sliding_window_view` and `sliding_window` return `(n_windows, window_length, 1)`
+  instead of `(n_windows, window_length)` for a 2-D input with a single column (the column axis is no longer
+  squeezed). Use `data[:, 0]` of the 1-D input or `result[..., 0]` if the old shape is needed. `sliding_windows_imu`
+  returns an integer instead of a floating point index for integer index labels (#101).
+- `biopsykit.signals.imu.RestPeriods`, `biopsykit.signals.imu.WearDetection`: `predict` raises a `ValueError` for a
+  `Series` or an array that is not 2-D with three columns, and `RestPeriods.predict` for a DataFrame without
+  the columns `acc_x`, `acc_y`, `acc_z` (before, a `KeyError`). A `Series` was accepted by `WearDetection` before
+  and treated as a single axis (#101).
 - `HeartbeatSegmentationNeurokit`: Fixed-length heartbeat ends are now exclusive, and padded, incomplete segments
   are discarded. Convert saved fixed-length outputs by adding one to `end_sample` and removing intervals outside
   the recording. Existing variable-length heartbeat ends and boolean-mask interval outputs are already exclusive;
@@ -406,7 +535,61 @@
   `HRV_RMSSD` were 702.53, 49.45, 38.65 ms; now they are 699.57, 44.09, 35.36 ms (without the gap: 699.89, 42.28,
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
+### New Features
+
+- `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
+  saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
+  excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
+  "0" and "S0" when present.
+
+- `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
+  keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
+  (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
+  transition. The default `"raise"` keeps the previous `ValueError`.
+- `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
+  that receive too few R-peaks.
+- `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
+  too short for a processing step (used by ECG and ICG preprocessing, see #100, #138).
+- `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
+  dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
+  `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
+- `biopsykit.saliva`: `auc` and `slope` accept a keyword-only `order` parameter (similar to seaborn's `order`) that
+  defines the order of the saliva samples (#114): a list of sample labels (e.g., `order=["pre", "post", "followup"]`),
+  or the name of a column or index level of `data` whose values define the order (e.g., `order="time"`). List or array
+  sample times and `slope(sample_idx=...)` follow this order, and sample times must increase in it. Use it for sample
+  labels whose sorted order is not the order of collection (e.g., `pre`/`post`/`followup` or pseudonyms). `order`
+  must contain every sample label of `data` and give the same order for every participant, otherwise a `ValueError` is
+  raised. `order=None` (default) keeps the default sample order.
+- `biopsykit.classification`: `SklearnPipelinePermuter.fit` and `fit_and_save_intermediate` accept a DataFrame `X`
+  (and a Series or single-column DataFrame `y` with the identical index). The index labels of `X` (must be unique), its
+  column names, and the number of samples are stored with the results of each pipeline combination
+  (`param_searches`, also in pickles); the values are fitted as NumPy arrays, so results are unchanged.
+  `predictions_as_df` and `predict_proba_from_estimator` match the rows of `data` to the fitted samples by these labels
+  (any row order, additional samples are ignored, the output follows the row order of `data`) and the columns to the
+  fitted features by name. Missing fitted labels, duplicated labels, a different number of index levels, or different
+  feature columns raise a `ValueError` (#111).
+- `biopsykit.classification`: `predictions_as_df` has a new optional parameter `label_col` (index level or column of
+  `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
+  `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
+  without sample labels. The default (`None`) skips the check (#111).
+
 ### Bugfixes
+- `biopsykit.questionnaires`, `biopsykit.metadata`: The item range validation (e.g., in `pss`, `invert`, `bmi`) only
+  checks observed values. A table, a subscale, or a participant without any observed item no longer raises
+  `ValueRangeError` (before, an entirely missing table raised it and emitted two "All-NaN axis" `RuntimeWarning`s
+  while a missing participant row passed); the scores of these entries are NaN, all other results are unchanged
+  (#106). Observed items must be finite (`inf`/`-inf` raise `ValueRangeError` with a dedicated message) and within the
+  score range, where the bounds (e.g., `0`) are valid. Nullable data (`Int64`, `Float64`, `pd.NA`, `None`) is handled
+  like NaN (before, `pd.NA` in object columns raised `TypeError`). `decimal.Decimal` items are still supported and
+  compared exactly with the bounds. Strings (including numeric strings such as `"1"`, which are never converted) and
+  complex numbers (before, the imaginary part was silently ignored for complex dtypes) raise `ValueRangeError`, or
+  return `False` for `raise_exception=False` (before, a `TypeError` for strings and objects). An empty table is valid
+  (before, a `ValueError` from NumPy). Shape checks (e.g., the number of columns) are unchanged. Scoring rules for
+  partially missing items are unchanged.
+- `biopsykit.signals.ecg`: The actions of the statistical RR outlier detectors return `self` again, so calls can be
+  chained as for all other tpcp algorithms (#57).
+- `biopsykit.signals.ecg`: `HrvExtraction` no longer overwrites its parameter `hrv_types`, and `hrv_extraction_algo`
+  stays unchanged after `extract` (#58).
 - `biopsykit.stats.multicoll`: `remove_multicollinearity_correlation` now removes features with an absolute
   correlation of exactly 1 (e.g., duplicated or rescaled columns). Before, these were kept.
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
@@ -422,6 +605,27 @@
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
+- `biopsykit.signals.pep`, `biopsykit.signals.icg` (#97): `PepExtraction.extract` accepts the minimal
+  heartbeat, Q-peak and B-point tables (columns `start_sample`, `end_sample`, `r_peak_sample`, `q_peak_sample`,
+  `b_point_sample`) that the validators in `biopsykit.utils.dtypes` accept. Before, it raised `KeyError: 'start_time'`
+  (and for `rr_interval_sample` and `nan_reason`). Optional columns are used if present: without `rr_interval_sample`
+  the result columns `rr_interval_sample`, `rr_interval_ms` and `heart_rate_bpm` are missing values (not
+  reconstructed), `start_time` is passed through as `heartbeat_start_time` only if present, and a missing `nan_reason`
+  gives no reason. The three tables are matched by `heartbeat_id` and the result follows the order of `heartbeats`.
+  Duplicated, missing, or additional heartbeat IDs raise a `ValidationError` (before: missing IDs gave silent NaN PEP
+  values, additional IDs were dropped silently, duplicates failed with a pandas error). This also applies to a subset
+  of heartbeats (e.g., one phase) combined with the full Q-peak and B-point tables, which used to return the results of
+  the subset: pass `q.loc[heartbeats.index]` and `b.loc[heartbeats.index]` instead. Empty `heartbeats` with non-empty
+  event tables used to return an empty result and now raise as well. Missing (NaN/NA) heartbeat IDs are rejected, and
+  the error message names differing ID dtypes (e.g., `"0"` versus `0`). The same check applies to the C-points of all
+  B-point extractors (`BPointExtraction*`, including `BPointExtractionAbelStuehler2026.extract_training_features`) and
+  of `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018`. Before, C-points were matched by
+  label: duplicated or missing IDs raised a pandas error or `KeyError`, additional IDs were ignored silently, and
+  `BPointExtractionLozano2007LinearRegression` and `BPointExtractionLozano2007QuadraticRegression` with
+  `moving_average_window > 1` selected the C-point windows by label slices, so C-points in a different row order gave
+  different B-points (with `moving_average_window=3`, all B-points were NaN for reversed C-points of the PEP test
+  recording). All three outlier correctors accept B-points without `nan_reason`. PEP values for valid,
+  consistently labeled inputs are unchanged.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
@@ -429,6 +633,42 @@
 - `biopsykit.utils.array_handling.accumulate_array`: no longer appends an all-zero window when the input length is a
   multiple of the window size. Before, 10 samples accumulated from 10 Hz to 2 Hz gave 3 values instead of 2. Empty
   input now raises a `ValueError` instead of returning a single 0.
+- `biopsykit.signals.imu`, `biopsykit.utils.array_handling`: `find_static_moments`, `sliding_windows_imu`, `RestPeriods.predict`,
+  and `WearDetection.predict` accept `numpy.ndarray` input as documented (#101). Arrays have the shape
+  `(n_samples, 3)` (`find_static_moments`: 2 or 3 columns; `sliding_windows_imu`: any number of columns, a 1-D array or
+  `Series` has one axis) with columns in the order x, y, z; `RestPeriods` and `WearDetection` treat them like a
+  DataFrame with the columns `acc_x`, `acc_y`, `acc_z` and a `RangeIndex`, so the sample position is the time. Other
+  shapes and a `Series` raise a `ValueError`. `sliding_window_view` (and `sliding_window`) no longer squeeze the result:
+  the shape is always `(n_windows, window_length)` or `(n_windows, window_length, n_columns)`, also for one window
+  (before, `(window_length,)`, which made `find_static_moments`, `sliding_windows_imu`, `WearDetection.predict`, and
+  `find_first_static_window_multi_sensor` fail with an `AxisError`, `IndexError`, or `ValueError` for recordings of
+  exactly one window) and for no window (empty input, or input shorter than the window without padding; before, an
+  error): an empty `(0, window_length[, n_columns])` array. `find_static_moments` returns
+  an empty interval table for these inputs, `find_first_static_window_multi_sensor` raises its documented
+  `ValueError("No static window was found")`, and `sliding_windows_imu` and `WearDetection.predict` return empty
+  tables. Results for recordings with several windows are unchanged.
+- `biopsykit.signals.imu`: `sliding_windows_imu` and `RestPeriods.predict` keep the type of the index of the input.
+  Windows of `sliding_windows_imu` are labelled by the index entry of their first sample. Before, the labels were
+  converted to floating point numbers: integer labels became floats (`0.0, 10.0, ...`) and `DatetimeIndex` labels
+  (naive and timezone-aware) were rounded to about 100 ns (e.g., `08:00:00.123000064` instead of `08:00:00.123`).
+  `RestPeriods.predict` raised an `OutOfBoundsDatetime` error for every nanosecond-resolution `DatetimeIndex` (the
+  default of `pd.date_range`); it now returns timestamps for naive and timezone-aware recordings. Indexes with
+  microsecond resolution (such as the one of `get_sleep_imu_example`) worked before and are unchanged.
+- `biopsykit.signals.imu.RestPeriods`: `predict` returns an empty dataframe with the columns `start`, `end`,
+  `total_duration` (no row; datetime or integer `start`/`end` as for a result) if no rest period can be determined:
+  the recording is too short for a 5 minute angle estimate (e.g., `np.ones((100, 3))`; before, an `IndexError`), the
+  angle is undefined, or no window is classified as rest (e.g., a constant signal; before, a `ValueError`). Successful
+  results are unchanged. `predict_pipeline_acceleration` returns `{}` in this case (before, an `IndexError`).
+  For an index that is not a `DatetimeIndex`, `start` and `end` are minutes since the first sample computed from the
+  sample positions. Before, they were computed from the index labels, which gave the same values only for a
+  `RangeIndex` starting at 0 without gaps; for data cut to a wear block (`iloc` slice that keeps its labels) they
+  were offset by the start of the block, so the bed interval of `predict_pipeline_acceleration` for a `RangeIndex`
+  (an `AttributeError` before, see `WearDetection`) would have been wrong.
+- `biopsykit.signals.imu.WearDetection`: `predict` works for non-datetime indexes (before, an `AttributeError`
+  for recordings of more than one window). `start` and `end` are zero-based sample positions as half-open interval
+  `[start, end)` (slice with `data.iloc[start:end]`; the last, incomplete window ends at `len(data)`), consistent
+  with the other interval tables (#63). For datetime indexes the output is unchanged: timestamps of the first and the
+  last sample of the window (`end` inclusive).
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: Splitting into subphases (`split_dict_into_subphases`,
   `get_subphase_durations`, `BaseProtocol.compute_hr_results`, HR/HRV above baseline, `hr_ensemble_plot` subphase
@@ -456,6 +696,19 @@
   `load_logs_all_subjects`, `load_log_one_subject`, `load_withings_sleep_analyzer_raw_folder`) and
   `biopsykit.utils.file_handling.get_subject_dirs` now ignore macOS AppleDouble files (names starting with `._`)
   instead of failing or trying to parse them.
+- `biopsykit.plotting.lineplot`: Raw (not preaggregated) `y` values of object dtype holding finite `Decimal` values
+  and categorical columns with real, non-boolean numeric categories are aggregated to mean and standard error by their
+  numeric value (as float64), identical to float input. Before, they raised a `TypeError` (`unsupported operand
+  type(s) for -: 'float' and 'decimal.Decimal'` or `category dtype does not support aggregation 'mean'`), although
+  the same values already worked as preaggregated `mean` and `se` columns. Categories are never aggregated by their
+  codes. `Decimal("NaN")`, `None`, and `pd.NA` count as missing and propagate as NaN. Non-numeric values (e.g.,
+  strings, also numeric strings), complex values, and boolean or non-numeric categories raise a `TypeError`, and
+  infinite or float-overflowing `Decimal` values and integers a `ValueError`, naming the column, before a figure is
+  created. The input data is not modified. Raw object columns of Python numbers are now converted to float64 before
+  aggregation, so they give bit-identical results to float64 input; this can change the last digits (e.g., for 1000
+  values of `default_rng(0).normal(size=1000) * 1e3` in 5 phases of 200 values the mean of the first phase changes
+  from 15.263139659940608 to 15.263139659940594, largest difference of mean and error bars 5.7e-14). Float, integer,
+  nullable, and preaggregated input is otherwise unchanged.
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
   default string and categorical ordering. Raise a descriptive `ValueError` for missing x or hue values before
@@ -466,6 +719,22 @@
   levels that collapse at that precision before creating a figure. Ignore unused categorical hue levels during grouping
   and reject explicit unobserved hue levels and temporal measurement dtypes (including temporal categorical data)
   with descriptive errors. Copy caller-provided statistics configuration before using it in boxplots.
+- `biopsykit.plotting`: `feature_boxplot` and `multi_feature_boxplot` validate all features, axes, box pairs and
+  p-values before creating a figure or drawing on supplied axes, so an invalid setting (also of a later feature)
+  leaves existing axes untouched and no new figure behind (#115). `multi_feature_boxplot` raises a `ValueError` if
+  the number of `axs` differs from the number of features (previously, surplus features or axes were silently
+  dropped), if `axs` contains an axes twice, axes of different figures or of a subfigure, if `features` is empty, if a
+  dict `order` lacks a feature, or if a feature has no non-missing `y` values (previously a seaborn error after
+  earlier features were drawn). Box pairs that name unavailable categories, p-values that do not match the box pairs
+  (also p-values without box pairs), or are not numbers between 0 and 1 (previously accepted, e.g. `1.5`) raise a
+  `ValueError`. Annotated box pairs now require defined p-values: NaN or `None` p-values raise a `ValueError` naming
+  the pairs (previously, NaN drew no bracket). `test` or `perform_stat_test=True` together with box pairs raises a
+  `ValueError`: tests were never computed inside the plot (without p-values this already failed, with p-values
+  `test` was ignored); pass the p-values, e.g., from `StatsPipeline.sig_brackets`.
+- `biopsykit.plotting`: `multi_feature_boxplot` matches the keys of the `pairs`/`pvalues` dicts to features by exact
+  name instead of substring matching and aligns pairs and p-values by the same key. Previously, feature `"hr"` also
+  took the brackets of `"hrv"` and the p-values depended on the insertion order of the dicts (#115). Tuple keys still
+  refer to all features they contain, keys of unplotted features are ignored.
 - `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
   raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
   traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
@@ -481,12 +750,40 @@
   integer regression targets) is removed. If the param grid swaps the final step so that the best estimators of the
   outer folds are a mix of classifiers and regressors, a `ValueError` is raised instead of returning fewer
   confusion matrices than folds. Classification results are unchanged.
+- `biopsykit.classification`: `compute_additional_metrics` and
+  `SklearnPipelinePermuter.compute_additional_metrics` (and thus `SklearnPipelinePermuter.metric_summary(
+  additional_metrics=...)`) now share one metric lookup and one fold aggregation (#112). Supported are scalar
+  scikit-learn metrics of the form `func(y_true, y_pred)` that are computed from the true and the hard predicted labels
+  of each fold (e.g., `"accuracy"`, `"f1"`, `"matthews_corrcoef"`). A metric is the name of a function in
+  `sklearn.metrics` or that name without the suffix `_score`; an unknown name or a non-function member of
+  `sklearn.metrics` (e.g., `cluster`) raises a `ValueError`. Non-scalar functions (e.g., `confusion_matrix`,
+  `roc_curve`) are not supported and fail with the error of the called function (`TypeError` or `ValueError`).
+  Probabilities or decision scores are not available, so metrics that expect them (e.g., `roc_auc_score`, `log_loss`,
+  `brier_score_loss`) are computed from hard labels and do not measure the quality of predicted probabilities; calls
+  that worked before keep working with the same values. The existing output column names are kept: the function returns
+  `mean_test_<sklearn name>`/`std_test_<sklearn name>` (e.g., `mean_test_accuracy_score`), the permuter method strips a
+  trailing `_score` (e.g., `mean_test_accuracy`). Names without an `_score` equivalent (e.g., `matthews_corrcoef`),
+  which the permuter method rejected before, now work there and are named like in the function. Values,
+  `pos_label`/`zero_division` handling, fold order and the mean/std over folds are unchanged (a fold with an undefined
+  score is still skipped by the mean/std, and a column that collides with an existing scoring column still fails on
+  join). Both entry points no longer fail with `unknown is not supported` when all outer folds have the same size
+  (`metric_summary` stores the fold labels as an object array whose numeric folds scikit-learn cannot classify); object
+  folds that hold only numbers are converted to a numeric array, string and mixed labels and the stored summary are
+  not changed. If this conversion, or the comparison of a converted fold with a list, tuple or array of the other
+  labels, would go through `float64` and merge integer labels above `2**53`, a `ValueError` is raised instead of a
+  changed score. The function no longer emits a pandas `FutureWarning` from `DataFrame.stack`.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
   `handle_missing_events="warn"`/`"ignore"`. The `"warn"` policy emits a warning;
   `"raise"` raises `EcgProcessingError` with the original cause. Previous results are cleared before each call.
   Downstream components raise `InsufficientRPeaksError` for such empty results.
+- `biopsykit.signals`, `biopsykit.signals.ecg`: The public namespaces now export all their subpackages (#104).
+  `biopsykit.signals` lists `pep` in `__all__` and imports it, so `signals.pep` and `from biopsykit.signals import *`
+  work without an explicit `import biopsykit.signals.pep`. `biopsykit.signals.ecg` lists `aggregation` and
+  `outlier_correction` in `__all__` and imports both (before, `ecg.aggregation` raised `AttributeError` unless imported
+  explicitly, and `ecg.outlier_correction` only worked as a side effect of other imports). Explicit dotted imports behave
+  as before. Optional backends (e.g., `mne`) are still not imported at package import.
 - `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
   list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
   "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
@@ -557,6 +854,12 @@
   filtering changes described above.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
+- `biopsykit.signals.imu.wear_detection`, `biopsykit.sleep.sleep_processing_pipeline`:
+  `WearDetection.get_major_wear_block` returns `None` instead of raising `ValueError: attempt to get argmax of an empty
+  sequence` if the wear detection result is empty or contains no wear block (e.g., all non-wear data, #102).
+  `WearDetection.cut_to_wear_block(data, None)` returns empty data, and `predict_pipeline_acceleration` returns an empty
+  dict for such input (as for other inputs without a usable result) instead of raising. Results for data with at least
+  one wear block are unchanged; code that calls `get_major_wear_block` itself must check for `None`.
 
 ### Changes
 
