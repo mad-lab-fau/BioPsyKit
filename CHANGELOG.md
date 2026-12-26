@@ -22,11 +22,15 @@
   (Vp01/Vp02, phases Preparation, Talk, Math) with `compute_hr_results` and the subphases `{"Start": 20, "Middle": 30,
   "End": 10}` all 18 means of version 0.15.0 change (the 6 "Middle" means by at most 0.72 bpm, the others by up to
   1.03 bpm, e.g., Vp01 Math Start 97.687 to 96.658 bpm, Vp02 Math Middle 107.517 to 108.238 bpm; mean absolute change
-  0.34 bpm). Phase means of the resampled example data change by at most 0.23 bpm, the shapes of `compute_hr_ensemble`
-  are unchanged (first index 0 s instead of 1 s). HRV results of the example R-peaks and `compute_hr_above_baseline`
-  are unchanged because no R-peak lies on a boundary. Migration: results pinned against 0.15.0 must be updated; code
-  that indexed resampled data by `1..N` must use `0..N-1`; to include a sample exactly at the end of the last
-  subphase, use a last duration of 0.
+  0.34 bpm). Phase means of the resampled example data change by at most 0.23 bpm. Normalized subphase results
+  (`hr_result_{Vp01,Vp02}.xlsx` via `legacy_convert_hr_data`, `normalize_to="Baseline"`, subphases 20/30/10) change by
+  up to 1.074 percentage points (Vp01 Stress Start). The shapes of `compute_hr_ensemble` are unchanged (first index
+  0 s instead of 1 s); normalized ensembles (`normalize_to="Preparation"`, `get_hr_subject_data_dict_example()`)
+  change by up to 0.142 at the same time labels, because the baseline mean moved. HRV results of the example R-peaks
+  are unchanged because no R-peak lies on a boundary. HR above baseline (`compute_hr_above_baseline`) is unchanged for
+  two reasons: the method splits per-beat data without `resample_sec`, and no beat lies on a boundary. Migration:
+  results pinned against 0.15.0 must be updated; code that indexed resampled data by `1..N` must use `0..N-1`; to
+  include a sample exactly at the end of the last subphase, use a last duration of 0.
 
 ## Version 0.15.0 - December 25, 2026
 
