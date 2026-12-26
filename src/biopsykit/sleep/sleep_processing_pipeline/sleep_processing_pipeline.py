@@ -104,6 +104,9 @@ def predict_pipeline_acceleration(
 
     df_sw = sw.predict(df_ac)
     df_rp = rp.predict(data)
+    if df_rp.empty:
+        # no rest period can be determined
+        return {}
     bed_interval = [df_rp["start"].iloc[0], df_rp["end"].iloc[0]]
     if isinstance(df_sw.index, pd.DatetimeIndex):
         bed_interval = [
