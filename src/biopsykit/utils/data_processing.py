@@ -677,8 +677,7 @@ def split_dataframe_into_subphases(
 
     result = {}
     windows = _subphase_windows(subphases)
-    is_tuple = len(subphases) > 0 and np.ndim(next(iter(subphases.values()))) > 0
-    for i, (name, (start, end)) in enumerate(zip(names, windows, strict=True)):
+    for name, (start, end) in zip(names, windows, strict=True):
         # one rule for all time types and notations: [start, end). Only an open-ended last subphase (duration 0) lasts
         # until the last valid time (inclusive, no float round-trip)
         in_window = times >= to_time(start)
