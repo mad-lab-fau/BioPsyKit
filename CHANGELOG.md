@@ -61,6 +61,11 @@
   Further new or raised minimum versions: see Changes.
 - This release contains many breaking changes, please read the section "Breaking changes" before upgrading.
 
+### New Features
+
+- `biopsykit.questionnaires.utils.zero_pad_columns`: Add a `subset` argument to pad item numbers in selected
+  columns. The selected columns determine the padding width.
+
 ### Breaking changes
 
 - `biopsykit.saliva`: Initial value, maximum increase, standard features (argmax) and mean/SE now use
