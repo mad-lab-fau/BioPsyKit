@@ -16,7 +16,7 @@ from biopsykit.sleep.sleep_wake_detection.sleep_wake_detection import SleepWakeD
 from biopsykit.utils._types_internal import arr_t
 
 
-def predict_pipeline_acceleration(
+def predict_pipeline_acceleration(  # noqa: PLR0911
     data: arr_t, sampling_rate: float, convert_to_g: bool | None = True, **kwargs
 ) -> dict[str, Any]:
     """Apply sleep processing pipeline on raw acceleration data.
