@@ -127,6 +127,8 @@
 
 ### Bugfixes
 
+- `biopsykit.saliva`: Accept non-string sequences of analyte names, and validate that patterns for multiple analytes are supplied one per analyte instead of silently dropping unmatched entries.
+
 - `biopsykit.questionnaires`, `biopsykit.metadata`: The item range validation (e.g., in `pss`, `invert`, `bmi`) only
   checks observed values. A table, a subscale, or a participant without any observed item no longer raises
   `ValueRangeError` (before, an entirely missing table raised it and emitted two "All-NaN axis" `RuntimeWarning`s
