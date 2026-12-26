@@ -1,6 +1,8 @@
 """Module containing several advanced plotting functions."""
 
-from collections.abc import Sequence
+import numbers
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from copy import deepcopy
 from typing import Any
 
@@ -8,6 +10,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure, SubFigure
 from statannotations.Annotator import Annotator
 
 from biopsykit.utils.functions import se
@@ -317,9 +321,9 @@ def feature_boxplot(
 
 
     Statistical annotations are plotted using ``statannot`` (https://github.com/webermarcolivier/statannot).
-    This library can either use existing statistical results or perform statistical tests internally.
-    To plot significance brackets a list of box pairs where annotations should be added are required.
-    The p values can be provided as well, or, alternatively, be computed by ``statannot``.
+    The plot uses existing statistical results: statistical tests are not computed inside the plot.
+    To plot significance brackets a list of box pairs where annotations should be added and the p values of these
+    box pairs are required.
     If :class:`~biopsykit.stats.StatsPipeline` was used for statistical analysis the list of box pairs and p values
     can be generated using :func:`~biopsykit.stats.StatsPipeline.sig_brackets` and passed in the ``stats_kws``
     parameter. Otherwise, see the ``statannot`` documentation  for a tutorial on how to specify significance brackets.
@@ -345,19 +349,15 @@ def feature_boxplot(
     stats_kwargs : dict, optional
         dictionary with arguments for significance brackets.
 
-        If annotations should be added, the following parameter is required:
+        If annotations should be added, the following parameters are required:
 
         * ``box_pairs``: list of box pairs that should be annotated
+        * ``pvalues``: list of p values corresponding to ``box_pairs``. Each p value must be defined (a number
+          between 0 and 1); NaN or ``None`` raises a ``ValueError`` because a hidden bracket could not be told apart
+          from a non-significant result.
 
-        If already existing box pairs and p values should be used the following parameter is additionally required:
-
-        * ``pvalues``: list of p values corresponding to ``box_pairs``
-
-        If statistical tests should be computed by ``statsannot``, the following parameters are required:
-
-        * ``test``: type of statistical test to be computed
-        * ``comparisons_correction`` (optional): Whether (and which) type of multi-comparison correction should be
-          applied. ``None`` to not apply any multi-comparison (default).
+        Computing statistical tests inside the plot is not supported: passing ``test`` (or
+        ``perform_stat_test=True``) together with ``box_pairs`` raises a ``ValueError``.
 
         The following parameters are optional:
 
@@ -377,7 +377,15 @@ def feature_boxplot(
     fig : :class:`~matplotlib.figure.Figure`
         figure object
     ax : :class:`~matplotlib.axes.Axes`
-        axes object
+        axes object. A pre-existing axes passed via ``ax`` is returned by identity.
+
+    Raises
+    ------
+    ValueError
+        if the box pairs (e.g., unavailable categories) or p-values (missing, not matching the box pairs, or not
+        between 0 and 1) in ``stats_kwargs`` are invalid, if a statistical test is requested, or if there are no
+        non-missing values to plot. All settings are validated before a figure is created or a pre-existing axes is
+        modified.
 
 
     See Also
@@ -388,9 +396,6 @@ def feature_boxplot(
         class to create statistical analysis pipelines
 
     """
-    fig, ax = _plot_get_fig_ax(**kwargs)
-    kwargs.update({"ax": ax})
-
     stats_kwargs = deepcopy(stats_kwargs) if stats_kwargs is not None else {}
 
     ylabel = kwargs.pop("ylabel", None)
@@ -404,28 +409,26 @@ def feature_boxplot(
     kwargs.setdefault("saturation", 1.0)
     rect = kwargs.pop("rect", (0, 0, 0.825, 1.0) if legend_orientation == "vertical" else (0, 0, 1, 0.925))
 
-    stats_kwargs = _feature_boxplot_sanitize_stats_kwargs(stats_kwargs)
-
+    # validate everything that can fail before a figure is created or an existing axes is modified
+    stats_kwargs = _feature_boxplot_validate_stats_kwargs(data, x, y, order, hue, hue_order, stats_kwargs)
     box_pairs = stats_kwargs.get("pairs", {})
-    if len(box_pairs) == 0:
-        stats_kwargs = {}
 
     palette = _sanitize_palette(data, kwargs.pop("palette", None), hue)
     if palette is not None:
         kwargs["palette"] = palette
-    sns.boxplot(data=data.reset_index(), x=x, y=y, order=order, hue=hue, hue_order=hue_order, **kwargs)
 
-    for patch in ax.patches:
-        r, g, b, _ = patch.get_facecolor()
-        patch.set_facecolor((r, g, b, alpha))
+    fig_given = kwargs.get("ax") is not None
+    fig, ax = _plot_get_fig_ax(**kwargs)
+    kwargs.update({"ax": ax})
+    with _close_new_figure_on_error(fig, given=fig_given):
+        sns.boxplot(data=data.reset_index(), x=x, y=y, order=order, hue=hue, hue_order=hue_order, **kwargs)
 
-    if len(box_pairs) > 0:
-        annotator = Annotator(
-            data=data.reset_index(), ax=ax, x=x, y=y, order=order, hue=hue, hue_order=hue_order, **stats_kwargs
-        )
-        annotator.configure(hide_non_significant=True, pvalue_thresholds=stats_kwargs.get("pvalue_thresholds"))
-        annotator.set_pvalues(stats_kwargs.get("pvalues"))
-        annotator.annotate()
+        for patch in ax.patches:
+            r, g, b, _ = patch.get_facecolor()
+            patch.set_facecolor((r, g, b, alpha))
+
+        if len(box_pairs) > 0:
+            _boxplot_annotate(ax, data.reset_index(), x, y, order, hue, hue_order, stats_kwargs)
 
     if ylabel is not None:
         ax.set_ylabel(ylabel)
@@ -456,17 +459,31 @@ def feature_boxplot(
 
 
 def _feature_boxplot_sanitize_stats_kwargs(stats_kwargs: dict[str, Any]) -> dict[str, Any]:
-    boxplot_pvals = stats_kwargs.get("pvalues", {})
-    if len(stats_kwargs) > 0:
-        stats_kwargs["comparisons_correction"] = stats_kwargs.get("comparisons_correction")
-        stats_kwargs["test"] = stats_kwargs.get("test")
-
-    if len(boxplot_pvals) > 0:
-        stats_kwargs["perform_stat_test"] = False
-
     pairs = stats_kwargs.get("pairs", stats_kwargs.get("box_pairs"))
     stats_kwargs["pairs"] = pairs if pairs is not None else {}
     stats_kwargs.setdefault("pvalue_thresholds", _PVALUE_THRESHOLDS)
+    return stats_kwargs
+
+
+def _feature_boxplot_validate_stats_kwargs(
+    data: pd.DataFrame,
+    x: str | None,
+    y: str | None,
+    order: Sequence[str] | None,
+    hue: str | None,
+    hue_order: Sequence[str] | None,
+    stats_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    stats_kwargs = _feature_boxplot_sanitize_stats_kwargs(stats_kwargs)
+    box_pairs = stats_kwargs["pairs"]
+    _boxplot_validate_stats(box_pairs, stats_kwargs, "stats_kwargs")
+    if len(box_pairs) == 0:
+        stats_kwargs = {}
+    else:
+        stats_kwargs["perform_stat_test"] = False
+        stats_kwargs["comparisons_correction"] = stats_kwargs.get("comparisons_correction")
+        stats_kwargs["test"] = None
+    _boxplot_dry_run(data.reset_index(), x, y, order, hue, hue_order, stats_kwargs)
     return stats_kwargs
 
 
@@ -519,7 +536,10 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
         nested dictionary with arguments for significance brackets. The behavior and expected parameters are similar
         to the ``stats_kwargs`` parameter in :func:`~biopsykit.plotting.feature_boxplot`. However, the ``box_pairs``
         and ``pvalues`` arguments are expected not to be lists, but dictionaries with keys corresponding to the list
-        entries (or the dict keys) in ``features`` and box pair / p-value lists are the dict values.
+        entries (or the dict keys) in ``features`` and box pair / p-value lists are the dict values. A string key
+        refers to exactly the feature with that name (no substring matching) and box pairs and p values are aligned
+        by the same key. A tuple (or other non-string) key refers to all features it contains. Keys of features that
+        are not plotted are ignored.
     **kwargs
         additional arguments that are passed down to :func:`~seaborn.boxplot`. For example:
 
@@ -529,8 +549,8 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
           (or the dict keys) in ``features``. Default: ``None``
         * ``ylabels``: dictionary to set y-axis labels in subplots. Keys correspond to the list entries
           (or the dict keys) in ``features``. Default: ``None``
-        * ``axs``: list of pre-existing axes for the plot. Otherwise, a new figure and axes object is created and
-          returned.
+        * ``axs``: list of pre-existing axes for the plot (exactly one per feature, all in the same figure).
+          Otherwise, a new figure and axes object is created and returned.
 
 
     Returns
@@ -538,7 +558,16 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
     fig : :class:`~matplotlib.figure.Figure`
         figure object
     axs : list of :class:`~matplotlib.axes.Axes`
-        list of subplot axes objects
+        list of subplot axes objects. Pre-existing axes passed via ``axs`` are returned by identity.
+
+    Raises
+    ------
+    ValueError
+        if the number of ``axs`` does not match the number of features, ``axs`` contains an axes more than once, axes
+        of different figures or of a subfigure, a feature has no non-missing values to plot or lacks an entry in
+        ``order``, or the box pairs or p-values (see :func:`~biopsykit.plotting.feature_boxplot`) of any feature
+        are invalid. Everything is validated before a
+        figure is created or a pre-existing axes is modified.
 
 
     See Also
@@ -566,9 +595,11 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
 
     if isinstance(features, list):
         features = {f: [f] if isinstance(f, str) else f for f in features}
+    if len(features) == 0:
+        raise ValueError("'features' must contain at least one feature!")
 
     axs: list[plt.Axes] = kwargs.pop("axs", kwargs.pop("ax", None))
-    fig, axs = _plot_get_fig_ax_list(features, axs, **kwargs)
+    _plot_validate_ax_list(features, axs)
 
     stats_kwargs = deepcopy(stats_kwargs) if stats_kwargs is not None else {}
 
@@ -582,54 +613,42 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
     if hue is None:
         hue = x
 
-    for ax, key in zip(axs, features, strict=False):
-        reindex_keys = features[key]
-        if isinstance(reindex_keys, str):
-            reindex_keys = [reindex_keys]
-        data_plot = data.reindex(reindex_keys, level=group)
-        if data_plot.empty:
-            raise ValueError(f"Empty dataframe for '{key}'!")
+    # validate all features, orders and statistics before a figure is created or an existing axes is modified
+    plans = _multi_feature_boxplot_get_plans(
+        data, x, y, features, group, order, hue, hue_order, stats_kwargs, dict_box_pairs, dict_pvals
+    )
 
-        order_list = _multi_feature_boxplot_get_order(order, key)
+    ax_given = axs is not None
+    fig, axs = _plot_get_fig_ax_list(features, axs, **kwargs)
+    with _close_new_figure_on_error(fig, given=ax_given):
+        for ax, key in zip(np.ravel(axs), features, strict=True):
+            data_plot, order_list, feature_stats = plans[key]
+            palette_hue = _sanitize_palette(data_plot, palette, hue)
+            sns.boxplot(
+                data=data_plot.reset_index(),
+                x=x,
+                y=y,
+                order=order_list,
+                hue=hue,
+                legend=True,
+                hue_order=hue_order,
+                palette=palette_hue,
+                ax=ax,
+                **kwargs,
+            )
 
-        palette_hue = _sanitize_palette(data_plot, palette, hue)
+            for patch in ax.patches:
+                r, g, b, _ = patch.get_facecolor()
+                patch.set_facecolor((r, g, b, alpha))
 
-        sns.boxplot(
-            data=data_plot.reset_index(),
-            x=x,
-            y=y,
-            order=order_list,
-            hue=hue,
-            legend=True,
-            hue_order=hue_order,
-            palette=palette_hue,
-            ax=ax,
-            **kwargs,
-        )
+            if len(feature_stats.get("pairs", [])) > 0:
+                _boxplot_annotate(ax, data_plot.reset_index(), x, y, order_list, hue, hue_order, feature_stats)
 
-        for patch in ax.patches:
-            r, g, b, _ = patch.get_facecolor()
-            patch.set_facecolor((r, g, b, alpha))
+            ax.set_ylabel(ylabels.get(key, ax.get_ylabel()))
+            _style_xaxis_multi_feature_boxplot(ax, xlabels, xticklabels, key)
 
-        _add_stat_annot_multi_feature_boxplot(
-            data_plot,
-            x,
-            y,
-            order_list,
-            hue,
-            hue_order,
-            stats_kwargs,
-            key,
-            ax,
-            dict_box_pairs,
-            dict_pvals,
-        )
-
-        ax.set_ylabel(ylabels.get(key, ax.get_ylabel()))
-        _style_xaxis_multi_feature_boxplot(ax, xlabels, xticklabels, key)
-
-        handles, labels = ax.get_legend_handles_labels()
-        ax.legend().remove()
+            handles, labels = ax.get_legend_handles_labels()
+            ax.legend().remove()
 
     if show_legend:
         _multi_feature_boxplot_add_legend(
@@ -648,8 +667,39 @@ def multi_feature_boxplot(  # pylint:disable=too-many-branches
     return fig, axs
 
 
+def _multi_feature_boxplot_get_plans(
+    data: pd.DataFrame,
+    x: str,
+    y: str,
+    features: dict[str, str | Sequence[str]],
+    group: str,
+    order: dict[str, Sequence[str]] | Sequence[str] | None,
+    hue: str,
+    hue_order: Sequence[str] | None,
+    stats_kwargs: dict[str, Any],
+    dict_box_pairs: dict[str, Sequence[str]] | None,
+    dict_pvals: dict[str, Sequence[float]] | None,
+) -> dict[str, tuple[pd.DataFrame, Sequence[str] | None, dict[str, Any]]]:
+    plans = {}
+    for key, reindex_keys in features.items():
+        if isinstance(reindex_keys, str):
+            reindex_keys = [reindex_keys]  # noqa: PLW2901
+        data_plot = data.reindex(reindex_keys, level=group)
+        if data_plot.empty:
+            raise ValueError(f"Empty dataframe for '{key}'!")
+        order_list = _multi_feature_boxplot_get_order(order, key)
+        feature_stats = _multi_feature_boxplot_get_stats_kwargs(stats_kwargs, key, dict_box_pairs, dict_pvals)
+        _boxplot_dry_run(
+            data_plot.reset_index(), x, y, order_list, hue, hue_order, feature_stats, context=f" for '{key}'"
+        )
+        plans[key] = (data_plot, order_list, feature_stats)
+    return plans
+
+
 def _multi_feature_boxplot_get_order(order: dict[str, Sequence[str]] | Sequence[str], key: str):
     if isinstance(order, dict):
+        if key not in order:
+            raise ValueError(f"'order' does not contain an entry for feature '{key}'!")
         return order[key]
     return order
 
@@ -784,7 +834,148 @@ def _get_styles_assert_styles(marker: Sequence[str], linestyle: Sequence[str], n
             raise ValueError("If a list of 'linestyle' is provided it must match the number of 'style' categories!")
 
 
-def _add_stat_annot_multi_feature_boxplot(
+def _multi_feature_key_matches(group_key: Any, key: str) -> bool:
+    """Check if a key of the ``pairs``/``pvalues`` dicts refers to the plotted feature ``key``.
+
+    A string refers to exactly one feature (no substring matching). A non-string key (e.g., a tuple) groups several
+    features and refers to ``key`` if it contains it.
+    """
+    if isinstance(group_key, str):
+        return group_key == key
+    try:
+        return key in group_key
+    except TypeError:
+        return group_key == key
+
+
+def _is_empty_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) == 0
+
+
+def _multi_feature_boxplot_get_stats_kwargs(
+    stats_kwargs: dict[str, Any],
+    key: str,
+    dict_box_pairs: dict[str, Sequence[str]] | None = None,
+    dict_pvals: dict[str, Sequence[float]] | None = None,
+) -> dict[str, Any]:
+    """Build the (validated) statistics arguments of one feature without modifying ``stats_kwargs``.
+
+    Box pairs and p-values are aligned by the (identical) dict keys they are stored under, so the result does not
+    depend on the order of the dicts. Keys that do not refer to ``key`` are ignored.
+    """
+    name = f"stats_kwargs for '{key}'"
+    # StatsPipeline.sig_brackets() returns empty lists instead of dicts if there are no significance brackets
+    dict_box_pairs = {} if _is_empty_list(dict_box_pairs) else dict_box_pairs
+    dict_pvals = {} if _is_empty_list(dict_pvals) else dict_pvals
+    for arg, value in [("pairs", dict_box_pairs), ("pvalues", dict_pvals)]:
+        if value is not None and not isinstance(value, dict):
+            raise ValueError(f"'{arg}' in stats_kwargs must be a dict with one entry per feature, got {value!r}!")
+    feature_stats = dict(stats_kwargs)
+
+    pairs: list = []
+    pvals: list | None = None if dict_pvals is None else []
+    pair_keys = [k for k in (dict_box_pairs or {}) if _multi_feature_key_matches(k, key)]
+    for k in pair_keys:
+        key_pairs = dict_box_pairs[k]
+        _boxplot_validate_pairs(key_pairs, f"{name} (key {k!r})")
+        if dict_pvals is not None:
+            if k not in dict_pvals:
+                raise ValueError(f"'pvalues' in {name} has no entry for the box pairs stored under key {k!r}!")
+            _boxplot_validate_pvalues(key_pairs, dict_pvals[k], f"{name} (key {k!r})")
+            pvals.extend(list(dict_pvals[k]))
+        pairs.extend(list(key_pairs))
+    for k in dict_pvals or {}:
+        if k not in pair_keys and _multi_feature_key_matches(k, key):
+            _boxplot_validate_pvalues([], dict_pvals[k], f"{name} (key {k!r})")
+
+    feature_stats["pairs"] = pairs
+    if pvals is not None:
+        feature_stats["pvalues"] = pvals
+    feature_stats["pvalue_thresholds"] = _PVALUE_THRESHOLDS
+    _boxplot_validate_stats(pairs, feature_stats, name)
+    if len(pairs) > 0:
+        feature_stats["perform_stat_test"] = False
+        feature_stats["comparisons_correction"] = feature_stats.get("comparisons_correction")
+        feature_stats["test"] = None
+    return feature_stats
+
+
+@contextmanager
+def _close_new_figure_on_error(fig: plt.Figure, given: bool) -> Iterator[None]:
+    """Close a figure that was created by the plot function if drawing fails (caller figures are kept)."""
+    try:
+        yield
+    except Exception:
+        if not given:
+            plt.close(fig)
+        raise
+
+
+def _boxplot_validate_stats(pairs: Any, stats: dict[str, Any], name: str) -> None:
+    """Check box pairs and the supplied p-values (categories are checked by the dry run).
+
+    Annotations require a defined p-value for each box pair. Computing statistical tests inside the plot is not
+    supported.
+    """
+    _boxplot_validate_pairs(pairs, name)
+    pvalues = stats.get("pvalues")
+    if len(pairs) > 0:
+        if stats.get("test") is not None or stats.get("perform_stat_test") is True:
+            raise ValueError(
+                f"Computing statistical tests inside the plot is not supported ('test' or 'perform_stat_test' in "
+                f"{name}). Pass the p-values of each box pair via 'pvalues', e.g., from StatsPipeline.sig_brackets()!"
+            )
+        if pvalues is None:
+            raise ValueError(f"'pvalues' are required in {name} to annotate the {len(pairs)} box pair(s)!")
+    if pvalues is not None:
+        _boxplot_validate_pvalues(pairs, pvalues, name)
+
+
+def _boxplot_validate_pairs(pairs: Any, name: str) -> None:
+    if isinstance(pairs, (str, bytes)) or not hasattr(pairs, "__len__"):
+        raise ValueError(f"'pairs' in {name} must be a list of box pairs, got {pairs!r}!")
+    for pair in pairs:
+        if isinstance(pair, (str, bytes)) or not hasattr(pair, "__len__") or len(pair) != 2:
+            raise ValueError(f"Each box pair in {name} must consist of exactly two boxes, got {pair!r}!")
+
+
+def _boxplot_validate_pvalues(pairs: Any, pvalues: Any, name: str) -> None:
+    pvals = _boxplot_pvalues_to_array(pvalues, name)
+    if len(pvals) != len(pairs):
+        raise ValueError(
+            f"Number of 'pvalues' ({len(pvals)}) does not match the number of box pairs ({len(pairs)}) in {name}!"
+        )
+    missing = np.flatnonzero(np.isnan(pvals))
+    if len(missing) > 0:
+        raise ValueError(
+            f"Missing (NaN or None) 'pvalues' in {name} for box pair(s) {[list(pairs)[i] for i in missing]}! "
+            "Remove these pairs or provide their p-values."
+        )
+    if np.isinf(pvals).any() or ((pvals < 0) | (pvals > 1)).any():
+        raise ValueError(f"'pvalues' in {name} must be between 0 and 1, got {pvals.tolist()}!")
+
+
+def _boxplot_pvalues_to_array(pvalues: Any, name: str) -> np.ndarray:
+    """Convert p-values to a float array, None and pd.NA become NaN, non-numbers raise."""
+    try:
+        values = np.asarray(pvalues, dtype=object)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"'pvalues' in {name} must be a list of numbers, got {pvalues!r}!") from exc
+    if values.ndim != 1:
+        raise ValueError(f"'pvalues' in {name} must be a one-dimensional list of numbers, got {pvalues!r}!")
+    result = np.empty(len(values), dtype=float)
+    for i, val in enumerate(values):
+        if val is None or val is pd.NA:
+            result[i] = np.nan
+        elif isinstance(val, (numbers.Real, np.number)) and not isinstance(val, (bool, np.bool_)):
+            result[i] = float(val)
+        else:
+            raise ValueError(f"'pvalues' in {name} must be a list of numbers, got {pvalues!r}!")
+    return result
+
+
+def _boxplot_annotate(
+    ax: plt.Axes,
     data: pd.DataFrame,
     x: str,
     y: str,
@@ -792,44 +983,44 @@ def _add_stat_annot_multi_feature_boxplot(
     hue: str,
     hue_order: Sequence[str],
     stats_kwargs: dict[str, Any],
-    key: str,
-    ax: plt.Axes,
-    dict_box_pairs: dict[str, Sequence[str]] | None = None,
-    dict_pvals: dict[str, Sequence[float]] | None = None,
 ):
-    if len(stats_kwargs) > 0:
-        stats_kwargs["comparisons_correction"] = stats_kwargs.get("comparisons_correction")
-        stats_kwargs["test"] = stats_kwargs.get("test")
+    annotator = Annotator(data=data, ax=ax, x=x, y=y, order=order, hue=hue, hue_order=hue_order, **stats_kwargs)
+    annotator.configure(hide_non_significant=True, pvalue_thresholds=stats_kwargs.get("pvalue_thresholds"))
+    annotator.set_pvalues(stats_kwargs.get("pvalues"))
+    annotator.annotate()
 
-    if dict_box_pairs is not None:
-        # filter box pairs by feature
-        stats_kwargs["pairs"] = [dict_box_pairs[x] for x in dict_box_pairs if key in x]
-        # flatten list
-        stats_kwargs["pairs"] = [x for pairs in stats_kwargs["pairs"] for x in pairs]
 
-    if dict_pvals is not None:
-        # filter pvals by feature
-        stats_kwargs["pvalues"] = [dict_pvals[x] for x in dict_pvals if key in x]
-        # flatten list
-        stats_kwargs["pvalues"] = [x for pairs in stats_kwargs["pvalues"] for x in pairs]
-        stats_kwargs["perform_stat_test"] = False
+def _boxplot_dry_run(
+    data: pd.DataFrame,
+    x: str,
+    y: str,
+    order: Sequence[str],
+    hue: str,
+    hue_order: Sequence[str],
+    stats_kwargs: dict[str, Any],
+    context: str = "",
+):
+    """Draw the boxplot and its annotations on a scratch figure to detect problems before drawing for real.
 
-    stats_kwargs["pvalue_thresholds"] = _PVALUE_THRESHOLDS
-
-    if "pairs" in stats_kwargs and len(stats_kwargs["pairs"]) > 0:
-        annotator = Annotator(
-            data=data.reset_index(),
-            ax=ax,
-            x=x,
-            y=y,
-            order=order,
-            hue=hue,
-            hue_order=hue_order,
-            **stats_kwargs,
-        )
-        annotator.configure(hide_non_significant=True, pvalue_thresholds=stats_kwargs.get("pvalue_thresholds"))
-        annotator.set_pvalues(stats_kwargs.get("pvalues"))
-        annotator.annotate()
+    The scratch figure is not registered in pyplot and does not touch any figure or axes of the caller.
+    """
+    if y is not None and data[y].notna().sum() == 0:
+        raise ValueError(f"No non-missing '{y}' values{context}, nothing to plot!")
+    fig = Figure()
+    FigureCanvasAgg(fig)
+    ax = fig.subplots()
+    sns.boxplot(data=data, x=x, y=y, order=order, hue=hue, hue_order=hue_order, ax=ax)
+    if len(stats_kwargs.get("pairs", [])) == 0:
+        return
+    # statannotations calls plt.gcf(), which creates a pyplot figure if none exists: close it again
+    open_figures = set(plt.get_fignums())
+    try:
+        _boxplot_annotate(ax, data, x, y, order, hue, hue_order, {**stats_kwargs, "verbose": 0})
+    except Exception as exc:
+        raise ValueError(f"Invalid statistical annotation settings{context}: {exc}") from exc
+    finally:
+        for num in set(plt.get_fignums()) - open_figures:
+            plt.close(num)
 
 
 def _feature_boxplot_add_legend(fig: plt.Figure, hue: str, handles: Sequence, labels: Sequence, **kwargs):
@@ -883,6 +1074,24 @@ def _plot_get_fig_ax(**kwargs):
     return fig, ax
 
 
+def _plot_validate_ax_list(features: dict[str, str | Sequence[str]], axs: Sequence[plt.Axes] | None):
+    if axs is None:
+        return
+    if isinstance(axs, plt.Axes) or not hasattr(axs, "__len__"):
+        raise ValueError("'axs' must be a list of axes (one per feature)!")
+    ax_list = np.ravel(axs).tolist() if isinstance(axs, np.ndarray) else list(axs)
+    if not all(isinstance(ax, plt.Axes) for ax in ax_list):
+        raise ValueError("'axs' must only contain matplotlib axes!")
+    if len(ax_list) != len(features):
+        raise ValueError(f"Number of axes ({len(ax_list)}) does not match the number of features ({len(features)})!")
+    if len({id(ax) for ax in ax_list}) != len(ax_list):
+        raise ValueError("'axs' must not contain the same axes more than once!")
+    if any(isinstance(ax.get_figure(), SubFigure) for ax in ax_list):
+        raise ValueError("Axes that belong to a subfigure are not supported, pass axes of a figure!")
+    if len({id(ax.get_figure()) for ax in ax_list}) > 1:
+        raise ValueError("All axes in 'axs' must belong to the same figure!")
+
+
 def _plot_get_fig_ax_list(
     features: dict[str, str | Sequence[str]], axs: list[plt.Axes], **kwargs
 ) -> tuple[plt.Figure, list[plt.Axes]]:
@@ -891,5 +1100,5 @@ def _plot_get_fig_ax_list(
         fig, axs = plt.subplots(figsize=figsize, ncols=len(features), squeeze=False)
         axs = axs.ravel().tolist()
     else:
-        fig = axs[0].get_figure()
+        fig = np.ravel(axs)[0].get_figure() if isinstance(axs, np.ndarray) else axs[0].get_figure()
     return fig, axs

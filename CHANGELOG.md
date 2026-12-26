@@ -607,6 +607,22 @@
   levels that collapse at that precision before creating a figure. Ignore unused categorical hue levels during grouping
   and reject explicit unobserved hue levels and temporal measurement dtypes (including temporal categorical data)
   with descriptive errors. Copy caller-provided statistics configuration before using it in boxplots.
+- `biopsykit.plotting`: `feature_boxplot` and `multi_feature_boxplot` validate all features, axes, box pairs and
+  p-values before creating a figure or drawing on supplied axes, so an invalid setting (also of a later feature)
+  leaves existing axes untouched and no new figure behind (#115). `multi_feature_boxplot` raises a `ValueError` if
+  the number of `axs` differs from the number of features (previously, surplus features or axes were silently
+  dropped), if `axs` contains an axes twice, axes of different figures or of a subfigure, if `features` is empty, if a
+  dict `order` lacks a feature, or if a feature has no non-missing `y` values (previously a seaborn error after
+  earlier features were drawn). Box pairs that name unavailable categories, p-values that do not match the box pairs
+  (also p-values without box pairs), or are not numbers between 0 and 1 (previously accepted, e.g. `1.5`) raise a
+  `ValueError`. Annotated box pairs now require defined p-values: NaN or `None` p-values raise a `ValueError` naming
+  the pairs (previously, NaN drew no bracket). `test` or `perform_stat_test=True` together with box pairs raises a
+  `ValueError`: tests were never computed inside the plot (without p-values this already failed, with p-values
+  `test` was ignored); pass the p-values, e.g., from `StatsPipeline.sig_brackets`.
+- `biopsykit.plotting`: `multi_feature_boxplot` matches the keys of the `pairs`/`pvalues` dicts to features by exact
+  name instead of substring matching and aligns pairs and p-values by the same key. Previously, feature `"hr"` also
+  took the brackets of `"hrv"` and the p-values depended on the insertion order of the dicts (#115). Tuple keys still
+  refer to all features they contain, keys of unplotted features are ignored.
 - `biopsykit.classification.model_selection`: `nested_cv_param_search` no longer replaces unrelated `ValueError`s
   raised while fitting a fold with an empty `ValueError`. They propagate with their original type, message and
   traceback (e.g., `EcgProcessingError`), and exceptions without arguments no longer cause an `IndexError`. The two
