@@ -472,12 +472,14 @@ def split_dict_into_subphases(
     * relative to the first timestamp for a :class:`~pandas.DatetimeIndex`, and
     * relative to 0 for a numeric index, i.e., the index values are the seconds since the start of the phase.
 
-    Boundary convention (the same for datetime and numeric times): subphases are half-open ``(start, end]``
-    relative to the origin, and a subphase that starts at 0 is closed at its start, i.e., includes the sample at
-    time 0. A sample exactly on a boundary therefore belongs only to the *earlier* subphase, so every sample belongs
-    to exactly one subphase (for consecutive subphases). This reproduces the former row-based slicing of 1 Hz data
-    with index ``1..N`` as returned by :func:`~biopsykit.utils.data_processing.resample_sec`. Samples with missing
-    values (NaN) stay in their subphase.
+    Boundary convention (the same for datetime and numeric times): subphases are half-open ``[start, end)``
+    relative to the origin: they include the sample at ``start`` and exclude the sample at ``end``. A sample exactly on
+    a boundary therefore belongs only to the *later* subphase, so every sample belongs to exactly one subphase (for
+    consecutive subphases). The last of consecutive subphases is closed at its end, so that a sample exactly at the end
+    of the phase is not lost. For 1 Hz data with index ``1..N`` as returned by
+    :func:`~biopsykit.utils.data_processing.resample_sec` (the sample at index ``k`` is the value ``k`` seconds after
+    the start) the first subphase therefore contains one sample less than its duration in seconds. Samples with
+    missing values (NaN) stay in their subphase.
     For the handling of missing and invalid times see
     :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`.
 
@@ -601,12 +603,13 @@ def split_dataframe_into_subphases(
     :func:`~biopsykit.utils.data_processing.get_subphase_durations`) are relative to the first timestamp for
     datetime times and relative to 0 for numeric times.
 
-    Boundary convention (the same for datetime and numeric times): each subphase is half-open ``(start, end]`` and a
-    subphase starting at 0 is closed at its start (includes time 0). A boundary sample therefore belongs only to the
-    earlier subphase, and consecutive subphases neither duplicate nor lose samples. For subphases given as
-    ``(start, end)`` tuples the same rule applies to each tuple independently: gaps between tuples belong to no
-    subphase, and samples in the overlap of two tuples belong to both (a tuple starting at 0 includes time 0).
-    If the duration of the last subphase is 0, it lasts until (and includes) the last valid timestamp. Samples are
+    Boundary convention (the same for datetime and numeric times): each subphase is half-open ``[start, end)``,
+    i.e., it includes the sample at ``start`` and excludes the sample at ``end``. A boundary sample therefore belongs
+    only to the later subphase, and consecutive subphases neither duplicate nor lose samples. The last of consecutive
+    subphases (given as durations) is closed at its end, so a sample exactly at the end of the phase is kept.
+    For subphases given as ``(start, end)`` tuples the half-open rule applies to each tuple independently (no tuple is
+    closed at its end): gaps between tuples belong to no subphase, and samples in the overlap of two tuples belong to
+    both. If the duration of the last subphase is 0, it lasts until (and includes) the last valid timestamp. Samples are
     never dropped because of missing *values* (NaN). Rules for invalid and missing *times*:
 
     * infinite and non-increasing (including duplicate) times raise a ``ValueError`` (checked by direct comparison, also
@@ -671,13 +674,16 @@ def split_dataframe_into_subphases(
     windows = _subphase_windows(subphases)
     is_tuple = len(subphases) > 0 and np.ndim(next(iter(subphases.values()))) > 0
     for i, (name, (start, end)) in enumerate(zip(names, windows, strict=True)):
-        # one rule for all time types: (start, end], a subphase starting at 0 is closed at its start. For consecutive
-        # subphases (durations) only the first one starts at the origin, a zero-duration subphase before another
-        # subphase must not pull t = 0 into the next subphase as well
-        closed_start = start == 0 and (is_tuple or i == 0)
-        in_window = times >= to_time(start) if closed_start else times > to_time(start)
-        # an open-ended last subphase lasts until the last valid time (inclusive, no float round-trip)
-        in_window &= (times <= last_valid_time) if end is None else (times <= to_time(end))
+        # one rule for all time types: [start, end). The last of consecutive subphases (durations) is closed at its end
+        # so that a sample exactly at the end of the phase is not lost. An open-ended last subphase lasts until the
+        # last valid time (inclusive, no float round-trip)
+        in_window = times >= to_time(start)
+        if end is None:
+            in_window &= times <= last_valid_time
+        elif not is_tuple and i == len(names) - 1:
+            in_window &= times <= to_time(end)
+        else:
+            in_window &= times < to_time(end)
         affected = any(in_window.iloc[neighbors].any() for neighbors in invalid_neighbors)
         result[name] = data.iloc[0:0].copy() if affected else data[in_window.to_numpy()].copy()
     return result
@@ -704,7 +710,7 @@ def get_subphase_durations(
         seconds, or ``time_column``), otherwise a ``ValueError`` is raised. Row counts are never used.
         If the data end before the start of the last subphase, this subphase has zero width at its start (never
         negative). The returned boundaries are the same for datetime and numeric times, and so is the splitting
-        convention at the boundaries (half-open ``(start, end]``, see
+        convention at the boundaries (half-open ``[start, end)``, see
         :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`).
 
     Parameters
