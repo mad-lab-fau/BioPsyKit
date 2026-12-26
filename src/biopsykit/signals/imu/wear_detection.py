@@ -153,10 +153,14 @@ class WearDetection:
         return data
 
     @staticmethod
-    def get_major_wear_block(data: pd.DataFrame) -> tuple[datetime.datetime | int, datetime.datetime | int]:
+    def get_major_wear_block(data: pd.DataFrame) -> tuple[datetime.datetime | int, datetime.datetime | int] | None:
         """Return major wear block.
 
-        The major wear block is the longest continuous wear block in the data.
+        The major wear block is the longest continuous wear block in the data. If several wear blocks have the same
+        length, the first one is returned.
+
+        If ``data`` is empty or does not contain any wear block (e.g., because the whole recording is non-wear), no
+        wear block is invented and ``None`` is returned. Callers have to check for ``None``.
 
         Parameters
         ----------
@@ -165,10 +169,9 @@ class WearDetection:
 
         Returns
         -------
-        start : :class:`~datetime.datetime` or int
-            start of major wear block as datetime or int index
-        end : :class:`~datetime.datetime` or int
-            end of major wear block as datetime or int index
+        tuple or ``None``
+            tuple ``(start, end)`` of the major wear block as datetime or int index, or ``None`` if ``data`` does not
+            contain a wear block
 
         See Also
         --------
@@ -181,13 +184,15 @@ class WearDetection:
 
         data["block"] = data["wear"].diff().ne(0).cumsum()
         wear_blocks = list(data.groupby("block").filter(lambda x: (x["wear"] == 1.0).all()).groupby("block"))
+        if not wear_blocks:
+            return None
         max_block = wear_blocks[np.argmax([len(b) for i, b in wear_blocks])][1]
         max_block = (max_block["start"].iloc[0], max_block["end"].iloc[-1])
         return max_block
 
     @staticmethod
     def cut_to_wear_block(
-        data: pd.DataFrame, wear_block: tuple[datetime.datetime | int, datetime.datetime | int]
+        data: pd.DataFrame, wear_block: tuple[datetime.datetime | int, datetime.datetime | int] | None
     ) -> pd.DataFrame:
         """Cut data to wear block.
 
@@ -195,9 +200,9 @@ class WearDetection:
         ----------
         data : :class:`~pandas.DataFrame`
             input data that contains wear block
-        wear_block : tuple
+        wear_block : tuple or ``None``
             tuple with start and end times of wear block. The type of ``wear_block`` depends on the index of ``data``.
-            (datetime or int)
+            (datetime or int). ``None`` (no wear block, see :meth:`get_major_wear_block`) results in empty data.
 
         Returns
         -------
@@ -205,6 +210,8 @@ class WearDetection:
             data cut to wear block
 
         """
+        if wear_block is None:
+            return data.iloc[:0]
         if isinstance(data.index, pd.DatetimeIndex):
             return data.loc[wear_block[0] : wear_block[-1]]
         return data.iloc[wear_block[0] : wear_block[-1]]

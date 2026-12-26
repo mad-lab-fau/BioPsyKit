@@ -1,14 +1,13 @@
 # Changelog
 
-## Unreleased
+## Version 0.15.0 - December 25, 2026
 
-### New Features
+### Dependencies
 
 - `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
   saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
   excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
   "0" and "S0" when present.
-
 - `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
   keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
   (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
@@ -17,6 +16,9 @@
   that receive too few R-peaks.
 - `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
   too short for a processing step (used by ECG and ICG preprocessing, see #100, #138).
+- `biopsykit.utils.dtypes`: New `IcgDerivativeDataFrame` and `is_icg_derivative_dataframe` for the ICG derivative
+  (column `icg_der`, first time derivative of the thoracic impedance, usually in Ohm/s, with the C-point as positive
+  maximum, i.e., -dZ/dt). Units and sign cannot be checked from the data (#99).
 - `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
   dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
   `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
@@ -39,6 +41,25 @@
   `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
   `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
   without sample labels. The default (`None`) skips the check (#111).
+- `biopsykit.signals.eeg`: New `EegBandPower` algorithm (and `DEFAULT_FREQ_BANDS`) computes (relative) band power in
+  Welch windows via `extract(data, sampling_rate_hz=...)` and returns `band_power_` (indexed by window center) and
+  `windows_` (`start`, `center`, `end` timestamps and `start_sample`, `end_sample`), derived from the actual Welch
+  settings and the sample timestamps. The timezone of the input is preserved. With default parameters, the band power
+  values are identical to `EegProcessor.relative_band_energy`, whose `eeg_result` timestamps are unchanged (evenly
+  spaced from the first to the last input timestamp, always converted to `Europe/Berlin`, so they do not match the
+  windows; e.g., 10 s at 250 Hz: 73 windows 0.124 s apart, legacy spacing 0.1388 s). `center` is the exact midpoint
+  between the first and last sample of a window (not rounded to the index resolution). NaN samples and missing
+  timestamps (`NaT`) give NaN power and `NaT` coordinates only for the windows that contain them. Gaps inside a window
+  and a `sampling_rate_hz` that differs from the index spacing are not detected (the caller is responsible for the
+  sampling rate). Without `mne`, `extract` raises an `ImportError` (`biopsykit[mne]` extra) (#119).
+- `biopsykit`: NumPy 2 is required (`numpy>=2,<3`; 0.14.0 required `numpy>=1.26,<2`). Matplotlib must be
+  `>=3.9,<4` (0.14.0: `<3.9`), which makes BioPsyKit compatible with packages that need matplotlib 3.9 or newer.
+- `biopsykit`: NeuroKit2 `>=0.2.13,<0.3`, pandas `>=2.2.2,<3`, SciPy `>=1.13,<2`, scikit-learn `>=1.5,<2`, and the
+  optional `mne` extra `>=1.10.0,<2`.
+- `biopsykit`: Python `>=3.10,<4.0` (tested with 3.10 to 3.13).
+- `biopsykit`: `ts2vg` is no longer installed; install it separately for NeuroKit's visibility-graph detectors.
+  Further new or raised minimum versions: see Changes.
+- This release contains many breaking changes, please read the section "Breaking changes" before upgrading.
 
 ### Breaking changes
 
@@ -65,6 +86,18 @@
   where the edge fit previously raised an error. Butterworth and elliptic filters still propagate NaN to the
   whole output. Filling missing samples for `savgol` can change the dtype inferred by SciPy for sparse input.
   Integer filtering is corrected as described under Bugfixes.
+- `biopsykit.signals.icg`, `biopsykit.utils.dtypes`: Raw ICG (impedance, column `icg`) and the ICG derivative (column
+  `icg_der`) are now distinct schemas (#99). `IcgPreprocessingBandpass.clean`, `CPointExtractionScipyFindPeaks` and all
+  B-point algorithms (including the Lozano et al. (2007) regressions, which do not read the signal values) require the
+  column `icg_der` and raise a `ValidationError` (a `ValueError`) for a DataFrame with only `icg`. Before, the check
+  accepted both and the single column was silently renamed to `icg_der`, so the same values gave identical C-/B-points
+  and a filtered output labeled `icg_der` whether they were labeled raw or derivative (a synthetic impedance in Ohm, the
+  integral of the `tests/test_data/pep` derivative, gave no C-point in any of the 15 heartbeats). Results for `icg_der`
+  input are unchanged. There is no implicit differentiation: compute the derivative yourself (e.g.,
+  `-np.gradient(z, 1 / fs)` for the usual -dZ/dt sign, so that the C-point is the positive maximum) and pass it as
+  `icg_der`. `is_icg_raw_dataframe` now accepts only `icg`; use `is_icg_derivative_dataframe` for `icg_der`. The cleaned
+  output of `IcgPreprocessingBandpass` is still labeled `icg_der`. The units are not checked (the peak prominence of
+  `CPointExtractionScipyFindPeaks` is 1 in signal units, i.e., Ohm/s).
 - `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
   `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows
   Forouzanfar et al. (2018): a B-point is an outlier if its *absolute* deviation from the median exceeds 3 times the
@@ -94,6 +127,15 @@
   name raises instead of silently giving fewer datastreams, a substring loads all matching channels under their
   channel names, an empty `datastreams` list raises `ValueError` (pass `None` to load all), and non-string entries
   raise `ValueError`. Values of loaded channels are unchanged.
+- `biopsykit.io.psg`: `PSGDataset.load_ground_truth(path)` loads the workbook given in `path` (str or Path), as
+  documented (#108). Before, `path` was treated as a file inside the `edf` folder of a project layout: a str raised
+  `AttributeError: 'str' object has no attribute 'parents'`, and a Path loaded `<path>/../../labels/PSG_analyse.xlsx`
+  instead of the selected file (silently another recording's labels if that file existed, otherwise a warning and an
+  empty DataFrame). Sheet `Schlafprofil`, `header=7`, and the first column as index are unchanged. A missing file now
+  raises `FileNotFoundError` instead of warning and returning an empty DataFrame, an existing directory raises
+  `IsADirectoryError`, and an existing `.edf` file raises a `ValueError` that points to the legacy loader. To keep the
+  old behavior, use the new `PSGDataset.load_ground_truth_legacy(edf_path)` (same discovery, warning, and empty
+  result) or `PSGDataset.legacy_ground_truth_path(edf_path)` to get the workbook path.
 
 - `biopsykit.utils.data_processing`, `biopsykit.protocols`: one boundary convention for all subphase splitting, so that
   every sample belongs to exactly one subphase (#131). Subphases are half-open `(start, end]` relative to the origin
@@ -444,7 +486,49 @@
   `HRV_RMSSD` were 702.53, 49.45, 38.65 ms; now they are 699.57, 44.09, 35.36 ms (without the gap: 699.89, 42.28,
   33.79 ms). `ecg_clean_` and the heart rate in `ecg_processed_` are NaN for the 768 missing samples.
 
+### New Features
+
+- `biopsykit.saliva`, `biopsykit.protocols`: Sample `order` is supported by all sample-order-dependent
+  saliva features, mean/SE and saliva plots, including protocol data registration. `remove_first=True`
+  excludes the first sample in that order. `remove_s0` is deprecated and continues to remove only labels 0,
+  "0" and "S0" when present.
+
+- `biopsykit.io.psg`: `PSGDataset.from_edf_file`, `load_data_folder`, `load_data`, and `load_data_raw` accept the
+  keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
+  (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
+  transition. The default `"raise"` keeps the previous `ValueError`.
+- `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
+  that receive too few R-peaks.
+- `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
+  too short for a processing step (used by ECG and ICG preprocessing, see #100, #138).
+- `biopsykit.utils.legacy_helper`: New `legacy_convert_hr_data` (legacy `Heart_Rate`/`ECG_Rate` dataframes and nested
+  dicts to `heart_rate_bpm`) and `legacy_convert_rpeak_data` (legacy R-peak dataframes and nested dicts to the
+  `RPeakResultDataFrame` format). `legacy_convert_hr_phase_dict` now writes `heart_rate_bpm`.
+- `biopsykit.saliva`: `auc` and `slope` accept a keyword-only `order` parameter (similar to seaborn's `order`) that
+  defines the order of the saliva samples (#114): a list of sample labels (e.g., `order=["pre", "post", "followup"]`),
+  or the name of a column or index level of `data` whose values define the order (e.g., `order="time"`). List or array
+  sample times and `slope(sample_idx=...)` follow this order, and sample times must increase in it. Use it for sample
+  labels whose sorted order is not the order of collection (e.g., `pre`/`post`/`followup` or pseudonyms). `order`
+  must contain every sample label of `data` and give the same order for every participant, otherwise a `ValueError` is
+  raised. `order=None` (default) keeps the default sample order.
+- `biopsykit.classification`: `SklearnPipelinePermuter.fit` and `fit_and_save_intermediate` accept a DataFrame `X`
+  (and a Series or single-column DataFrame `y` with the identical index). The index labels of `X` (must be unique), its
+  column names, and the number of samples are stored with the results of each pipeline combination
+  (`param_searches`, also in pickles); the values are fitted as NumPy arrays, so results are unchanged.
+  `predictions_as_df` and `predict_proba_from_estimator` match the rows of `data` to the fitted samples by these labels
+  (any row order, additional samples are ignored, the output follows the row order of `data`) and the columns to the
+  fitted features by name. Missing fitted labels, duplicated labels, a different number of index levels, or different
+  feature columns raise a `ValueError` (#111).
+- `biopsykit.classification`: `predictions_as_df` has a new optional parameter `label_col` (index level or column of
+  `data`). If specified, the labels of the matched rows must equal the labels used for fitting, otherwise a
+  `ValueError` is raised, as in `predict_proba_from_estimator`. This detects misordered `data` for pipelines fitted
+  without sample labels. The default (`None`) skips the check (#111).
+
 ### Bugfixes
+- `biopsykit.signals.ecg`: The actions of the statistical RR outlier detectors return `self` again, so calls can be
+  chained as for all other tpcp algorithms (#57).
+- `biopsykit.signals.ecg`: `HrvExtraction` no longer overwrites its parameter `hrv_types`, and `hrv_extraction_algo`
+  stays unchanged after `extract` (#58).
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
   and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
@@ -458,6 +542,27 @@
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
+- `biopsykit.signals.pep`, `biopsykit.signals.icg` (#97): `PepExtraction.extract` accepts the minimal
+  heartbeat, Q-peak and B-point tables (columns `start_sample`, `end_sample`, `r_peak_sample`, `q_peak_sample`,
+  `b_point_sample`) that the validators in `biopsykit.utils.dtypes` accept. Before, it raised `KeyError: 'start_time'`
+  (and for `rr_interval_sample` and `nan_reason`). Optional columns are used if present: without `rr_interval_sample`
+  the result columns `rr_interval_sample`, `rr_interval_ms` and `heart_rate_bpm` are missing values (not
+  reconstructed), `start_time` is passed through as `heartbeat_start_time` only if present, and a missing `nan_reason`
+  gives no reason. The three tables are matched by `heartbeat_id` and the result follows the order of `heartbeats`.
+  Duplicated, missing, or additional heartbeat IDs raise a `ValidationError` (before: missing IDs gave silent NaN PEP
+  values, additional IDs were dropped silently, duplicates failed with a pandas error). This also applies to a subset
+  of heartbeats (e.g., one phase) combined with the full Q-peak and B-point tables, which used to return the results of
+  the subset: pass `q.loc[heartbeats.index]` and `b.loc[heartbeats.index]` instead. Empty `heartbeats` with non-empty
+  event tables used to return an empty result and now raise as well. Missing (NaN/NA) heartbeat IDs are rejected, and
+  the error message names differing ID dtypes (e.g., `"0"` versus `0`). The same check applies to the C-points of all
+  B-point extractors (`BPointExtraction*`, including `BPointExtractionAbelStuehler2026.extract_training_features`) and
+  of `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018`. Before, C-points were matched by
+  label: duplicated or missing IDs raised a pandas error or `KeyError`, additional IDs were ignored silently, and
+  `BPointExtractionLozano2007LinearRegression` and `BPointExtractionLozano2007QuadraticRegression` with
+  `moving_average_window > 1` selected the C-point windows by label slices, so C-points in a different row order gave
+  different B-points (with `moving_average_window=3`, all B-points were NaN for reversed C-points of the PEP test
+  recording). All three outlier correctors accept B-points without `nan_reason`. PEP values for valid,
+  consistently labeled inputs are unchanged.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
@@ -593,6 +698,12 @@
   filtering changes described above.
 - `biopsykit.io.ecg.load_hr_phase_dict_csv` and `biopsykit.utils.data_processing.mean_se_per_phase` no longer trigger
   pandas `FutureWarning`s (`to_datetime(errors="ignore")`, `agg([np.mean, ...])`). Results are unchanged.
+- `biopsykit.signals.imu.wear_detection`, `biopsykit.sleep.sleep_processing_pipeline`:
+  `WearDetection.get_major_wear_block` returns `None` instead of raising `ValueError: attempt to get argmax of an empty
+  sequence` if the wear detection result is empty or contains no wear block (e.g., all non-wear data, #102).
+  `WearDetection.cut_to_wear_block(data, None)` returns empty data, and `predict_pipeline_acceleration` returns an empty
+  dict for such input (as for other inputs without a usable result) instead of raising. Results for data with at least
+  one wear block are unchanged; code that calls `get_major_wear_block` itself must check for `None`.
 
 ### Changes
 

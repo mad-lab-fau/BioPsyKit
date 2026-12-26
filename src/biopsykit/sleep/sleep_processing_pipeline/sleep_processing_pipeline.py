@@ -74,6 +74,9 @@ def predict_pipeline_acceleration(
 
     df_wear = wd.predict(data)
     major_wear_block = wd.get_major_wear_block(df_wear)
+    if major_wear_block is None:
+        # no wear detected (e.g., empty or all non-wear data): nothing to analyze
+        return {}
 
     # cut data to major wear block
     data = wd.cut_to_wear_block(data, major_wear_block)
