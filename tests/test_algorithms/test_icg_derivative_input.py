@@ -102,14 +102,11 @@ def test_b_point_derivative_reference_values(pep_data):
 
 
 @pytest.mark.parametrize("algo_cls", LOZANO_ALGORITHMS, ids=lambda c: c.__name__)
-def test_lozano_does_not_read_icg_values_and_accepts_both_schemas(algo_cls, pep_data):
-    # Lozano et al. (2007) only uses R- and C-points, so the result cannot depend on the ICG column label/values
+def test_lozano_requires_derivative_schema_like_all_b_point_algorithms(algo_cls, pep_data):
     kwargs = {"heartbeats": pep_data["heartbeats"], "c_points": pep_data["c_points"], "sampling_rate_hz": FS}
-    der = algo_cls().extract(icg=pep_data["icg_der"], **kwargs).points_
-    raw = algo_cls().extract(icg=_as_raw(pep_data["icg_der"]), **kwargs).points_
-    pd.testing.assert_frame_equal(der, raw)
-    with pytest.raises(ValidationError):
-        algo_cls().extract(icg=pep_data["icg_der"].rename(columns={"icg_der": "other"}), **kwargs)
+    with pytest.raises(ValidationError, match="IcgDerivativeDataFrame"):
+        algo_cls().extract(icg=_as_raw(pep_data["icg_der"]), **kwargs)
+    assert len(algo_cls().extract(icg=pep_data["icg_der"], **kwargs).points_) == len(pep_data["heartbeats"])
 
 
 @pytest.mark.parametrize("method", IcgPreprocessingBandpass.PREPROCESSING_METHODS)
