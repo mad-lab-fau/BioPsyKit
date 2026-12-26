@@ -684,6 +684,28 @@
   integer regression targets) is removed. If the param grid swaps the final step so that the best estimators of the
   outer folds are a mix of classifiers and regressors, a `ValueError` is raised instead of returning fewer
   confusion matrices than folds. Classification results are unchanged.
+- `biopsykit.classification`: `compute_additional_metrics` and
+  `SklearnPipelinePermuter.compute_additional_metrics` (and thus `SklearnPipelinePermuter.metric_summary(
+  additional_metrics=...)`) now share one metric lookup and one fold aggregation (#112). Supported are scalar
+  scikit-learn metrics of the form `func(y_true, y_pred)` that are computed from the true and the hard predicted labels
+  of each fold (e.g., `"accuracy"`, `"f1"`, `"matthews_corrcoef"`). A metric is the name of a function in
+  `sklearn.metrics` or that name without the suffix `_score`; an unknown name or a non-function member of
+  `sklearn.metrics` (e.g., `cluster`) raises a `ValueError`. Non-scalar functions (e.g., `confusion_matrix`,
+  `roc_curve`) are not supported and fail with the error of the called function (`TypeError` or `ValueError`).
+  Probabilities or decision scores are not available, so metrics that expect them (e.g., `roc_auc_score`, `log_loss`,
+  `brier_score_loss`) are computed from hard labels and do not measure the quality of predicted probabilities; calls
+  that worked before keep working with the same values. The existing output column names are kept: the function returns
+  `mean_test_<sklearn name>`/`std_test_<sklearn name>` (e.g., `mean_test_accuracy_score`), the permuter method strips a
+  trailing `_score` (e.g., `mean_test_accuracy`). Names without an `_score` equivalent (e.g., `matthews_corrcoef`),
+  which the permuter method rejected before, now work there and are named like in the function. Values,
+  `pos_label`/`zero_division` handling, fold order and the mean/std over folds are unchanged (a fold with an undefined
+  score is still skipped by the mean/std, and a column that collides with an existing scoring column still fails on
+  join). Both entry points no longer fail with `unknown is not supported` when all outer folds have the same size
+  (`metric_summary` stores the fold labels as an object array whose numeric folds scikit-learn cannot classify); object
+  folds that hold only numbers are converted to a numeric array, string and mixed labels and the stored summary are
+  not changed. If this conversion, or the comparison of a converted fold with a list, tuple or array of the other
+  labels, would go through `float64` and merge integer labels above `2**53`, a `ValueError` is raised instead of a
+  changed score. The function no longer emits a pandas `FutureWarning` from `DataFrame.stack`.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
