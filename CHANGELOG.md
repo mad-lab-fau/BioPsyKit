@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- `biopsykit.utils.data_processing`, `biopsykit.protocols`: **Breaking** subphases are now half-open `[start, end)`
+  and `resample_sec` starts at 0 s (#131). Version 0.15.0 split subphases `(start, end]` (a sample exactly on a
+  boundary belonged to the earlier subphase, only a subphase starting at 0 included `t = 0`) and `resample_sec`
+  returned the times `1, ..., N` s. Now a subphase includes the sample at `start` and excludes the sample at `end`, so
+  a boundary sample belongs to the later subphase and `t = 0` to the first one, for datetime and numeric times, for
+  subphases given as durations and as `(start, end)` tuples, and also for the last subphase (a sample exactly at its
+  end is not part of it; set the duration of the last subphase to 0 to keep all samples until the end of the data).
+  `resample_sec` returns the times `0, ..., N-1` s (`N` is the duration rounded up, the first value of the data is at
+  0 s and nothing is extrapolated beyond the last sample), so the number of rows is unchanged and a subphase of `d`
+  seconds contains `d` samples. This applies to `split_dict_into_subphases`, `split_dataframe_into_subphases`,
+  `resample_sec`, `resample_dict_sec`, `BaseProtocol.compute_hr_results` / `compute_hr_ensemble` (with
+  `resample_sec=True`), and `compute_hrv_results` (R-peaks via `r_peak_time`). It is the rule `CftFeatureExtraction`
+  already used.
+
+  Results change where a sample lies on a boundary or is resampled. On `get_hr_subject_data_dict_example()`
+  (Vp01/Vp02, phases Preparation, Talk, Math) with `compute_hr_results` and the subphases `{"Start": 20, "Middle": 30,
+  "End": 10}` all 18 means of version 0.15.0 change (the 6 "Middle" means by at most 0.72 bpm, the others by up to
+  1.03 bpm, e.g., Vp01 Math Start 97.687 to 96.658 bpm, Vp02 Math Middle 107.517 to 108.238 bpm; mean absolute change
+  0.34 bpm). Phase means of the resampled example data change by at most 0.23 bpm, the shapes of `compute_hr_ensemble`
+  are unchanged (first index 0 s instead of 1 s). HRV results of the example R-peaks and `compute_hr_above_baseline`
+  are unchanged because no R-peak lies on a boundary. Migration: results pinned against 0.15.0 must be updated; code
+  that indexed resampled data by `1..N` must use `0..N-1`; to include a sample exactly at the end of the last
+  subphase, use a last duration of 0.
+
 ## Version 0.15.0 - December 25, 2026
 
 ### Dependencies
