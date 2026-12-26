@@ -99,8 +99,33 @@
   the columns `acc_x`, `acc_y`, `acc_z` (before, a `KeyError`). A `Series` was accepted by `WearDetection` before
   and treated as a single axis (#101).
 
+- The participant index level is called `participant` instead of `subject` by default, and no function requires a level
+  called `subject` anymore. **Breaking** for code that accesses the level by name (e.g.,
+  `.xs("Vp01", level="subject")`, `groupby("subject")`, `reset_index()["subject"]`) in the output of:
+  - the loaders `load_time_log`, `load_subject_condition_list`, `load_questionnaire_data`, `load_saliva_plate`,
+    `load_saliva_wide_format`, `load_biomarker_results`, and all example data loaders in `biopsykit.example_data`. The
+    column given by `subject_col` (e.g., `ID`) is renamed to `participant`. Only a column that is already called
+    `subject` in the file keeps its name (deprecated, see below) unless `participant_level` is given.
+  - `mean_per_subject_dict` and `merge_study_data_dict` with default level names, and the results of the protocol
+    classes (`compute_hr_results`, `compute_hrv_results`, ...).
+  - `biopsykit.io.write_result_dict`, whose default is now `index_name="participant"`: the first column of the exported
+    file has a different name.
+
+  The HRV warnings of the protocols name the `participant` instead of the `subject`. Numerical results do not change.
+  Migration: use `participant` in your code, or keep the old name with `participant_level="subject"`. Function,
+  type, and parameter names (`subject_col`, `exclude_subjects`, `SubjectDataDict`, ...) are unchanged.
+- **Deprecated:** Data with an index level (or column) `subject` are still accepted if there is no level
+  `participant`, and the results keep the name `subject`, but a `DeprecationWarning` is emitted. Rename the level to
+  `participant` or pass its name explicitly.
+
 ### New Features
 
+- The name of the participant index level is configurable via the new parameter `participant_level` (default `None`:
+  `participant`, or the deprecated `subject`) in the validators `is_subject_condition_dataframe`,
+  `is_biomarker_raw_dataframe`, `is_saliva_raw_dataframe`, `is_saliva_feature_dataframe`, in `biopsykit.saliva`
+  (`max_value`, `initial_value`, `max_increase`, `auc`, `slope`, `standard_features`, `mean_se`), the data loaders of
+  `biopsykit.io`, `save_saliva`, `mean_per_subject_dict`, `mean_se_per_phase`, `add_subject_conditions`,
+  `split_subject_conditions`, `saliva_plot`, `saliva_feature_boxplot`, and `BaseProtocol`.
 - `biopsykit.utils.dtypes`: New `EcgProcessedDataFrame`, `ECG_PROCESSED_DATAFRAME_COLUMNS` and
   `is_ecg_processed_dataframe(data, require_annotations=True, raise_exception=True)` validate the current processed
   ECG schema (`ecg_processed_` of `RPeakExtractionNeurokit`, `RPeakOutlierCorrection` and `EcgProcessingPipeline`:
