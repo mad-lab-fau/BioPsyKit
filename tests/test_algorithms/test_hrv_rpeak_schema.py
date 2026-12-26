@@ -349,7 +349,7 @@ def _compute_subphases(protocol, **kwargs):
     return protocol.hrv_results["sub"]
 
 
-def test_split_into_subphases_boundary_beat_only_in_earlier_subphase():
+def test_split_into_subphases_boundary_beat_only_in_later_subphase():
     from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
 
     rpeaks = _synthetic_rpeaks()
