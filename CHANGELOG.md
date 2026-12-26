@@ -182,7 +182,7 @@
   (`onset` and `peak_brady` are called `onset_time` and `peak_brady_time` in the algorithm).
 
   Intervals are selected by absolute time and are half-open `[start, end)` relative to the first heartbeat, as already
-  in `CftFeatureExtraction` (not the `(start, end]` of the subphases above). Before, the `CFT` methods used
+  in `CftFeatureExtraction` (the same rule as the subphase splitting, #131). Before, the `CFT` methods used
   `.loc[start:end]` and `between_time`: a heartbeat exactly at `cft_start` was part of the baseline and the CFT
   interval, a heartbeat exactly at `cft_start + cft_duration` was part of the CFT interval, and in recordings longer
   than 24 h the same time of day on another day was selected, too. Numeric second indices failed in

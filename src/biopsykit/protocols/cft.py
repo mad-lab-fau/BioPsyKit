@@ -614,8 +614,8 @@ class CFT(BaseProtocol):
     * **Time origin**: the first heartbeat. The Baseline is ``[0, cft_start)`` and the CFT Interval is
       ``[cft_start, cft_start + cft_duration)`` in seconds from the origin. Both include their start and exclude their
       end (half-open ``[start, end)``), so a heartbeat exactly at ``cft_start`` belongs to the CFT Interval and a
-      heartbeat exactly at the end of the CFT Interval is excluded. Note that this is the convention of
-      :class:`~biopsykit.protocols.CftFeatureExtraction`, which differs from the ``(start, end]`` subphases of
+      heartbeat exactly at the end of the CFT Interval is excluded. This is the convention of
+      :class:`~biopsykit.protocols.CftFeatureExtraction` and of the subphase splitting in
       :mod:`biopsykit.utils.data_processing`.
     * **Selection**: by absolute time, i.e., recordings crossing midnight or spanning several days select
       the correct heartbeats.
