@@ -17,11 +17,13 @@ readme = "README.md"
 license = "MIT"
 dependencies = [
     "numpy>=2,<3",
-    "pandas>=2.2.2,<3",
+    "pandas>=2.2.2,<4",
     "matplotlib>=3.9,<4",
     "seaborn>=0.13.2,<1",
-    "neurokit2>=0.2.13,<0.3",
-    "pingouin>=0.5.2,<0.6",
+    "neurokit2>=0.3,<0.4",
+    # pingouin 0.7 corrects several statistical results, but requires Python 3.11.
+    "pingouin>=0.7,<0.8; python_version >= '3.11'",
+    "pingouin>=0.6.1,<0.7; python_version < '3.11'",
     "scipy>=1.13,<2",
     "tqdm>=4,<5",
     "joblib>=1.3,<2",
@@ -35,7 +37,7 @@ dependencies = [
     "statsmodels>=0.14.4,<1",
     "fau-colors>=1.10.2,<2",
     "bioread>=3,<4",
-    "tpcp>=1",
+    "tpcp>=1,<4",
     "statannotations>=0.7.1,<0.8",
     "packaging>=20",
     "pytz>=2020.1",
