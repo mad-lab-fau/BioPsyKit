@@ -58,8 +58,8 @@ def _membership(times: pd.Series, start: pd.Timestamp | pd.Timedelta, end: pd.Ti
     inside = (before >= start).to_numpy()
     outside = (after <= start).to_numpy()
     if end is not None:
-        inside &= (after <= end).to_numpy()
-        outside |= (before >= end).to_numpy()
+        inside = inside & (after <= end).to_numpy()
+        outside = outside | (before >= end).to_numpy()
     code[missing] = np.where(inside, 1, np.where(outside, 0, -1))[missing]
     return code
 

@@ -930,7 +930,7 @@ def is_codebook_dataframe(data: CodebookDataFrame, raise_exception: bool | None 
     try:
         _assert_is_dtype(data, pd.DataFrame)
         _assert_has_index_levels(data, index_levels="variable", match_atleast=True, match_order=False)
-        if not np.issubdtype(data.columns.dtype, np.integer):
+        if not pd.api.types.is_integer_dtype(data.columns.dtype):
             raise ValidationError(
                 f"The dtypes of columns in a CodebookDataFrame are expected to be of type int, "
                 f"but it is {data.columns.dtype}."

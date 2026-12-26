@@ -38,4 +38,4 @@ def mean_se(data: pd.DataFrame) -> pd.DataFrame:
         mean and standard error of data
 
     """
-    return data.agg([np.mean, se])
+    return data.agg(["mean", se])

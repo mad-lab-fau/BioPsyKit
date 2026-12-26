@@ -5,7 +5,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from pandas._libs.lib import is_timedelta_or_timedelta64_array
 
 from biopsykit.utils._datatype_validation_helper import _assert_len_list
 from biopsykit.utils.data_processing import split_dataframe_into_subphases
@@ -45,8 +44,9 @@ def _get_sample_times(
 
 
 def _get_sample_times_absolute(sample_times: np.ndarray, test_times: Sequence[int]):
-    if is_timedelta_or_timedelta64_array(sample_times.flatten()):
-        # convert into minutes
+    if np.issubdtype(sample_times.dtype, np.timedelta64):
+        # convert into minutes; the unit of the array depends on the pandas version
+        sample_times = sample_times.astype("timedelta64[ns]")
         sample_times_idx = sample_times.astype(float) / (1e9 * 60)
     else:
         sample_times_idx = sample_times

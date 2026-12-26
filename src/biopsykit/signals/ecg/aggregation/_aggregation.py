@@ -15,8 +15,10 @@ class HeartRateAggregation(Algorithm):
     _action_methods = ("apply",)
 
     AGG_TYPES: ClassVar[dict[str, object]] = {
-        "mean": np.nanmean,
-        "std": np.nanstd,
+        # pandas names instead of NumPy functions: pandas < 3 replaced ``np.nanstd`` by its own sample standard
+        # deviation (ddof=1), pandas >= 3 calls the NumPy function (ddof=0)
+        "mean": "mean",
+        "std": "std",
         "se": lambda x: np.std(x) / np.sqrt(len(x)),
     }
 

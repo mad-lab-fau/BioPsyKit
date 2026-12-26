@@ -173,8 +173,8 @@ class OutlierCorrectionForouzanfar2018(BaseBPointOutlierCorrection):
                 data["statio_data"]
                 .astype(float)
                 .interpolate(method="linear")
-                .interpolate(method="ffill")  # ensure that no NaN values are at the beginning
-                .interpolate(method="bfill")  # ensure that no NaN values are at the end
+                .ffill()  # ensure that no NaN values are at the beginning
+                .bfill()  # ensure that no NaN values are at the end
             )
 
             # Select order of the froward model

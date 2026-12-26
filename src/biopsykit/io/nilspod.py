@@ -366,7 +366,8 @@ def _convert_index(df: pd.DataFrame, start_time: Sequence[str], time_regex: str)
     if len(start_time) > 0:
         # convert index to datetime index with absolute time information
         start_time = start_time[0]
-        start_time = pd.to_datetime(start_time, format=time_regex).to_datetime64().astype(int)
+        # ``value`` is always in nanoseconds, independent of the resolution of the parsed timestamp
+        start_time = pd.to_datetime(start_time, format=time_regex).value
         # add start time as offset and convert into datetime index
         df.index = pd.to_datetime(df.index + start_time)
     else:

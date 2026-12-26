@@ -153,6 +153,6 @@ def var_norm_windows(data: Acc3dDataFrame | Gyr3dDataFrame) -> pd.DataFrame:
         norm of variance for windowed signal
 
     """
-    var = data.groupby(level="axis", axis=1).apply(lambda x: np.var(x, axis=1))
+    var = data.T.groupby(level="axis").var(ddof=0).T
     norm = pd.DataFrame(np.linalg.norm(var, axis=1), index=var.index, columns=["var_norm"])
     return norm

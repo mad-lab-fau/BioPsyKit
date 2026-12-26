@@ -36,6 +36,11 @@ from biopsykit.utils.exceptions import ValueRangeError
 from biopsykit.utils.time import time_to_timedelta
 
 
+def _split_columns(data: pd.DataFrame, n_parts: int) -> list[pd.DataFrame]:
+    """Split a dataframe into ``n_parts`` dataframes with the same number of consecutive columns."""
+    return [data.iloc[:, columns] for columns in np.split(np.arange(data.shape[1]), n_parts)]
+
+
 def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> pd.DataFrame:
     """Compute the **Pittsburgh Sleep Quality Index (PSQI)**.
 
@@ -92,7 +97,7 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
 
     # Compute Hours in Bed (needed for habitual sleep efficiency)
     bed_time_diff = bed_time_end - bed_time_start
-    hours_bed = ((bed_time_diff.view(np.int64) / 1e9) / 3600) % 24
+    hours_bed = (bed_time_diff.dt.total_seconds() / 3600) % 24
 
     # Sleep Duration: Question 4
     sd = data.filter(regex="04").iloc[:, 0]
@@ -131,7 +136,7 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     sl = bin_scale(sl, bins=[-1, 0, 2, 4, 6])
 
     # Habitual Sleep Efficiency
-    hse = ((sd / hours_bed) * 100.0).round().astype(int)
+    hse = ((sd / hours_bed) * 100.0).round()
     # Bin scale: >= 85% = 0, 75%-84% = 1, 65%-74% = 2, < 65% = 3
     hse = invert(bin_scale(hse, bins=[0, 64, 74, 84], last_max=True), score_range=score_range)
 
@@ -2294,7 +2299,7 @@ def abi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> 
     _assert_value_range(data, score_range)
 
     # split into 8 subitems, consisting of 10 questions each
-    items = np.split(data, 8, axis=1)
+    items = _split_columns(data, 8)
     abi_raw = pd.concat(items, keys=[str(i) for i in range(1, len(items) + 1)], axis=1)
     idx_kov = {
         # ABI-P
@@ -2435,7 +2440,7 @@ def stadi(
     _assert_value_range(data, score_range)
 
     # split into n subitems (either "State", "Trait" or "State and Trait")
-    items = np.split(data, len(stadi_type), axis=1)
+    items = _split_columns(data, len(stadi_type))
     data = pd.concat(items, keys=stadi_type, axis=1)
 
     stadi_data = {}

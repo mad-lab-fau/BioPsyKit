@@ -66,11 +66,12 @@ def gender_counts(
 
 
 def _gender_counts(data: pd.DataFrame):
+    # sort by gender: the order of ``value_counts(sort=False)`` depends on the pandas version
     return pd.concat(
         [data.value_counts(sort=False), data.value_counts(normalize=True, sort=False) * 100],
         axis=1,
         keys=["count", "percent"],
-    )
+    ).sort_index()
 
 
 def bmi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> pd.DataFrame:

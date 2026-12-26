@@ -1300,7 +1300,7 @@ def _correct_outlier_correlation(rpeaks: pd.DataFrame, bool_mask: np.array, corr
         )
     # signal outlier
     # segment individual heart beats
-    heartbeats = nk.ecg_segment(ecg_signal["ECG_Clean"], rpeaks["R_Peak_Idx"], int(sampling_rate))
+    heartbeats = nk.ecg_segment(ecg_signal["ECG_Clean"], rpeaks["R_Peak_Idx"].to_numpy(), int(sampling_rate))
     heartbeats = nk.epochs_to_df(heartbeats)
     heartbeats_pivoted = heartbeats.pivot(index="Time", columns="Label", values="Signal")
     heartbeats = heartbeats.set_index("Index")
