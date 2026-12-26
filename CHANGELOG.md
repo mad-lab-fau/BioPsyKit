@@ -590,6 +590,8 @@
   chained as for all other tpcp algorithms (#57).
 - `biopsykit.signals.ecg`: `HrvExtraction` no longer overwrites its parameter `hrv_types`, and `hrv_extraction_algo`
   stays unchanged after `extract` (#58).
+- `biopsykit.stats.multicoll`: `remove_multicollinearity_correlation` now removes features with an absolute
+  correlation of exactly 1 (e.g., duplicated or rescaled columns). Before, these were kept.
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
   and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.

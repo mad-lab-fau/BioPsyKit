@@ -21,7 +21,8 @@ def remove_multicollinearity_correlation(data: pd.DataFrame, threshold: float | 
         Dataframe without features with high multicollinearity.
 
     """
-    corr_data = pd.DataFrame(np.triu(np.abs(data.corr())), columns=data.columns)
+    # k=1 excludes the diagonal, i.e. the correlation of each feature with itself
+    corr_data = pd.DataFrame(np.triu(np.abs(data.corr()), k=1), columns=data.columns)
 
-    multicoll_columns = np.logical_and(corr_data >= threshold, corr_data < 1.0).any()
+    multicoll_columns = (corr_data >= threshold).any()
     return data.loc[:, ~multicoll_columns]
