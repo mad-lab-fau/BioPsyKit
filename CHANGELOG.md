@@ -624,6 +624,8 @@
   different B-points (with `moving_average_window=3`, all B-points were NaN for reversed C-points of the PEP test
   recording). All three outlier correctors accept B-points without `nan_reason`. PEP values for valid,
   consistently labeled inputs are unchanged.
+- `biopsykit.utils.data_processing`: `exclude_subjects` removes all subjects that exist in a dataframe even if
+  some of the passed IDs do not exist in it (it still warns). Before, no subject was removed from that dataframe.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
