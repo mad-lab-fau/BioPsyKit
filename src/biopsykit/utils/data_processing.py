@@ -218,6 +218,11 @@ def normalize_to_phase(subject_data_dict: SubjectDataDict, phase: str | pd.DataF
 def resample_sec(data: pd.DataFrame | pd.Series) -> pd.DataFrame:
     """Resample input data to a frequency of 1 Hz.
 
+    The result has one sample per second at the times ``0, 1, ..., N-1`` seconds after the first sample of ``data``
+    (``N`` is the duration of ``data`` in seconds rounded up). The first sample is the first value of ``data``, and the
+    sample at index ``k`` is the value ``k`` seconds after the start, so a phase of ``N`` seconds is the interval
+    ``[0, N)`` with ``N`` samples. No value is extrapolated beyond the last sample of ``data``.
+
     .. note::
         For resampling the index of ``data`` either be has to be a :class:`~pandas.DatetimeIndex`
         or a :class:`~pandas.Index` with time information in seconds.
@@ -249,7 +254,7 @@ def resample_sec(data: pd.DataFrame | pd.Series) -> pd.DataFrame:
         x_old = np.array((data.index - data.index[0]).total_seconds())
     else:
         x_old = np.array(data.index - data.index[0])
-    x_new = np.arange(1, np.ceil(x_old[-1]) + 1)
+    x_new = np.arange(0, np.ceil(x_old[-1]))
     data = sanitize_input_1d(data)
 
     interpol_f = interpolate.interp1d(x=x_old, y=data, fill_value="extrapolate")
@@ -475,11 +480,12 @@ def split_dict_into_subphases(
     Boundary convention (the same for datetime and numeric times): subphases are half-open ``[start, end)``
     relative to the origin: they include the sample at ``start`` and exclude the sample at ``end``. A sample exactly on
     a boundary therefore belongs only to the *later* subphase, so every sample belongs to exactly one subphase (for
-    consecutive subphases). The last of consecutive subphases is closed at its end, so that a sample exactly at the end
-    of the phase is not lost. For 1 Hz data with index ``1..N`` as returned by
-    :func:`~biopsykit.utils.data_processing.resample_sec` (the sample at index ``k`` is the value ``k`` seconds after
-    the start) the first subphase therefore contains one sample less than its duration in seconds. Samples with
-    missing values (NaN) stay in their subphase.
+    consecutive subphases). The same rule applies to subphases given as durations and as ``(start, end)`` tuples: a
+    sample exactly at the end of the last subphase is *not* part of it. To keep all samples until the end of the data,
+    set the duration of the last subphase to 0 (see the note below). For 1 Hz data as returned by
+    :func:`~biopsykit.utils.data_processing.resample_sec` (index ``0..N-1``, the sample at index ``k`` is the value
+    ``k`` seconds after the start) a subphase of ``d`` seconds contains exactly ``d`` samples. Samples with missing
+    values (NaN) stay in their subphase.
     For the handling of missing and invalid times see
     :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`.
 
@@ -605,12 +611,11 @@ def split_dataframe_into_subphases(
 
     Boundary convention (the same for datetime and numeric times): each subphase is half-open ``[start, end)``,
     i.e., it includes the sample at ``start`` and excludes the sample at ``end``. A boundary sample therefore belongs
-    only to the later subphase, and consecutive subphases neither duplicate nor lose samples. The last of consecutive
-    subphases (given as durations) is closed at its end, so a sample exactly at the end of the phase is kept.
-    For subphases given as ``(start, end)`` tuples the half-open rule applies to each tuple independently (no tuple is
-    closed at its end): gaps between tuples belong to no subphase, and samples in the overlap of two tuples belong to
-    both. If the duration of the last subphase is 0, it lasts until (and includes) the last valid timestamp. Samples are
-    never dropped because of missing *values* (NaN). Rules for invalid and missing *times*:
+    only to the later subphase, and consecutive subphases neither duplicate nor lose samples. The rule is the same for
+    subphases given as durations and as ``(start, end)`` tuples, including the last subphase: a sample exactly at its
+    end is not part of it. For tuples, gaps between them belong to no subphase, and samples in the overlap of two tuples
+    belong to both. If the duration of the last subphase is 0, it lasts until (and includes) the last valid timestamp.
+    Samples are never dropped because of missing *values* (NaN). Rules for invalid and missing *times*:
 
     * infinite and non-increasing (including duplicate) times raise a ``ValueError`` (checked by direct comparison, also
       for unsigned integer times)
@@ -674,14 +679,11 @@ def split_dataframe_into_subphases(
     windows = _subphase_windows(subphases)
     is_tuple = len(subphases) > 0 and np.ndim(next(iter(subphases.values()))) > 0
     for i, (name, (start, end)) in enumerate(zip(names, windows, strict=True)):
-        # one rule for all time types: [start, end). The last of consecutive subphases (durations) is closed at its end
-        # so that a sample exactly at the end of the phase is not lost. An open-ended last subphase lasts until the
-        # last valid time (inclusive, no float round-trip)
+        # one rule for all time types and notations: [start, end). Only an open-ended last subphase (duration 0) lasts
+        # until the last valid time (inclusive, no float round-trip)
         in_window = times >= to_time(start)
         if end is None:
             in_window &= times <= last_valid_time
-        elif not is_tuple and i == len(names) - 1:
-            in_window &= times <= to_time(end)
         else:
             in_window &= times < to_time(end)
         affected = any(in_window.iloc[neighbors].any() for neighbors in invalid_neighbors)
