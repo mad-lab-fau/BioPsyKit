@@ -17,7 +17,7 @@ from biopsykit.utils.dtypes import (
     is_heartbeat_segmentation_dataframe,
     is_icg_raw_dataframe,
 )
-from biopsykit.utils.exceptions import EventExtractionError, ValidationError
+from biopsykit.utils.exceptions import EventExtractionError
 
 __all__ = ["BPointExtractionForouzanfar2018"]
 
@@ -236,15 +236,6 @@ class BPointExtractionForouzanfar2018(BaseBPointExtraction, CanHandleMissingEven
 
         self.points_ = b_points
         return self
-
-    @staticmethod
-    def _align_c_points(heartbeats: HeartbeatSegmentationDataFrame, c_points: CPointDataFrame) -> CPointDataFrame:
-        """Validate beat identity and align C-points to chronological heartbeat order."""
-        if not heartbeats.index.is_unique or not c_points.index.is_unique:
-            raise ValidationError("heartbeats and c_points must have unique heartbeat IDs.")
-        if not (heartbeats.index.isin(c_points.index).all() and c_points.index.isin(heartbeats.index).all()):
-            raise ValidationError("heartbeats and c_points must contain the same heartbeat IDs.")
-        return c_points.reindex(heartbeats.index)
 
     @staticmethod
     def _get_a_point(icg: pd.Series, search_interval: int, c_point: int):

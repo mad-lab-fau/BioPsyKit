@@ -6,6 +6,7 @@ from tpcp import Algorithm
 
 __all__ = ["BaseBPointOutlierCorrection"]
 
+from biopsykit.signals._heartbeat_alignment import _align_to_heartbeat_ids, _format_heartbeat_ids
 from biopsykit.utils.dtypes import BPointDataFrame, CPointDataFrame
 
 
@@ -115,12 +116,19 @@ class BaseBPointOutlierCorrection(Algorithm):
         return outliers[outliers["outliers"]]
 
     @staticmethod
-    def _format_heartbeat_ids(index: pd.Index, max_ids: int = 10) -> str:
-        """Format heartbeat ids for messages, showing at most ``max_ids`` ids."""
-        ids = [str(heartbeat_id) for heartbeat_id in index[:max_ids]]
-        if len(index) > max_ids:
-            ids.append("...")
-        return "[" + ", ".join(ids) + "]"
+    def _cast_b_point_dtypes(b_points: pd.DataFrame) -> pd.DataFrame:
+        """Cast the B-point columns to their nullable dtypes. The diagnostic column ``nan_reason`` is optional."""
+        dtypes = {"b_point_sample": "Int64"}
+        if "nan_reason" in b_points.columns:
+            dtypes["nan_reason"] = "object"
+        return b_points.astype(dtypes)
+
+    @staticmethod
+    def _align_c_points(b_points: BPointDataFrame, c_points: CPointDataFrame) -> CPointDataFrame:
+        """Validate heartbeat identity of both tables and return the C-points in the row order of the B-points."""
+        return _align_to_heartbeat_ids(b_points, c_points, reference_name="b_points", other_name="c_points")
+
+    _format_heartbeat_ids = staticmethod(_format_heartbeat_ids)
 
     @staticmethod
     def stationarize_b_points(b_points: pd.DataFrame, c_points: pd.DataFrame, sampling_rate_hz: float) -> pd.DataFrame:

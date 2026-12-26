@@ -489,6 +489,27 @@
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
+- `biopsykit.signals.pep`, `biopsykit.signals.icg` (#97): `PepExtraction.extract` accepts the minimal
+  heartbeat, Q-peak and B-point tables (columns `start_sample`, `end_sample`, `r_peak_sample`, `q_peak_sample`,
+  `b_point_sample`) that the validators in `biopsykit.utils.dtypes` accept. Before, it raised `KeyError: 'start_time'`
+  (and for `rr_interval_sample` and `nan_reason`). Optional columns are used if present: without `rr_interval_sample`
+  the result columns `rr_interval_sample`, `rr_interval_ms` and `heart_rate_bpm` are missing values (not
+  reconstructed), `start_time` is passed through as `heartbeat_start_time` only if present, and a missing `nan_reason`
+  gives no reason. The three tables are matched by `heartbeat_id` and the result follows the order of `heartbeats`.
+  Duplicated, missing, or additional heartbeat IDs raise a `ValidationError` (before: missing IDs gave silent NaN PEP
+  values, additional IDs were dropped silently, duplicates failed with a pandas error). This also applies to a subset
+  of heartbeats (e.g., one phase) combined with the full Q-peak and B-point tables, which used to return the results of
+  the subset: pass `q.loc[heartbeats.index]` and `b.loc[heartbeats.index]` instead. Empty `heartbeats` with non-empty
+  event tables used to return an empty result and now raise as well. Missing (NaN/NA) heartbeat IDs are rejected, and
+  the error message names differing ID dtypes (e.g., `"0"` versus `0`). The same check applies to the C-points of all
+  B-point extractors (`BPointExtraction*`, including `BPointExtractionAbelStuehler2026.extract_training_features`) and
+  of `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018`. Before, C-points were matched by
+  label: duplicated or missing IDs raised a pandas error or `KeyError`, additional IDs were ignored silently, and
+  `BPointExtractionLozano2007LinearRegression` and `BPointExtractionLozano2007QuadraticRegression` with
+  `moving_average_window > 1` selected the C-point windows by label slices, so C-points in a different row order gave
+  different B-points (with `moving_average_window=3`, all B-points were NaN for reversed C-points of the PEP test
+  recording). All three outlier correctors accept B-points without `nan_reason`. PEP values for valid,
+  consistently labeled inputs are unchanged.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first

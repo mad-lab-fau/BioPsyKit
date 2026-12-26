@@ -158,6 +158,7 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
         is_icg_raw_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(heartbeats, c_points)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
 
         start_samples = heartbeats["start_sample"].astype(float)
@@ -301,6 +302,7 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
         is_icg_raw_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = cls._align_c_points(heartbeats, c_points)
         is_b_point_dataframe(b_points)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
 
