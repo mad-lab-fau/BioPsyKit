@@ -75,10 +75,10 @@
   accepted both and the single column was silently renamed to `icg_der`, so the same values gave identical C-/B-points
   and a filtered output labeled `icg_der` whether they were labeled raw or derivative (a synthetic impedance in Ohm, the
   integral of the `tests/test_data/pep` derivative, gave no C-point in any of the 15 heartbeats). Results for `icg_der`
-  input are unchanged. There is no implicit differentiation: compute the derivative yourself (e.g., `-np.gradient(z, 1 /
-  fs)` for the usual -dZ/dt sign, so that the C-point is the positive maximum) and pass it as `icg_der`.
-  `is_icg_raw_dataframe` now accepts only `icg`; use `is_icg_derivative_dataframe` for `icg_der`. The cleaned output of
-  `IcgPreprocessingBandpass` is still labeled `icg_der`. The units are not checked (the peak prominence of
+  input are unchanged. There is no implicit differentiation: compute the derivative yourself (e.g.,
+  `-np.gradient(z, 1 / fs)` for the usual -dZ/dt sign, so that the C-point is the positive maximum) and pass it as
+  `icg_der`. `is_icg_raw_dataframe` now accepts only `icg`; use `is_icg_derivative_dataframe` for `icg_der`. The cleaned
+  output of `IcgPreprocessingBandpass` is still labeled `icg_der`. The units are not checked (the peak prominence of
   `CPointExtractionScipyFindPeaks` is 1 in signal units, i.e., Ohm/s).
 - `biopsykit.signals.icg`: The B-point outlier detection of `OutlierCorrectionForouzanfar2018` and
   `OutlierCorrectionLinearInterpolation` (`BaseBPointOutlierCorrection.detect_b_point_outlier`) now follows

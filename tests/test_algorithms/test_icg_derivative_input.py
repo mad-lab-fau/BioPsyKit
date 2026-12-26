@@ -101,12 +101,28 @@ def test_b_point_derivative_reference_values(pep_data):
     assert b["b_point_sample"].tolist()[:5] == [535, 1115, 1718, 2383, 3093]
 
 
-@pytest.mark.parametrize("algo_cls", LOZANO_ALGORITHMS, ids=lambda c: c.__name__)
-def test_lozano_requires_derivative_schema_like_all_b_point_algorithms(algo_cls, pep_data):
+LOZANO_REFERENCE_B_POINTS = [
+    (BPointExtractionLozano2007LinearRegression, 1, [544, 1130, 1759]),
+    (BPointExtractionLozano2007QuadraticRegression, 1, [544, 1130, 1756]),
+    (BPointExtractionLozano2007LinearRegression, 3, [550, 1131, 1751]),
+    (BPointExtractionLozano2007QuadraticRegression, 3, [549, 1131, 1750]),
+]
+
+
+@pytest.mark.parametrize(
+    ("algo_cls", "window", "expected_first_three"),
+    LOZANO_REFERENCE_B_POINTS,
+    ids=lambda v: v.__name__ if isinstance(v, type) else str(v),
+)
+def test_lozano_requires_derivative_schema_like_all_b_point_algorithms(
+    algo_cls, window, expected_first_three, pep_data
+):
     kwargs = {"heartbeats": pep_data["heartbeats"], "c_points": pep_data["c_points"], "sampling_rate_hz": FS}
     with pytest.raises(ValidationError, match="IcgDerivativeDataFrame"):
-        algo_cls().extract(icg=_as_raw(pep_data["icg_der"]), **kwargs)
-    assert len(algo_cls().extract(icg=pep_data["icg_der"], **kwargs).points_) == len(pep_data["heartbeats"])
+        algo_cls(moving_average_window=window).extract(icg=_as_raw(pep_data["icg_der"]), **kwargs)
+    points = algo_cls(moving_average_window=window).extract(icg=pep_data["icg_der"], **kwargs).points_
+    assert len(points) == len(pep_data["heartbeats"])
+    assert points["b_point_sample"].tolist()[:3] == expected_first_three
 
 
 @pytest.mark.parametrize("method", IcgPreprocessingBandpass.PREPROCESSING_METHODS)
