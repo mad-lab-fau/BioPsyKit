@@ -76,6 +76,8 @@ def max_value(
 
     """
     # check input
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        saliva_type = list(saliva_type)
     is_saliva_raw_dataframe(data, saliva_type)
     data, order = _prepare_sample_order(data, order)
 
@@ -150,6 +152,8 @@ def initial_value(
 
     """
     # check input
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        saliva_type = list(saliva_type)
     is_saliva_raw_dataframe(data, saliva_type)
     data, order = _prepare_sample_order(data, order)
 
@@ -236,6 +240,8 @@ def max_increase(
 
     """
     # check input
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        saliva_type = list(saliva_type)
     is_saliva_raw_dataframe(data, saliva_type)
     data, order = _prepare_sample_order(data, order)
 
@@ -398,6 +404,8 @@ def auc(
 
     """
     # check input
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        saliva_type = list(saliva_type)
     is_saliva_raw_dataframe(data, saliva_type)
     # sample labels in sample order (resolved on the full data, since 'order' may name a column)
     data, order = _prepare_sample_order(data, order)
@@ -554,6 +562,8 @@ def slope(
 
     """
     # check input
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        saliva_type = list(saliva_type)
     is_saliva_raw_dataframe(data, saliva_type)
 
     if sample_idx is None and sample_labels is None:
@@ -660,6 +670,8 @@ def standard_features(
 
     """
     # check input
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        saliva_type = list(saliva_type)
     is_saliva_raw_dataframe(data, saliva_type)
     data, order = _prepare_sample_order(data, order)
 
@@ -777,6 +789,8 @@ def mean_se(
 
     """
     # check input
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        saliva_type = list(saliva_type)
     is_saliva_raw_dataframe(data, saliva_type)
     data, order = _prepare_sample_order(data, order)
 
