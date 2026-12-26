@@ -60,11 +60,15 @@
   (Vp01/Vp02, phases Preparation, Talk, Math) with `compute_hr_results` and the subphases `{"Start": 20, "Middle": 30,
   "End": 10}` all 18 means of version 0.15.0 change (the 6 "Middle" means by at most 0.72 bpm, the others by up to
   1.03 bpm, e.g., Vp01 Math Start 97.687 to 96.658 bpm, Vp02 Math Middle 107.517 to 108.238 bpm; mean absolute change
-  0.34 bpm). Phase means of the resampled example data change by at most 0.23 bpm, the shapes of `compute_hr_ensemble`
-  are unchanged (first index 0 s instead of 1 s). HRV results of the example R-peaks and `compute_hr_above_baseline`
-  are unchanged because no R-peak lies on a boundary. Migration: results pinned against 0.15.0 must be updated; code
-  that indexed resampled data by `1..N` must use `0..N-1`; to include a sample exactly at the end of the last
-  subphase, use a last duration of 0.
+  0.34 bpm). Phase means of the resampled example data change by at most 0.23 bpm. Normalized subphase results
+  (`hr_result_{Vp01,Vp02}.xlsx` via `legacy_convert_hr_data`, `normalize_to="Baseline"`, subphases 20/30/10) change by
+  up to 1.074 percentage points (Vp01 Stress Start). The shapes of `compute_hr_ensemble` are unchanged (first index
+  0 s instead of 1 s); normalized ensembles (`normalize_to="Preparation"`, `get_hr_subject_data_dict_example()`)
+  change by up to 0.142 at the same time labels, because the baseline mean moved. HRV results of the example R-peaks
+  are unchanged because no R-peak lies on a boundary. HR above baseline (`compute_hr_above_baseline`) is unchanged for
+  two reasons: the method splits per-beat data without `resample_sec`, and no beat lies on a boundary. Migration:
+  results pinned against 0.15.0 must be updated; code that indexed resampled data by `1..N` must use `0..N-1`; to
+  include a sample exactly at the end of the last subphase, use a last duration of 0.
 
 ## Version 0.15.0 - December 25, 2026
 
@@ -78,6 +82,15 @@
   keyword-only parameters `edf_clock_ambiguous` (`"raise"`, `"dst"`, `"standard"`) and `edf_clock_nonexistent`
   (`"raise"`, `"shift_forward"`, `"shift_backward"`) to resolve EDF header clocks that fall into a daylight saving
   transition. The default `"raise"` keeps the previous `ValueError`.
+- `biopsykit.utils.dtypes`: New `EcgProcessedDataFrame`, `ECG_PROCESSED_DATAFRAME_COLUMNS` and
+  `is_ecg_processed_dataframe(data, require_annotations=True, raise_exception=True)` validate the current processed
+  ECG schema (`ecg_processed_` of `RPeakExtractionNeurokit`, `RPeakOutlierCorrection` and `EcgProcessingPipeline`:
+  `ecg`, `r_peak_indicator`, `ecg_quality`, `r_peak_outlier`, `heart_rate_bpm`; all required by default, so raw ECG is
+  rejected; `require_annotations=False` requires only `ecg`, e.g., for a pipeline with a custom extractor without
+  `ecg_processed_`). The legacy `EcgResultDataFrame` /
+  `is_ecg_result_dataframe` (`ECG_Raw`, ...) and `RPeakDataFrame` / `is_r_peak_dataframe` (`R_Peak_Idx`,
+  `RR_Interval` in seconds) are unchanged and used by the deprecated `EcgProcessor`; their documentation now points
+  to the current types (`RR_Interval` s -> `rr_interval_ms` ms, see `legacy_convert_rpeak_data`) (#98).
 - `biopsykit.utils.exceptions`: New `InsufficientRPeaksError(EcgProcessingError, ValueError)` for R-peak consumers
   that receive too few R-peaks.
 - `biopsykit.utils.exceptions`: New `InsufficientSignalDurationError(ValueError)`, a shared error for signals that are
@@ -681,6 +694,19 @@
   `load_logs_all_subjects`, `load_log_one_subject`, `load_withings_sleep_analyzer_raw_folder`) and
   `biopsykit.utils.file_handling.get_subject_dirs` now ignore macOS AppleDouble files (names starting with `._`)
   instead of failing or trying to parse them.
+- `biopsykit.plotting.lineplot`: Raw (not preaggregated) `y` values of object dtype holding finite `Decimal` values
+  and categorical columns with real, non-boolean numeric categories are aggregated to mean and standard error by their
+  numeric value (as float64), identical to float input. Before, they raised a `TypeError` (`unsupported operand
+  type(s) for -: 'float' and 'decimal.Decimal'` or `category dtype does not support aggregation 'mean'`), although
+  the same values already worked as preaggregated `mean` and `se` columns. Categories are never aggregated by their
+  codes. `Decimal("NaN")`, `None`, and `pd.NA` count as missing and propagate as NaN. Non-numeric values (e.g.,
+  strings, also numeric strings), complex values, and boolean or non-numeric categories raise a `TypeError`, and
+  infinite or float-overflowing `Decimal` values and integers a `ValueError`, naming the column, before a figure is
+  created. The input data is not modified. Raw object columns of Python numbers are now converted to float64 before
+  aggregation, so they give bit-identical results to float64 input; this can change the last digits (e.g., for 1000
+  values of `default_rng(0).normal(size=1000) * 1e3` in 5 phases of 200 values the mean of the first phase changes
+  from 15.263139659940608 to 15.263139659940594, largest difference of mean and error bars 5.7e-14). Float, integer,
+  nullable, and preaggregated input is otherwise unchanged.
 - `biopsykit.plotting`: Align line-plot x positions, means, standard errors, and tick labels for explicit category
   orders, preaggregated data, and hue groups with missing categories, including nullable numeric measurements. Preserve
   default string and categorical ordering. Raise a descriptive `ValueError` for missing x or hue values before
@@ -722,12 +748,40 @@
   integer regression targets) is removed. If the param grid swaps the final step so that the best estimators of the
   outer folds are a mix of classifiers and regressors, a `ValueError` is raised instead of returning fewer
   confusion matrices than folds. Classification results are unchanged.
+- `biopsykit.classification`: `compute_additional_metrics` and
+  `SklearnPipelinePermuter.compute_additional_metrics` (and thus `SklearnPipelinePermuter.metric_summary(
+  additional_metrics=...)`) now share one metric lookup and one fold aggregation (#112). Supported are scalar
+  scikit-learn metrics of the form `func(y_true, y_pred)` that are computed from the true and the hard predicted labels
+  of each fold (e.g., `"accuracy"`, `"f1"`, `"matthews_corrcoef"`). A metric is the name of a function in
+  `sklearn.metrics` or that name without the suffix `_score`; an unknown name or a non-function member of
+  `sklearn.metrics` (e.g., `cluster`) raises a `ValueError`. Non-scalar functions (e.g., `confusion_matrix`,
+  `roc_curve`) are not supported and fail with the error of the called function (`TypeError` or `ValueError`).
+  Probabilities or decision scores are not available, so metrics that expect them (e.g., `roc_auc_score`, `log_loss`,
+  `brier_score_loss`) are computed from hard labels and do not measure the quality of predicted probabilities; calls
+  that worked before keep working with the same values. The existing output column names are kept: the function returns
+  `mean_test_<sklearn name>`/`std_test_<sklearn name>` (e.g., `mean_test_accuracy_score`), the permuter method strips a
+  trailing `_score` (e.g., `mean_test_accuracy`). Names without an `_score` equivalent (e.g., `matthews_corrcoef`),
+  which the permuter method rejected before, now work there and are named like in the function. Values,
+  `pos_label`/`zero_division` handling, fold order and the mean/std over folds are unchanged (a fold with an undefined
+  score is still skipped by the mean/std, and a column that collides with an existing scoring column still fails on
+  join). Both entry points no longer fail with `unknown is not supported` when all outer folds have the same size
+  (`metric_summary` stores the fold labels as an object array whose numeric folds scikit-learn cannot classify); object
+  folds that hold only numbers are converted to a numeric array, string and mixed labels and the stored summary are
+  not changed. If this conversion, or the comparison of a converted fold with a list, tuple or array of the other
+  labels, would go through `float64` and merge integer labels above `2**53`, a `ValueError` is raised instead of a
+  changed score. The function no longer emits a pandas `FutureWarning` from `DataFrame.stack`.
 - `biopsykit.signals.ecg.event_extraction`: `RPeakExtractionNeurokit.extract()` returns typed empty R-peak results
   and an ECG with zero peak indicators and missing quality and heart rate for peak detection or quality estimation
   `ValueError` failures, fewer than two input samples, or fewer than four detected peaks under
   `handle_missing_events="warn"`/`"ignore"`. The `"warn"` policy emits a warning;
   `"raise"` raises `EcgProcessingError` with the original cause. Previous results are cleared before each call.
   Downstream components raise `InsufficientRPeaksError` for such empty results.
+- `biopsykit.signals`, `biopsykit.signals.ecg`: The public namespaces now export all their subpackages (#104).
+  `biopsykit.signals` lists `pep` in `__all__` and imports it, so `signals.pep` and `from biopsykit.signals import *`
+  work without an explicit `import biopsykit.signals.pep`. `biopsykit.signals.ecg` lists `aggregation` and
+  `outlier_correction` in `__all__` and imports both (before, `ecg.aggregation` raised `AttributeError` unless imported
+  explicitly, and `ecg.outlier_correction` only worked as a side effect of other imports). Explicit dotted imports behave
+  as before. Optional backends (e.g., `mne`) are still not imported at package import.
 - `biopsykit.signals.ecg.aggregation`: Heart-rate aggregation and resampling accept a grouping level as a string,
   list, or tuple consistently. Shortest-duration resampling preserves scalar subject IDs. Previously, IDs such as
   "1" and "11" could cause both subjects to be truncated to the duration of "1". Each subject now retains its own
