@@ -83,7 +83,7 @@ class TestProtocolHeartRateBpm:
         protocol.compute_hr_results("hr_phases")
         result = protocol.hr_results["hr_phases"]
         assert list(result.columns) == ["heart_rate_bpm"]
-        assert result.index.names == ["subject", "phase"]
+        assert result.index.names == ["participant", "phase"]
         np.testing.assert_allclose(result["heart_rate_bpm"].to_numpy(), EXPECTED_HR_PHASES, rtol=0, atol=1e-9)
 
     def test_hr_results_subphases_normalized(self, protocol):

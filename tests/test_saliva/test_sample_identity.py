@@ -16,12 +16,12 @@ TIMES = [-30, -1, 30, 40, 50, 60, 70]
 def multi_digit_data(labels=None, saliva_type="cortisol"):
     """One subject with 11 samples; concentration = (t / 10) ** 2 at t = 0, 10, ..., 100."""
     labels = labels or [f"S{i}" for i in range(1, 12)]
-    index = pd.MultiIndex.from_product([["a"], labels], names=["subject", "sample"])
+    index = pd.MultiIndex.from_product([["a"], labels], names=["participant", "sample"])
     return pd.DataFrame({saliva_type: np.arange(11.0) ** 2, "time": np.arange(11) * 10}, index=index)
 
 
 def two_subject_data():
-    index = pd.MultiIndex.from_product([["a", "b"], ["S1", "S2", "S3"]], names=["subject", "sample"])
+    index = pd.MultiIndex.from_product([["a", "b"], ["S1", "S2", "S3"]], names=["participant", "sample"])
     return pd.DataFrame({"cortisol": [1.0, 3.0, 5.0, 2.0, 4.0, 8.0]}, index=index)
 
 
@@ -58,7 +58,7 @@ class TestSampleOrder:
 
     def test_unsorted_integer_sample_level_is_sorted(self):
         # pandas keeps the stored level order [2, 0, 1] when unstacking
-        index = pd.MultiIndex(levels=[["a"], [2, 0, 1]], codes=[[0, 0, 0], [0, 1, 2]], names=["subject", "sample"])
+        index = pd.MultiIndex(levels=[["a"], [2, 0, 1]], codes=[[0, 0, 0], [0, 1, 2]], names=["participant", "sample"])
         data = pd.DataFrame({"cortisol": [5.0, 1.0, 3.0]}, index=index)
         assert data["cortisol"].unstack("sample").columns.tolist() == [2, 0, 1]
         result = auc(data, sample_times=[0, 10, 20])
@@ -71,7 +71,7 @@ class TestMultiDigitSampleIds:
         data = multi_digit_data(labels)
         from_column = auc(data)
         from_list = auc(data[["cortisol"]], sample_times=list(range(0, 110, 10)))
-        from_series = auc(data[["cortisol"]], sample_times=data["time"].droplevel("subject")[::-1])
+        from_series = auc(data[["cortisol"]], sample_times=data["time"].droplevel("participant")[::-1])
         assert from_column["cortisol_auc_g"].iloc[0] == AUC_MULTI_DIGIT
         pd.testing.assert_frame_equal(from_column, from_list)
         pd.testing.assert_frame_equal(from_column, from_series)
@@ -105,7 +105,7 @@ class TestLabeledSampleTimes:
         data = two_subject_data()
         positional = np.array([[-10, 0, 10], [-20, 0, 30]])
         expected = auc(data, sample_times=positional)
-        wide = pd.DataFrame(positional, index=pd.Index(["a", "b"], name="subject"), columns=["S1", "S2", "S3"])
+        wide = pd.DataFrame(positional, index=pd.Index(["a", "b"], name="participant"), columns=["S1", "S2", "S3"])
         shuffled = wide.loc[["b", "a"], ["S3", "S1", "S2"]]
         pd.testing.assert_frame_equal(auc(data, sample_times=shuffled), expected)
         pd.testing.assert_frame_equal(
@@ -126,10 +126,10 @@ class TestLabeledSampleTimes:
     def test_per_participant_times_matched_on_subset_of_index_levels(self):
         data = two_subject_data()
         data = data.assign(condition=["C", "C", "C", "I", "I", "I"]).set_index("condition", append=True)
-        data = data.reorder_levels(["condition", "subject", "sample"])
+        data = data.reorder_levels(["condition", "participant", "sample"])
         times = pd.DataFrame(
             [[-20, 0, 30], [-10, 0, 10], [0, 5, 10]],
-            index=pd.Index(["b", "a", "c"], name="subject"),
+            index=pd.Index(["b", "a", "c"], name="participant"),
             columns=pd.Index(["S1", "S2", "S3"], name="sample"),
         )
         result = auc(data, sample_times=times)
@@ -165,7 +165,9 @@ class TestLabeledSampleTimes:
     def test_additional_labels_are_ignored(self):
         data = two_subject_data()
         times = pd.DataFrame(
-            [[-10, 0, 10, 20]] * 3, index=pd.Index(["a", "b", "c"], name="subject"), columns=["S1", "S2", "S3", "S4"]
+            [[-10, 0, 10, 20]] * 3,
+            index=pd.Index(["a", "b", "c"], name="participant"),
+            columns=["S1", "S2", "S3", "S4"],
         )
         pd.testing.assert_frame_equal(auc(data, sample_times=times), auc(data, sample_times=[[-10, 0, 10]] * 2))
 
@@ -176,7 +178,7 @@ class TestLabeledSampleTimes:
             (pd.Series([-10, 0, 10], index=[1, 2, 3]), r"sample labels \['S1', 'S2', 'S3'\]"),
             (pd.Series([-10, 0, 10, 20], index=["S1", "S2", "S3", "S3"]), r"duplicate index: \['S3'\]"),
             (
-                pd.DataFrame([[-10, 0, 10]], index=pd.Index(["a"], name="subject"), columns=["S1", "S2", "S3"]),
+                pd.DataFrame([[-10, 0, 10]], index=pd.Index(["a"], name="participant"), columns=["S1", "S2", "S3"]),
                 r"participants \['b'\]",
             ),
             (
@@ -185,17 +187,19 @@ class TestLabeledSampleTimes:
             ),
             (
                 pd.DataFrame(
-                    [[-10, 0, 10, 0]] * 2, index=pd.Index(["a", "b"], name="subject"), columns=[*"S1 S2 S3 S3".split()]
+                    [[-10, 0, 10, 0]] * 2,
+                    index=pd.Index(["a", "b"], name="participant"),
+                    columns=[*"S1 S2 S3 S3".split()],
                 ),
                 r"duplicate sample labels \(columns\): \['S3'\]",
             ),
             (
                 pd.DataFrame(
-                    [[-10, 0, 10]] * 2, index=pd.Index(["a", "a"], name="subject"), columns=["S1", "S2", "S3"]
+                    [[-10, 0, 10]] * 2, index=pd.Index(["a", "a"], name="participant"), columns=["S1", "S2", "S3"]
                 ),
                 r"duplicate participant labels \(index\): \['a'\]",
             ),
-            (pd.Series([-10, 0, 10], index=pd.Index(["S1", "S2", "S3"], name="subject")), "'sample' index level"),
+            (pd.Series([-10, 0, 10], index=pd.Index(["S1", "S2", "S3"], name="participant")), "'sample' index level"),
             (pd.DataFrame({"time": [-10, 0, 10] * 2, "x": 0}, index=two_subject_data().index), "exactly one column"),
         ],
     )
@@ -221,7 +225,7 @@ class TestLabeledSampleTimes:
 
 class TestPositionalSampleTimes:
     def test_one_sample_several_participants(self):
-        index = pd.MultiIndex.from_product([["a", "b", "c"], ["S1"]], names=["subject", "sample"])
+        index = pd.MultiIndex.from_product([["a", "b", "c"], ["S1"]], names=["participant", "sample"])
         data = pd.DataFrame({"cortisol": [1.0, 2.0, 3.0]}, index=index)
         for times in ([[0], [1], [2]], np.zeros((3, 1, 1)), [5]):
             result = auc(data, sample_times=times)
@@ -301,7 +305,7 @@ class TestExampleData:
 def pre_post_data(labels=("pre", "post", "followup"), n_subjects=2):
     """Cortisol 1, 4, 9 at times 0, 30, 60 (in collection order); auc_g = 270, auc_i = 210."""
     subjects = [f"s{i}" for i in range(n_subjects)]
-    index = pd.MultiIndex.from_product([subjects, list(labels)], names=["subject", "sample"])
+    index = pd.MultiIndex.from_product([subjects, list(labels)], names=["participant", "sample"])
     return pd.DataFrame({"cortisol": [1.0, 4.0, 9.0] * n_subjects, "time": [0, 30, 60] * n_subjects}, index=index)
 
 
@@ -339,7 +343,7 @@ class TestOrder:
         data = pre_post_data()[["cortisol"]].assign(sample_no=[1, 2, 3] * 2).set_index("sample_no", append=True)
         result = auc(data, order="sample_no", sample_times=[0, 30, 60])
         self.assert_auc(result)
-        assert result.index.names == ["subject"]
+        assert result.index.names == ["participant"]
         data = pre_post_data().set_index("time", append=True)
         self.assert_auc(auc(data, order="time"))
 
@@ -362,7 +366,7 @@ class TestOrder:
             (["pre", "post"], r"does not contain the sample labels \['followup'\]"),
             (["pre", "post", "post", "followup"], r"duplicate sample labels: \['post'\]"),
             ("unknown", "neither an index level nor a column"),
-            ("subject", "does not define a unique sample order"),
+            ("participant", "does not define a unique sample order"),
         ],
     )
     def test_invalid_order_raises(self, order, match):
@@ -373,7 +377,7 @@ class TestOrder:
 
     def test_participant_level_of_single_participant_raises(self):
         with pytest.raises(ValueError, match="does not define a unique sample order"):
-            auc(pre_post_data(n_subjects=1), order="subject")
+            auc(pre_post_data(n_subjects=1), order="participant")
 
     def test_name_that_is_level_and_column_raises(self):
         data = pre_post_data().assign(sample_no=[1, 2, 3] * 2).set_index("sample_no", append=True)

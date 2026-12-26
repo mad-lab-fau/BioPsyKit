@@ -6,8 +6,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from biopsykit.io.io import _apply_index_cols
+from biopsykit.io.io import _apply_index_cols, _resolve_participant_col
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_has_columns
+from biopsykit.utils._participant_level import (
+    DEFAULT_PARTICIPANT_LEVEL,
+    _get_participant_level,
+    _resolve_participant_level,
+)
 from biopsykit.utils._types_internal import path_t
 from biopsykit.utils.dtypes import (
     BiomarkerRawDataFrame,
@@ -41,6 +46,7 @@ def load_saliva_plate(
     regex_str: str | None = None,
     sample_times: Sequence[int] | None = None,
     condition_list: Sequence | dict[str, Sequence] | pd.Index | None = None,
+    participant_level: str | None = None,
     **kwargs,
 ) -> SalivaRawDataFrame:
     r"""Read saliva from an Excel sheet in 'plate' format. Wraps load_biomarker_results() for compatibilty.
@@ -53,15 +59,15 @@ def load_saliva_plate(
 
         * "Vp01 S1"
           => ``r"(Vp\d+) (S\d+)"`` (this is the default pattern, you can also just set ``regex_str`` to ``None``)
-          => data ``[Vp01, S1]`` in two columns: ``subject``, ``sample``
+          => data ``[Vp01, S1]`` in two columns: ``participant``, ``sample``
           (unless column names are explicitly specified in ``id_col_names``)
         * "Vp01 T1 S1" ... "Vp01 T1 S12" (only *numeric* characters in day/sample)
           => ``r"(Vp\d+) (T\d+) (S\d+)"``
-          => three columns: ``subject``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          => three columns: ``participant``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
           (unless column names are explicitly specified in ``id_col_names``)
         * "Vp01 T1 S1" ... "Vp01 T1 SA" (also *letter* characters in day/sample)
           => ``r"(Vp\d+) (T\w+) (S\w+)"``
-          => three columns: ``subject``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          => three columns: ``participant``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
           (unless column names are explicitly specified in ``id_col_names``)
 
     Use ``\d+`` (or ``\w+``) instead of ``\d`` (or ``\w``) in the capture groups: a single ``\d`` only matches
@@ -86,7 +92,8 @@ def load_saliva_plate(
         column name of the Excel sheet containing saliva data to be analyzed.
         Default: Select default column name based on ``biomarker_type``, e.g. ``cortisol`` => ``cortisol (nmol/l)``
     id_col_names: list of str, optional
-        names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
+        names of the extracted ID column names. ``None`` to use the default column names
+        (['participant', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject ID, day ID and sample ID from the sample identifier.
         ``None`` to use default regex string (``r"(Vp\d+) (S\d+)"``)
@@ -94,6 +101,10 @@ def load_saliva_plate(
         times at which saliva samples were collected
     condition_list: 1d-array, optional
         list of conditions which subjects were assigned to
+    participant_level : str, optional
+        name of the index level with participant IDs. Must be one of ``id_col_names`` if they are specified. ``None``
+        uses the default name ``participant`` (the former default name ``subject`` is still recognized in
+        ``id_col_names``, but deprecated). Default: ``None``
     **kwargs
         Additional parameters that are passed to :func:`pandas.read_excel`
 
@@ -126,6 +137,7 @@ def load_saliva_plate(
             regex_str=regex_str,
             sample_times=sample_times,
             condition_list=condition_list,
+            participant_level=participant_level,
             **kwargs,
         )
     )
@@ -136,6 +148,7 @@ def save_saliva(
     data: SalivaRawDataFrame,
     saliva_type: str | None = "cortisol",
     as_wide_format: bool | None = False,
+    participant_level: str | None = None,
 ):
     """Save saliva data to csv file.
 
@@ -150,6 +163,9 @@ def save_saliva(
     as_wide_format : bool, optional
         ``True`` to save data in wide format (and flatten all index levels), ``False`` to save data in long-format.
         Default: ``False``
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Raises
     ------
@@ -163,10 +179,11 @@ def save_saliva(
     file_path = Path(file_path)
     _assert_file_extension(file_path, [".csv", ".xls", ".xlsx"])
 
-    is_saliva_raw_dataframe(data, saliva_type)
+    participant_level = _get_participant_level(data, participant_level)
+    is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
     if as_wide_format:
         levels = list(data.index.names)
-        levels.remove("subject")
+        levels.remove(participant_level)
         data = data.unstack(level=levels)
         data.columns = ["_".join(col) for col in data.columns]
 
@@ -185,13 +202,14 @@ def load_saliva_wide_format(
     condition_col: str | None = None,
     additional_index_cols: str | Sequence[str] | None = None,
     sample_times: Sequence[int] | None = None,
+    participant_level: str | None = None,
     **kwargs,
 ) -> SalivaRawDataFrame:
     """Load saliva data that is in wide-format from csv file.
 
     It will return a `SalivaRawDataFrame`, a long-format dataframe that complies with BioPsyKit's naming convention,
-    i.e., the subject ID index will be named ``subject``, the sample index will be names ``sample``,
-    and the value column will be named after the saliva biomarker type.
+    i.e., the participant ID index will be named ``participant`` (configurable via ``participant_level``), the sample
+    index will be named ``sample``, and the value column will be named after the saliva biomarker type.
 
     Parameters
     ----------
@@ -199,11 +217,9 @@ def load_saliva_wide_format(
         path to file
     saliva_type: str
         saliva type to load from file. Example: ``cortisol``
-    subject_col: str, optional
-        name of column containing subject IDs or ``None`` to use the default column name ``subject``.
-        According to BioPsyKit's convention, the subject ID column is expected to have the name ``subject``.
-        If the subject ID column in the file has another name, the column will be renamed in the dataframe
-        returned by this function. Default: ``None``
+    subject_col : str, optional
+        name of the column containing participant IDs or ``None`` to use the default column name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     condition_col : str, optional
         name of the column containing condition assignments or ``None`` if no conditions are present.
         According to BioPsyKit's convention, the condition column is expected to have the name ``condition``.
@@ -215,6 +231,10 @@ def load_saliva_wide_format(
         or ``None`` for no additional index levels. Default: ``None``
     sample_times: list of int, optional
         times at which saliva samples were collected or ``None`` if no sample times should be specified.
+        Default: ``None``
+    participant_level : str, optional
+        name of the index level with participant IDs in the returned dataframe or ``None`` to use the default name
+        ``participant``. If the column in the file is named ``subject``, ``None`` keeps this name (deprecated).
         Default: ``None``
     **kwargs
         Additional parameters that are passed to :func:`pandas.read_csv` or :func:`pandas.read_excel`
@@ -235,17 +255,9 @@ def load_saliva_wide_format(
     _assert_file_extension(file_path, [".csv", ".xls", ".xlsx"])
     data = _read_dataframe(file_path, **kwargs)
 
-    if subject_col is None:
-        subject_col = "subject"
-
-    _assert_has_columns(data, [[subject_col]])
-
-    if subject_col != "subject":
-        # rename column
-        data = data.rename(columns={subject_col: "subject"})
-        subject_col = "subject"
-
-    index_cols = [subject_col]
+    subject_col, participant_level = _resolve_participant_col(data, subject_col, participant_level)
+    data = data.rename(columns={subject_col: participant_level})
+    index_cols = [participant_level]
 
     data, condition_col = _get_condition_col(data, condition_col)
 
@@ -262,7 +274,7 @@ def load_saliva_wide_format(
         _check_sample_times(len(data), num_subjects, sample_times)
         data["time"] = np.array(sample_times * num_subjects)
 
-    is_saliva_raw_dataframe(data, saliva_type)
+    is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
 
     return _SalivaRawDataFrame(data)
 
@@ -278,6 +290,7 @@ def load_biomarker_results(
     condition_list: Sequence | dict[str, Sequence] | pd.Index | None = None,
     check_number_samples: bool = True,
     replace_strings_missing: bool = True,
+    participant_level: str | None = None,
     **kwargs,
 ) -> BiomarkerRawDataFrame:
     r"""Load biomarker results from Excel file.
@@ -293,7 +306,8 @@ def load_biomarker_results(
     data_col: str, optional
         name of column containing biomarker data or ``None`` to use the default column name.
     id_col_names: list of str, optional
-        names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
+        names of the extracted ID column names. ``None`` to use the default column names
+        (['participant', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject, day, and sample ID from sample ID column.
         ``None`` to use the default regular expression ``r"(VP\d+)-(T\w+)-(B\w+)"``.
@@ -315,6 +329,10 @@ def load_biomarker_results(
     replace_strings_missing : bool, optional
         ``True`` to replace strings indicating missing  in the biomarker data with NaN values,
         ``False`` to keep the strings. Default: ``True``
+    participant_level : str, optional
+        name of the index level with participant IDs. Must be one of ``id_col_names`` if they are specified. ``None``
+        uses the default name ``participant`` (the former default name ``subject`` is still recognized in
+        ``id_col_names``, but deprecated). Default: ``None``
     **kwargs
         Additional parameters that are passed to :func:`pandas.read_excel`
 
@@ -348,7 +366,13 @@ def load_biomarker_results(
     df_biomarker = _try_read_plate_excel(file_path, sample_id_col, data_col, **kwargs)
 
     cols = df_biomarker[sample_id_col].str.extract(regex_str)
-    id_col_names = _get_id_columns(id_col_names, cols)
+    id_col_names = _get_id_columns(id_col_names, cols, participant_level)
+    participant_level = _resolve_participant_level(id_col_names, participant_level)
+    if participant_level not in id_col_names:
+        raise ValueError(
+            f"No '{participant_level}' in 'id_col_names' ({list(id_col_names)})! "
+            "Use 'participant_level' to specify which of them contains the participant IDs."
+        )
 
     df_biomarker[id_col_names] = cols
     _assert_unique_sample_ids(df_biomarker, sample_id_col, id_col_names, regex_str)
@@ -358,9 +382,9 @@ def load_biomarker_results(
     df_biomarker = df_biomarker.set_index(id_col_names)
 
     if condition_list is not None:
-        df_biomarker = _apply_condition_list(df_biomarker, condition_list)
+        df_biomarker = _apply_condition_list(df_biomarker, condition_list, participant_level)
 
-    num_subjects = len(df_biomarker.index.get_level_values("subject").unique())
+    num_subjects = len(df_biomarker.index.get_level_values(participant_level).unique())
 
     if check_number_samples:
         _check_num_samples(len(df_biomarker), num_subjects)
@@ -382,7 +406,7 @@ def load_biomarker_results(
             and delete the values or replace them by NaN!"""
         ) from e
 
-    is_biomarker_raw_dataframe(df_biomarker, biomarker_type=biomarker_type)
+    is_biomarker_raw_dataframe(df_biomarker, biomarker_type=biomarker_type, participant_level=participant_level)
 
     return _BiomarkerRawDataFrame(df_biomarker)
 
@@ -498,43 +522,54 @@ def _check_sample_times(num_samples: int, num_subjects: int, sample_times: Seque
 
 
 def _parse_condition_list(
-    data: pd.DataFrame, condition_list: Sequence | dict[str, Sequence] | pd.Index
+    data: pd.DataFrame, condition_list: Sequence | dict[str, Sequence] | pd.Index, participant_level: str | None = None
 ) -> SubjectConditionDataFrame:
+    participant_level = _get_participant_level(data, participant_level)
     if isinstance(condition_list, list | np.ndarray):
         # Add Condition as new index level
         condition_list = pd.DataFrame(
             condition_list,
             columns=["condition"],
-            index=data.index.get_level_values("subject").unique(),
+            index=data.index.get_level_values(participant_level).unique(),
         )
     elif isinstance(condition_list, dict):
         condition_list = [(subject, cond) for cond in condition_list for subject in condition_list[cond]]
-        condition_list = pd.DataFrame(condition_list, columns=["subject", "condition"])
-        condition_list = condition_list.set_index("subject")
+        condition_list = pd.DataFrame(condition_list, columns=[participant_level, "condition"])
+        condition_list = condition_list.set_index(participant_level)
     elif isinstance(condition_list, pd.DataFrame):
-        condition_list = condition_list.reset_index().set_index("subject")
+        # the participant level of the condition list can have another name than the one of the data
+        condition_list = condition_list.reset_index()
+        if participant_level not in condition_list.columns:
+            list_level = _resolve_participant_level(condition_list.columns)
+            condition_list = condition_list.rename(columns={list_level: participant_level})
+        condition_list = condition_list.set_index(participant_level)
 
-    is_subject_condition_dataframe(condition_list)
+    is_subject_condition_dataframe(condition_list, participant_level=participant_level)
     return _SubjectConditionDataFrame(condition_list)
 
 
 def _apply_condition_list(
     data: pd.DataFrame,
     condition_list: Sequence | dict[str, Sequence] | pd.Index | None = None,
+    participant_level: str | None = None,
 ):
-    condition_list = _parse_condition_list(data, condition_list)
+    participant_level = _get_participant_level(data, participant_level)
+    condition_list = _parse_condition_list(data, condition_list, participant_level)
 
     data = (
-        data.join(condition_list).set_index("condition", append=True).reorder_levels(["condition", "subject", "sample"])
+        data.join(condition_list)
+        .set_index("condition", append=True)
+        .reorder_levels(["condition", participant_level, "sample"])
     )
     return data
 
 
-def _get_id_columns(id_col_names: Sequence[str], extracted_cols: pd.DataFrame):
+def _get_id_columns(id_col_names: Sequence[str], extracted_cols: pd.DataFrame, participant_level: str | None = None):
     if id_col_names is None:
-        id_col_names = ["subject", "sample"]
+        participant_level = participant_level or DEFAULT_PARTICIPANT_LEVEL
+        id_col_names = [participant_level, "sample"]
         if len(extracted_cols.columns) == 3:
-            id_col_names = ["subject", "day", "sample"]
+            id_col_names = [participant_level, "day", "sample"]
     elif len(id_col_names) != len(extracted_cols.columns):
         raise ValueError(
             f"Number of 'id_col_names' must match length of extracted index columns! "

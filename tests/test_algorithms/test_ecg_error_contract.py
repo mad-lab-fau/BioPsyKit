@@ -704,7 +704,7 @@ def test_compute_hrv_results_too_few_rpeaks_give_nan_row_and_warning(n_peaks, co
         assert result.loc[("Vp01", phase)].notna().any()
     else:
         assert len(caught) == 1
-        assert f"subject 'Vp01', phase '{phase}'" in str(caught[0].message)
+        assert f"participant 'Vp01', phase '{phase}'" in str(caught[0].message)
         assert "R-peaks" in str(caught[0].message)
         assert result.loc[("Vp01", phase)].isna().all()
         # all other phases are unchanged (the NaN row can add length-dependent columns that other phases do not have)
@@ -725,7 +725,7 @@ def test_compute_hrv_results_warns_once_per_affected_phase_and_names_all_of_them
     names = " ".join(str(w.message) for w in caught)
     for subject, phases in data.items():
         for phase in phases:
-            assert f"subject '{subject}', phase '{phase}'" in names
+            assert f"participant '{subject}', phase '{phase}'" in names
 
 
 def test_compute_hrv_results_subphase_with_too_few_rpeaks_names_subphase(protocol_rpeaks):
@@ -737,14 +737,14 @@ def test_compute_hrv_results_subphase_with_too_few_rpeaks_names_subphase(protoco
     kwargs = {"split_into_subphases": True, "params": {"split_into_subphases": {"A": 60, "B": 60}}}
     reference, _ = _compute({"Vp01": {"Baseline": base}, "Vp02": data["Vp02"]}, **kwargs)
     result, caught = _compute(data, **kwargs)
-    vp01 = [w for w in caught if "subject 'Vp01'" in str(w.message)]
+    vp01 = [w for w in caught if "participant 'Vp01'" in str(w.message)]
     assert len(vp01) == 1
-    assert "subject 'Vp01', phase 'Baseline', subphase 'B'" in str(vp01[0].message)
+    assert "participant 'Vp01', phase 'Baseline', subphase 'B'" in str(vp01[0].message)
     assert "R-peaks" in str(vp01[0].message)
     # a subphase without any R-peak (Vp02 Baseline is shorter than 120 s) is NaN with a named warning as well
     empty = [w for w in caught if "no R-peaks" in str(w.message)]
     assert empty
-    assert all("subject 'Vp02', phase 'Baseline'" in str(w.message) for w in empty)
+    assert all("participant 'Vp02', phase 'Baseline'" in str(w.message) for w in empty)
     assert result.loc[("Vp01", "Baseline", "B")].isna().all()
     assert result.loc[("Vp01", "Baseline", "A")].notna().any()
     # the other subject is unchanged
