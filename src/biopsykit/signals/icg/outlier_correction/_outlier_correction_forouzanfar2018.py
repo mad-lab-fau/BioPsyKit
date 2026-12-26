@@ -77,6 +77,7 @@ class OutlierCorrectionForouzanfar2018(BaseBPointOutlierCorrection):
         verbose = kwargs.get("verbose", False)
         is_b_point_dataframe(b_points)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(b_points, c_points)
 
         corrected_b_points = pd.DataFrame(index=b_points.index, columns=["b_point_sample"])
 
@@ -118,7 +119,7 @@ class OutlierCorrectionForouzanfar2018(BaseBPointOutlierCorrection):
 
         if verbose:
             print("No more outliers got detected!")
-        corrected_b_points = corrected_b_points.astype({"b_point_sample": "Int64", "nan_reason": "object"})
+        corrected_b_points = self._cast_b_point_dtypes(corrected_b_points)
         is_b_point_dataframe(corrected_b_points)
 
         self.points_ = corrected_b_points

@@ -10,11 +10,11 @@ __all__ = ["BPointExtractionLozano2007LinearRegression", "BPointExtractionLozano
 from biopsykit.utils.dtypes import (
     CPointDataFrame,
     HeartbeatSegmentationDataFrame,
-    IcgRawDataFrame,
+    IcgDerivativeDataFrame,
     is_b_point_dataframe,
     is_c_point_dataframe,
     is_heartbeat_segmentation_dataframe,
-    is_icg_raw_dataframe,
+    is_icg_derivative_dataframe,
 )
 
 
@@ -60,7 +60,7 @@ class BPointExtractionLozano2007LinearRegression(BaseBPointExtraction, CanHandle
     def extract(
         self,
         *,
-        icg: IcgRawDataFrame,
+        icg: IcgDerivativeDataFrame,
         heartbeats: HeartbeatSegmentationDataFrame,
         c_points: CPointDataFrame,
         sampling_rate_hz: float,
@@ -75,7 +75,9 @@ class BPointExtractionLozano2007LinearRegression(BaseBPointExtraction, CanHandle
         Parameters
         ----------
         icg : :class:`~pandas.DataFrame`
-            ICG derivative signal
+            ICG derivative signal (column ``icg_der``, :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`).
+            The raw impedance (column ``icg``) raises a ``ValidationError``. The signal values are not used by this
+            algorithm, but the input schema is the same as for all other B-point algorithms.
         heartbeats : :class:`~pandas.DataFrame`
             Segmented heartbeats. Each row contains start, end, and R-peak location (in samples
             from beginning of signal) of that heartbeat, index functions as id of heartbeat
@@ -97,9 +99,10 @@ class BPointExtractionLozano2007LinearRegression(BaseBPointExtraction, CanHandle
 
         """
         self._check_valid_missing_handling()
-        is_icg_raw_dataframe(icg)
+        is_icg_derivative_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(heartbeats, c_points)
 
         # result dfs
         b_points = pd.DataFrame(index=heartbeats.index, columns=["b_point_sample", "nan_reason"])
@@ -185,7 +188,7 @@ class BPointExtractionLozano2007QuadraticRegression(BaseBPointExtraction, CanHan
     def extract(
         self,
         *,
-        icg: IcgRawDataFrame,
+        icg: IcgDerivativeDataFrame,
         heartbeats: HeartbeatSegmentationDataFrame,
         c_points: CPointDataFrame,
         sampling_rate_hz: float,
@@ -200,7 +203,9 @@ class BPointExtractionLozano2007QuadraticRegression(BaseBPointExtraction, CanHan
         Parameters
         ----------
         icg : :class:`~pandas.DataFrame`
-            ICG derivative signal
+            ICG derivative signal (column ``icg_der``, :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`).
+            The raw impedance (column ``icg``) raises a ``ValidationError``. The signal values are not used by this
+            algorithm, but the input schema is the same as for all other B-point algorithms.
         heartbeats : :class:`~pandas.DataFrame`
             Segmented heartbeats. Each row contains start, end, and R-peak location (in samples
             from beginning of signal) of that heartbeat, index functions as id of heartbeat
@@ -222,9 +227,10 @@ class BPointExtractionLozano2007QuadraticRegression(BaseBPointExtraction, CanHan
 
         """
         self._check_valid_missing_handling()
-        is_icg_raw_dataframe(icg)
+        is_icg_derivative_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(heartbeats, c_points)
 
         # result dfs
         b_points = pd.DataFrame(index=heartbeats.index, columns=["b_point_sample", "nan_reason"])

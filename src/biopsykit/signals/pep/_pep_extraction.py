@@ -1,12 +1,14 @@
 import warnings
 from typing import Literal
 
+import numpy as np
 import pandas as pd
 from typing_extensions import Self
 
 __all__ = ["PepExtraction"]
 
 from biopsykit.signals._base_extraction import HANDLE_MISSING_EVENTS, BaseExtraction, CanHandleMissingEventsMixin
+from biopsykit.signals._heartbeat_alignment import _align_to_heartbeat_ids
 from biopsykit.utils.dtypes import (
     BPointDataFrame,
     HeartbeatSegmentationDataFrame,
@@ -45,27 +47,56 @@ class PepExtraction(BaseExtraction, CanHandleMissingEventsMixin):
     ) -> Self:
         """Compute PEP from Q-peak samples and B-point locations.
 
-        Args:
-            heartbeats:
-                Heartbeat locations as DataFrame
-            q_peak_samples:
-                ECG signal as DataFrame
-            b_point_samples:
-                ICG signal as DataFrame
-            sampling_rate_hz:
-                Sampling rate of the signals in Hz
+        The three tables are matched by their ``heartbeat_id`` index labels, not by their row order. The result
+        follows the row order of ``heartbeats``.
+
+        Only the minimal columns of the three dataframe formats are required. The following optional columns are
+        used if present:
+
+        * ``heartbeats["rr_interval_sample"]`` (RR interval to the next heartbeat in samples): if absent, the columns
+          ``rr_interval_sample``, ``rr_interval_ms`` and ``heart_rate_bpm`` of the result are missing values. They
+          are not reconstructed because they cannot be derived reliably from a subset of heartbeats.
+        * ``heartbeats["start_time"]``: if present, it is passed through to the column ``heartbeat_start_time`` of
+          the result (unit and dtype as in ``heartbeats``); otherwise the result has no such column.
+        * ``q_peak_samples["nan_reason"]`` and ``b_point_samples["nan_reason"]``: if absent, the corresponding events
+          have no reason. The reason of the B-point takes precedence over the reason of the Q-peak, and
+          ``"negative_pep"`` overrides both if negative PEPs are set to NaN or zero.
+
+        Parameters
+        ----------
+        heartbeats : :class:`~pandas.DataFrame`
+            Heartbeat segmentation (``HeartbeatSegmentationDataFrame``)
+        q_peak_samples : :class:`~pandas.DataFrame`
+            Q-peak samples (``QPeakDataFrame``). Must contain exactly the unique heartbeat IDs of ``heartbeats``.
+        b_point_samples : :class:`~pandas.DataFrame`
+            B-point samples (``BPointDataFrame``). Must contain exactly the unique heartbeat IDs of ``heartbeats``.
+        sampling_rate_hz : float
+            Sampling rate of the signals in Hz
 
         Returns
         -------
-            self
+        self
+            The PEP results are stored in ``pep_results_`` (PEP in samples and in milliseconds)
+
+        Raises
+        ------
+        :exc:`~biopsykit.utils.exceptions.ValidationError`
+            If one of the inputs has an invalid format, if heartbeat IDs are duplicated in one of the tables, or if the
+            tables do not contain the same heartbeat IDs (missing or additional IDs)
+
         """
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_b_point_dataframe(b_point_samples)
         is_q_peak_dataframe(q_peak_samples)
         self._check_valid_missing_handling()
         self._check_valid_handle_pep()
+        q_peak_samples = _align_to_heartbeat_ids(
+            heartbeats, q_peak_samples, reference_name="heartbeats", other_name="q_peak_samples"
+        )
+        b_point_samples = _align_to_heartbeat_ids(
+            heartbeats, b_point_samples, reference_name="heartbeats", other_name="b_point_samples"
+        )
 
-        # do something
         pep_results = pd.DataFrame(
             index=heartbeats.index,
             columns=[
@@ -92,18 +123,23 @@ class PepExtraction(BaseExtraction, CanHandleMissingEventsMixin):
                 raise EventExtractionError(missing_str)
             return self
 
+        if "rr_interval_sample" in heartbeats.columns:
+            rr_interval_sample = pd.to_numeric(heartbeats["rr_interval_sample"])
+        else:
+            rr_interval_sample = pd.Series(np.nan, index=heartbeats.index)
         pep_results = pep_results.assign(
-            heartbeat_start_time=heartbeats["start_time"],
             heartbeat_start_sample=pd.to_numeric(heartbeats["start_sample"]),
             heartbeat_end_sample=pd.to_numeric(heartbeats["end_sample"]),
             r_peak_sample=pd.to_numeric(heartbeats["r_peak_sample"]),
-            rr_interval_sample=pd.to_numeric(heartbeats["rr_interval_sample"]),
-            rr_interval_ms=pd.to_numeric(heartbeats["rr_interval_sample"] / sampling_rate_hz * 1000),
-            heart_rate_bpm=pd.to_numeric(60 / (heartbeats["rr_interval_sample"] / sampling_rate_hz)),
+            rr_interval_sample=rr_interval_sample,
+            rr_interval_ms=pd.to_numeric(rr_interval_sample / sampling_rate_hz * 1000),
+            heart_rate_bpm=pd.to_numeric(60 / (rr_interval_sample / sampling_rate_hz)),
             q_peak_sample=pd.to_numeric(q_peak_samples["q_peak_sample"]),
             b_point_sample=pd.to_numeric(b_point_samples["b_point_sample"]),
             pep_sample=pd.to_numeric(b_point_samples["b_point_sample"] - q_peak_samples["q_peak_sample"]),
         )
+        if "start_time" in heartbeats.columns:
+            pep_results = pep_results.assign(heartbeat_start_time=heartbeats["start_time"])
 
         pep_results = pep_results.assign(
             pep_ms=pep_results["pep_sample"] / sampling_rate_hz * 1000,
@@ -138,10 +174,17 @@ class PepExtraction(BaseExtraction, CanHandleMissingEventsMixin):
         b_points: BPointDataFrame,
     ) -> pd.DataFrame:
         # extract nan_reason from q_peak_samples and add to pep_results
-        pep_results = pep_results.assign(nan_reason=q_peaks["nan_reason"])
+        # (nan_reason is an optional column of the event tables, missing reasons stay missing)
+        nan_reason_q_peak = (
+            q_peaks["nan_reason"] if "nan_reason" in q_peaks.columns else pd.Series(pd.NA, index=q_peaks.index)
+        )
+        pep_results = pep_results.assign(nan_reason=nan_reason_q_peak.astype("object"))
         # TODO add option to store multiple nan_reasons in one column?
         # extract nan_reason from b_point_samples
-        nan_reason_b_point = b_points["nan_reason"].loc[~b_points["nan_reason"].isna()]
+        if "nan_reason" in b_points.columns:
+            nan_reason_b_point = b_points["nan_reason"].loc[~b_points["nan_reason"].isna()]
+        else:
+            nan_reason_b_point = pd.Series(dtype="object")
         # add nan_reason to pep_results
         if not nan_reason_b_point.empty:
             pep_results.loc[nan_reason_b_point.index, "nan_reason"] = nan_reason_b_point

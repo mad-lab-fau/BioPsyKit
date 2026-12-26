@@ -80,8 +80,8 @@ def _split_rpeak_dict_into_subphases(data_dict: dict, subphases: dict[str, Any])
     R-peak times.
 
     Subphase times are relative to the time of the first R-peak and follow the same boundary rule as
-    :func:`~biopsykit.utils.data_processing.split_dict_into_subphases`: half-open ``(start, end]``, a subphase
-    starting at 0 includes the first R-peak. An R-peak exactly on a boundary belongs only to the earlier subphase.
+    :func:`~biopsykit.utils.data_processing.split_dict_into_subphases`: half-open ``[start, end)``, a subphase
+    starting at 0 includes the first R-peak. An R-peak exactly on a boundary belongs only to the later subphase.
     If the duration of the last subphase is 0, it lasts until (and includes) the last R-peak. Rules for invalid and
     missing data:
 

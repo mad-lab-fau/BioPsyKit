@@ -2,7 +2,7 @@ from biopsykit.signals._base_extraction import BaseExtraction
 
 __all__ = ["BaseCPointExtraction"]
 
-from biopsykit.utils.dtypes import CPointDataFrame, HeartbeatSegmentationDataFrame, IcgRawDataFrame
+from biopsykit.utils.dtypes import CPointDataFrame, HeartbeatSegmentationDataFrame, IcgDerivativeDataFrame
 
 
 class BaseCPointExtraction(BaseExtraction):
@@ -11,6 +11,6 @@ class BaseCPointExtraction(BaseExtraction):
     points_: CPointDataFrame
 
     def extract(
-        self, *, icg: IcgRawDataFrame, heartbeats: HeartbeatSegmentationDataFrame, sampling_rate_hz: float | None
+        self, *, icg: IcgDerivativeDataFrame, heartbeats: HeartbeatSegmentationDataFrame, sampling_rate_hz: float | None
     ):
         raise NotImplementedError("This is an abstract method and needs to be implemented in a subclass.")
