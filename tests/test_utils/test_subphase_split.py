@@ -58,17 +58,42 @@ def test_tuple_subphases_by_time_not_rows():
     assert _offsets(split["B"]) == [20, 22, 24, 26, 28, 30, 32, 34, 36, 38]  # [20, 40)
 
 
+def test_resample_sec_starts_at_zero_and_does_not_extrapolate():
+    df = _datetime_df(
+        np.arange(0, 100, 1.2), values=np.arange(0, 100, 1.2) * 2
+    )  # value = 2 * seconds, last beat 99.6 s
+    resampled = resample_sec(df)
+    assert resampled.index.name == "time"
+    assert list(resampled.index) == list(np.arange(0.0, 100.0))  # 0 ... ceil(99.6) - 1 = 99 s
+    assert resampled["heart_rate_bpm"].iloc[0] == df["heart_rate_bpm"].iloc[0]  # the first value of the data
+    np.testing.assert_allclose(resampled["heart_rate_bpm"].to_numpy(), 2 * resampled.index.to_numpy())
+    # the last sample (99 s) lies inside the data (99.6 s): no extrapolation
+    assert resampled.index[-1] < (df.index[-1] - df.index[0]).total_seconds()
+
+
 def test_resampled_numeric_seconds_index_is_half_open():
-    df = resample_sec(_datetime_df(np.arange(0, 100, 1.2)))  # float index 1..N seconds since phase start
-    assert df.index[0] == 1
+    df = resample_sec(_datetime_df(np.arange(0, 100, 1.2)))  # float index 0..99 seconds since phase start
+    assert df.index[0] == 0
     split = split_dict_into_subphases({"S": df}, {"A": 20, "B": 30, "C": 0})["S"]
-    # [0, 20): the first resampled sample is at 1 s, so the first subphase has one sample less than its duration
-    assert list(split["A"].index) == list(np.arange(1, 20))
+    # a subphase of d seconds has d samples
+    assert list(split["A"].index) == list(np.arange(0, 20))
     assert list(split["B"].index) == list(np.arange(20, 50))  # boundary 20 s only in B
     assert list(split["C"].index) == list(np.arange(50, df.index[-1] + 1))  # open end includes the last sample
-    pd.testing.assert_frame_equal(split["A"], df.iloc[0:19])
-    pd.testing.assert_frame_equal(split["B"], df.iloc[19:49])
-    pd.testing.assert_frame_equal(split["C"], df.iloc[49:])
+    pd.testing.assert_frame_equal(split["A"], df.iloc[0:20])
+    pd.testing.assert_frame_equal(split["B"], df.iloc[20:50])
+    pd.testing.assert_frame_equal(split["C"], df.iloc[50:])
+
+
+def test_durations_and_tuples_give_the_same_result_including_the_end():
+    """The same intervals are the same subphases in both notations; the sample exactly at the end is excluded."""
+    df = pd.DataFrame({"x": np.arange(61.0)}, index=pd.Index(np.arange(61.0), name="time"))
+    durations = split_dict_into_subphases({"S": df}, {"A": 20, "B": 40})["S"]
+    tuples = split_dict_into_subphases({"S": df}, {"A": (0, 20), "B": (20, 60)})["S"]
+    for name in ("A", "B"):
+        pd.testing.assert_frame_equal(durations[name], tuples[name])
+    assert list(durations["B"].index) == list(np.arange(20.0, 60))  # 60 s is not part of B
+    # open-ended last subphase keeps everything until the end of the data
+    assert split_dict_into_subphases({"S": df}, {"A": 20, "B": 0})["S"]["B"].index[-1] == 60
 
 
 def test_numeric_index_starting_at_zero_keeps_time_zero():
@@ -199,7 +224,8 @@ def test_nested_dict():
 def test_example_data_compute_hr_results_pinned():
     """Pin ``compute_hr_results`` with subphases on example data (resampled to 1 Hz => numeric seconds index).
 
-    Subphases are ``[start, end)`` (issue #131); before, ``(start, end]`` gave 82.388, 88.854, 82.598, and 91.798 bpm.
+    ``resample_sec`` starts at 0 s and subphases are ``[start, end)`` (issue #131); before (samples at 1 ... N s,
+    ``(start, end]``) the values were 82.388, 88.854, 82.598, and 91.798 bpm.
     """
     from biopsykit.example_data import get_hr_subject_data_dict_example  # noqa: PLC0415
     from biopsykit.protocols import BaseProtocol  # noqa: PLC0415
@@ -209,10 +235,12 @@ def test_example_data_compute_hr_results_pinned():
     protocol.add_hr_data(hr_data=get_hr_subject_data_dict_example())
     protocol.compute_hr_results("r", split_into_subphases=True, params={"split_into_subphases": subphases})
     result = protocol.hr_results["r"]["heart_rate_bpm"]
-    assert result.loc[("Vp01", "Preparation", "Start")] == pytest.approx(82.373, abs=1e-3)
+    assert result.loc[("Vp01", "Preparation", "Start")] == pytest.approx(82.297, abs=1e-3)
     assert result.loc[("Vp01", "Preparation", "Middle")] == pytest.approx(89.058, abs=1e-3)
-    assert result.loc[("Vp01", "Preparation", "End")] == pytest.approx(82.047, abs=1e-3)
+    assert result.loc[("Vp01", "Preparation", "End")] == pytest.approx(82.215, abs=1e-3)
     assert result.loc[("Vp01", "Math", "Middle")] == pytest.approx(92.261, abs=1e-3)
+    assert result.loc[("Vp02", "Math", "Middle")] == pytest.approx(108.238, abs=1e-3)
+    assert result.loc[("Vp01", "Math", "Start")] == pytest.approx(96.658, abs=1e-3)
 
 
 def test_plot_markers_match_splitting():
@@ -221,7 +249,7 @@ def test_plot_markers_match_splitting():
     df = resample_sec(get_hr_subject_data_dict_example()["Vp01"]["Talk"])
     subphases = {"Start": 20, "Middle": 30, "End": 0}
     windows = get_subphase_durations(df, subphases)
-    assert [(float(s), float(e)) for s, e in windows] == [(0.0, 20.0), (20.0, 50.0), (50.0, 109.0)]
+    assert [(float(s), float(e)) for s, e in windows] == [(0.0, 20.0), (20.0, 50.0), (50.0, 108.0)]
     split = split_dataframe_into_subphases(df, subphases)
     assert split["End"].index[-1] == windows[-1][1]
 
@@ -684,9 +712,9 @@ def test_open_ended_last_subphase_includes_last_sample_and_boundary_only_once():
     split = split_dict_into_subphases({"S": df}, {"A": 30, "B": 0})["S"]
     assert _offsets(split["A"]) == list(np.arange(0, 30))
     assert _offsets(split["B"]) == list(np.arange(30, 61))
-    # the last of consecutive subphases is closed at its end: a sample exactly there is included
+    # a fixed last subphase excludes a sample exactly at its end
     split = split_dict_into_subphases({"S": df}, {"A": 30, "B": 30})["S"]
-    assert _offsets(split["B"])[-1] == 60
+    assert _offsets(split["B"])[-1] == 59
 
 
 def test_tuple_subphases_gaps_and_overlaps():
@@ -699,24 +727,22 @@ def test_tuple_subphases_gaps_and_overlaps():
 
 
 def test_example_data_boundary_samples_datetime_vs_numeric():
-    """Datetime HR data on a 1 Hz grid and the resampled numeric data are split consistently (issue #131)."""
+    """Datetime HR data on a 1 Hz grid and the resampled numeric data are split identically (issue #131)."""
     from biopsykit.example_data import get_hr_subject_data_dict_example  # noqa: PLC0415
 
     hr = get_hr_subject_data_dict_example()["Vp01"]["Preparation"]
     numeric = resample_sec(hr)
     datetime_1hz = numeric.copy()
     datetime_1hz.index = pd.DatetimeIndex(
-        [hr.index[0] + pd.Timedelta(seconds=float(i) - 1) for i in numeric.index], name="time"
+        [hr.index[0] + pd.Timedelta(seconds=float(i)) for i in numeric.index], name="time"
     )
     subphases = {"Start": 20, "Middle": 30, "End": 10}
     result_numeric = split_dataframe_into_subphases(numeric, subphases)
     result_datetime = split_dataframe_into_subphases(datetime_1hz, subphases)
-    # numeric data start at 1 s (no sample at 0 s): the first subphase [0, 20) has one sample less than 20 s;
-    # the last of consecutive subphases is closed at its end, so 60 s is kept: [50, 60] has 11 samples
-    assert [len(v) for v in result_numeric.values()] == [19, 30, 11]
-    # the datetime grid starts at 0 s (sample 1 of the numeric data is at 0 s)
-    assert [len(v) for v in result_datetime.values()] == [20, 30, 11]
-    assert sum(len(v) for v in result_datetime.values()) == 61
+    assert [len(v) for v in result_numeric.values()] == [20, 30, 10]  # a subphase of d seconds has d samples
+    assert [len(v) for v in result_datetime.values()] == [20, 30, 10]
+    for name in subphases:
+        np.testing.assert_array_equal(result_numeric[name]["heart_rate_bpm"], result_datetime[name]["heart_rate_bpm"])
     # no sample in two subphases
     all_index = np.concatenate([v.index.to_numpy() for v in result_datetime.values()])
     assert len(np.unique(all_index)) == len(all_index)

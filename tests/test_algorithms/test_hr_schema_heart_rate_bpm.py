@@ -29,27 +29,27 @@ from biopsykit.utils.legacy_helper import legacy_convert_hr_data
 SUBPHASES = {"Start": 20, "Middle": 30, "End": 10}
 STRUCTURE = dict.fromkeys(["Baseline", "Intervention", "Stress", "Recovery"], SUBPHASES)
 
-# Reference values computed with the legacy column name ``Heart_Rate`` before the schema migration (PR #130 base).
-# The migration only renames the column, so the values must be identical.
+# Reference values for the processed example data. ``resample_sec`` returns the times 0 ... N-1 s and subphases are
+# half-open [start, end) since #131. The former values (resampled at 1 ... N s, subphases (start, end]) were
+# phases: 85.5797559423, 77.0213016707, 88.2631522912, 85.8557222602, 86.8779522259, 91.3831362148, 106.9531847461,
+# 96.4229795227; normalized subphases (head): -8.4186873487, -10.0094031278, -10.6120596325, 14.1467602838.
 EXPECTED_HR_PHASES = [
-    85.5797559423,
-    77.0213016707,
-    88.2631522912,
-    85.8557222602,
-    86.8779522259,
-    91.3831362148,
-    106.9531847461,
-    96.4229795227,
+    85.4834227906,
+    77.0873393843,
+    88.259858417,
+    85.8696405317,
+    86.8008055879,
+    91.6149947033,
+    107.10687115,
+    96.4420434766,
 ]
-# Subphases are [start, end) since #131; the former (start, end] values were -8.4186873487, -10.0094031278,
-# -10.6120596325, 14.1467602838.
-EXPECTED_HR_SUBPHASES_NORM_HEAD = [-8.090538102, -9.8894888615, -11.3065043049, 13.5227062657]
+EXPECTED_HR_SUBPHASES_NORM_HEAD = [-7.9029232273, -9.787941342, -11.3251446507, 13.072763609]
 EXPECTED_HR_ABOVE_BASELINE_HEAD = [49.45054945054945, 3.59712230215827]
 EXPECTED_ENSEMBLE = {  # phase: (shape, sum of all values)
-    "Baseline": ((60, 2), 5.32903283),
-    "Intervention": ((109, 2), -763.05390186),
-    "Stress": ((124, 2), 3555.40886078),
-    "Recovery": ((129, 2), 1485.75229567),
+    "Baseline": ((60, 2), 12.65768733),
+    "Intervention": ((109, 2), -752.31319897),
+    "Stress": ((124, 2), 3609.2207894),
+    "Recovery": ((129, 2), 1527.00129157),
 }
 
 

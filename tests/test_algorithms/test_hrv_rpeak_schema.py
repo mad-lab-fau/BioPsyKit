@@ -364,16 +364,16 @@ def test_split_into_subphases_boundary_beat_only_in_later_subphase():
     )
     expected_b = rpeaks[
         (rpeaks["r_peak_time"] >= start + pd.Timedelta(seconds=60))
-        & (rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=120))
+        & (rpeaks["r_peak_time"] < start + pd.Timedelta(seconds=120))
     ]
     pd.testing.assert_frame_equal(b, expected_b.reset_index(drop=True).rename_axis("heartbeat_id"))
     # the beat exactly at 60 s belongs only to the later subphase (issue #131), the first beat (t = 0) to A; the
-    # last of consecutive subphases is closed at its end, so the beat exactly at 120 s is kept in B
+    # beat exactly at 120 s is the end of B and not part of it
     assert b["r_peak_sample"].iloc[0] == 60 * 250
     assert a["r_peak_sample"].iloc[-1] < b["r_peak_sample"].iloc[0]
-    assert b["r_peak_sample"].iloc[-1] == 120 * 250
-    assert (len(a), len(b)) == (60, 61)
-    assert len(a) + len(b) == int((rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=120)).sum())
+    assert b["r_peak_sample"].iloc[-1] < 120 * 250
+    assert (len(a), len(b)) == (60, 60)
+    assert len(a) + len(b) == int((rpeaks["r_peak_time"] < start + pd.Timedelta(seconds=120)).sum())
 
 
 def test_subphase_hrv_values_match_reference_slices():
@@ -381,10 +381,11 @@ def test_subphase_hrv_values_match_reference_slices():
     result = _compute_subphases(_subphase_protocol({"S1": rpeaks}))
     start = rpeaks["r_peak_time"].iloc[0]
     for name, (lo, hi) in {"A": (0, 60), "B": (60, 120)}.items():
-        # [lo, hi), the last of consecutive subphases is closed at its end
-        end = start + pd.Timedelta(seconds=hi)
-        in_end = rpeaks["r_peak_time"] <= end if name == "B" else rpeaks["r_peak_time"] < end
-        ref = rpeaks[(rpeaks["r_peak_time"] >= start + pd.Timedelta(seconds=lo)) & in_end]
+        # [lo, hi)
+        in_window = (rpeaks["r_peak_time"] >= start + pd.Timedelta(seconds=lo)) & (
+            rpeaks["r_peak_time"] < start + pd.Timedelta(seconds=hi)
+        )
+        ref = rpeaks[in_window]
         correction, extraction = resolve_hrv_algos("default", TIME_ONLY)
         expected = compute_hrv_from_rpeaks(ref, 250, correction, extraction).iloc[0]
         np.testing.assert_allclose(result.loc[("S1", "P", name)].to_numpy(float), expected.to_numpy(float), rtol=1e-12)
