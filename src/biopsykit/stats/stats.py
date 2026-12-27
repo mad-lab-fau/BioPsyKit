@@ -22,7 +22,7 @@ MAP_STAT_TESTS = {
     "ancova": pg.ancova,
     "kruskal": pg.kruskal,
     "friedman": pg.friedman,
-    "pairwise_ttests": pg.pairwise_ttests,
+    "pairwise_ttests": pg.pairwise_tests,  # deprecated name in pingouin
     "pairwise_tests": pg.pairwise_tests,
     "pairwise_tukey": pg.pairwise_tukey,
     "pairwise_gameshowell": pg.pairwise_gameshowell,
@@ -69,15 +69,15 @@ MAP_CATEGORIES = {
 MAP_LATEX_EXPORT = {
     "T": "t",
     "T_collapse": r"$t({})$",
-    "U-val": "U",
+    "U_val": "U",
     "F_collapse": r"$F({}, {})$",
     "Q_collapse": r"$Q({})$",
     "dof": "df",
     "df1": "$df_{Den}$",
     "df2": "$df_{Nom}$",
-    "p-unc": "p",
-    "p-corr": "p",
-    "p-tukey": "p",
+    "p_unc": "p",
+    "p_corr": "p",
+    "p_tukey": "p",
     "pval": "p",
     "np2": r"$\eta^2_p$",
     "np2_row": r"$\eta^2_p$",
@@ -98,8 +98,30 @@ STATS_CATEGORY = Literal["prep", "test", "posthoc"]
 STATS_EFFECT_TYPE = Literal["between", "within", "interaction"]
 PLOT_TYPE = Literal["single", "multi"]
 
-_sig_cols = ["p-corr", "p-tukey", "p-unc", "pval"]
+# column names of pingouin < 0.6, still accepted in results passed to the pipeline (e.g., loaded from Excel files)
+_LEGACY_COLUMN_NAMES = {
+    "p-unc": "p_unc",
+    "p-corr": "p_corr",
+    "p-tukey": "p_tukey",
+    "p-adjust": "p_adjust",
+    "p-GG-corr": "p_GG_corr",
+    "p-spher": "p_spher",
+    "W-spher": "W_spher",
+    "U-val": "U_val",
+    "W-val": "W_val",
+    "mean(A)": "mean_A",
+    "mean(B)": "mean_B",
+}
+
+_sig_cols = ["p_corr", "p_tukey", "p_unc", "pval"]
 _eff_cols = ["np2", "ng2", "n2", "hedges", "cohen", "CLES"]
+
+
+def _rename_legacy_columns(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
+    """Rename result columns of pingouin < 0.6 to the current names (a series is one row of a result dataframe)."""
+    if isinstance(data, pd.Series):
+        return data.rename(_LEGACY_COLUMN_NAMES)
+    return data.rename(columns=_LEGACY_COLUMN_NAMES)
 
 
 class StatsPipeline:
@@ -194,6 +216,8 @@ class StatsPipeline:
         self.results: dict[str, pd.DataFrame] = {}
         self.category_steps = {}
         self.round = kwargs.get("round", dict.fromkeys(_sig_cols, 4))
+        if isinstance(self.round, dict):
+            self.round = {_LEGACY_COLUMN_NAMES.get(col, col): decimals for col, decimals in self.round.items()}
         for step in self.steps:
             self.category_steps.setdefault(step[0], [])
             self.category_steps[step[0]].append(step[1])
@@ -594,7 +618,7 @@ class StatsPipeline:
             for i, (idx, sig_pair) in enumerate(box_pairs.items()):
                 if str(idx) in str(features_list):
                     list_pairs.append(sig_pair)
-                    list_pvalues.append(pvalues[i])
+                    list_pvalues.append(pvalues.iloc[i])
 
         return dict_box_pairs, dict_pvalues
 
@@ -644,8 +668,7 @@ class StatsPipeline:
         """
         if all(param is None for param in [stats_test, data]):
             raise ValueError("Either 'data' or 'stats_test' must be provided!")
-        if stats_test is not None:
-            data = self.results[stats_test].copy()
+        data = self.results[stats_test].copy() if stats_test is not None else _rename_legacy_columns(data)
         if index is not None:
             data = data.loc[index].squeeze()
 
@@ -675,18 +698,18 @@ class StatsPipeline:
                 effsize = self._format_number(row[eff_name])
                 ret_string = ret_string[:-1] + rf", {MAP_LATEX_EXPORT[eff_name_print][1:-1]} = {effsize}$"
             return ret_string
-        if "U-val" in row:
+        if "U_val" in row:
             effsize = self._format_number(row[eff_name])
-            uval = self._format_number(row["U-val"])
+            uval = self._format_number(row["U_val"])
             return f"$U = {uval}, p {pval}, {MAP_LATEX_EXPORT[eff_name_print]} = {effsize}$"
-        if "W-val" in row:
+        if "W_val" in row:
             effsize = self._format_number(row[eff_name])
-            wval = self._format_number(row["W-val"])
+            wval = self._format_number(row["W_val"])
             return f"$W = {wval}, p {pval}, {MAP_LATEX_EXPORT[eff_name_print]} = {effsize}$"
         return ""
 
     def _format_pval(self, row: pd.Series) -> str:
-        pval = round(self._filter_pcol(row)[0], 3)
+        pval = round(self._filter_pcol(row).iloc[0], 3)
         if pval < 0.001:
             pval = "< 0.001"
         elif pval > 0.999:
@@ -795,8 +818,7 @@ class StatsPipeline:
             LaTeX code of formatted table
 
         """
-        if data is None:
-            data = self.results[stats_test].copy()
+        data = self.results[stats_test].copy() if data is None else _rename_legacy_columns(data)
 
         if stats_effect_type is not None:
             data = data.set_index("Source", append=True)
@@ -859,7 +881,7 @@ class StatsPipeline:
     ) -> pd.DataFrame:
         """Apply multi-comparison correction to results from statistical analysis.
 
-        This function will add a new column ``p-corr`` to the dataframe which contains the adjusted p-values.
+        This function will add a new column ``p_corr`` to the dataframe which contains the adjusted p-values.
         The level(s) on which to perform multi-comparison correction on can be specified by the ``levels`` parameter.
 
         Parameters
@@ -882,7 +904,7 @@ class StatsPipeline:
 
         """
         if isinstance(stats_category_or_data, pd.DataFrame):
-            data = stats_category_or_data
+            data = _rename_legacy_columns(stats_category_or_data)
         else:
             data = self.results_cat(stats_category_or_data)
 
@@ -910,9 +932,9 @@ class StatsPipeline:
     @staticmethod
     def _multicomp_lambda(data: pd.DataFrame, method: str) -> pd.DataFrame:
         for col in list(reversed(_sig_cols[1:])):
-            # iterate possible sig_cols in reserved order, except for 'p-corr'
+            # iterate possible sig_cols in reserved order, except for 'p_corr'
             if col in data.columns:
-                data["p-corr"] = pg.multicomp(list(data[col]), method=method)[1]
+                data["p_corr"] = pg.multicomp(list(data[col]), method=method)[1]
                 break
         return data
 
@@ -923,7 +945,7 @@ class StatsPipeline:
             if isinstance(stats_category_or_data, str):
                 stats_data = self._filter_effect(stats_category_or_data, stats_effect_type)
             else:
-                stats_data = stats_category_or_data
+                stats_data = _rename_legacy_columns(stats_category_or_data)
         else:
             raise TypeError(
                 "Either string with stats category (e.g., 'test' or 'posthoc') or dataframe with stats results must "
@@ -1121,15 +1143,15 @@ class StatsPipeline:
 
     @staticmethod
     def _extract_data_mwu(data: pd.DataFrame, pcol: str) -> pd.DataFrame:
-        columns = ["U-val", pcol, StatsPipeline._get_effsize_name(data)]
+        columns = ["U_val", pcol, StatsPipeline._get_effsize_name(data)]
         data = data[columns]
         return data
 
     @staticmethod
     def _extract_data_wilcoxon(data: pd.DataFrame, pcol: str, show_a_b: bool) -> pd.DataFrame:
-        columns = ["W-val", pcol, StatsPipeline._get_effsize_name(data)]
+        columns = ["W_val", pcol, StatsPipeline._get_effsize_name(data)]
         data = data[columns]
-        data = data.rename(columns={"W-val": "W"})
+        data = data.rename(columns={"W_val": "W"})
         if show_a_b and "A" in data.columns:
             data = StatsPipeline._remove_a_b(data)
         return data
@@ -1278,8 +1300,8 @@ class StatsPipeline:
             data = self._extract_data_friedman(data, pcol, collapse_dof)
         if "T" in data.columns:
             data = self._extract_data_ttest(data, pcol, collapse_dof, show_a_b)
-        if "U-val" in data.columns:
+        if "U_val" in data.columns:
             data = self._extract_data_mwu(data, pcol)
-        if "W-val" in data.columns:
+        if "W_val" in data.columns:
             data = self._extract_data_wilcoxon(data, pcol, show_a_b)
         return data

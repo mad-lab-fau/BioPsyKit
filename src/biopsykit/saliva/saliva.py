@@ -717,11 +717,11 @@ def standard_features(
     data = _sort_samples_within_participants(data, order)
     out = data.groupby(group_cols)[[saliva_type]].agg(
         [
-            np.argmax,
-            "mean",
-            "std",
-            ss.skew,
-            ss.kurtosis,
+            ("argmax", _argmax),
+            ("mean", "mean"),
+            ("std", "std"),
+            ("skew", ss.skew),
+            ("kurtosis", ss.kurtosis),
         ],
     )
     if keep_index:
@@ -745,6 +745,11 @@ def standard_features(
     is_saliva_feature_dataframe(out, saliva_type, participant_level=participant_level)
 
     return _SalivaFeatureDataFrame(out)
+
+
+def _argmax(data: pd.Series) -> float:
+    """Return the position of the maximum value, ignoring missing values, or NaN if all values are missing."""
+    return np.nan if data.isna().all() else data.argmax()
 
 
 def _restore_index(out: pd.DataFrame, data: pd.DataFrame, group_cols: Sequence[str]) -> pd.DataFrame:

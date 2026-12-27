@@ -2,8 +2,41 @@
 
 ## Unreleased
 
+### Dependencies
+
+- `biopsykit`: pandas 3 and tpcp 3 are supported (`pandas>=2.2.2,<4`, `tpcp>=1,<4`). pandas 2 can still be used. tpcp 3
+  requires pandas 3 and Python 3.11, so Python 3.10 installs pandas 2 and tpcp 2.
+- `biopsykit`: NeuroKit2 `>=0.3,<0.4` is required (was `>=0.2.13,<0.3`, which excludes pandas 3). This changes some HRV
+  and RSA values, see Breaking changes.
+- `biopsykit`: pingouin `>=0.7,<0.8` is required for Python 3.11 and newer, and `>=0.6.1,<0.7` for Python 3.10 (was
+  `>=0.5.2,<0.6`). pingouin 0.7 corrects several statistical results, but is not available for Python 3.10. Use
+  Python 3.11 or newer for statistical analyses. See Breaking changes.
+
 ### Breaking changes
 
+- `biopsykit.stats`: The results of `StatsPipeline` use the column names of pingouin 0.6 and newer: `p-unc` is now
+  `p_unc`, `p-corr` is `p_corr`, `p-tukey` is `p_tukey`, `p-adjust` is `p_adjust`, `p-GG-corr` is `p_GG_corr`,
+  `p-spher` is `p_spher`, `W-spher` is `W_spher`, `U-val` is `U_val`, `W-val` is `W_val`, and `mean(A)`/`mean(B)` are
+  `mean_A`/`mean_B`. Migration: update code that accesses these columns. Results with the old names (e.g., loaded from
+  an Excel file exported with BioPsyKit 0.15.0) can still be passed to `sig_brackets`, `multicomp`, `stats_to_latex`
+  and `results_to_latex_table`, and old names are accepted in the `round` parameter. The confidence interval columns of
+  `stepwise_backwards_linear_regression` are now `CI2.5` and `CI97.5` (were `CI[2.5%]` and `CI[97.5%]`).
+- `biopsykit.stats`: pingouin 0.7 corrects statistical results, among others the sphericity correction of
+  `mixed_anova` (`eps`, `W_spher`, `p_spher`, `p_GG_corr`): it used the total instead of the pooled within-group
+  covariance, so the values change whenever the group means differ across the levels of the within factor. F-values,
+  uncorrected p-values and effect sizes of `mixed_anova` are unchanged. See the
+  [pingouin changelog](https://pingouin-stats.org/build/html/changelog.html) for all corrections.
+- `biopsykit.signals.ecg`: NeuroKit2 0.3 changes some HRV and RSA values. In the first 300 s of `get_ecg_example()` and
+  `get_ecg_example_02()` (`EcgProcessor` with default parameters, `hrv_types="all"`), R-peaks, heart rate, Q-peaks and
+  all other HRV and RSA values are unchanged, but
+  - `HRV_PSS` changes from 0.805 to 0.655 and from 0.690 to 0.495,
+  - `HRV_SDANN1` changes from 58.44 to 58.88 ms and from 71.74 to 71.37 ms,
+  - `HRV_SDNNI1` changes from 49.00 to 49.04 ms and from 40.85 to 40.81 ms,
+  - `RSA_PorgesBohrer` (`EcgProcessor.rsa_process`) changes from -4.35 to 6.90 and from -4.75 to 6.02. It is now computed
+    from the heart period in ln(ms^2) and must not be compared with values from earlier versions.
+
+  Other recordings can show further differences, e.g., in `HRV_TINN`, see the
+  [NeuroKit2 changelog](https://github.com/neuropsychology/NeuroKit/blob/master/NEWS.rst).
 - `biopsykit.io`, `biopsykit.io.biomarker`, `biopsykit.io.ecg`: **Breaking** Excel writers
   (`write_pandas_dict_excel`, `write_result_dict`, `save_saliva`, and `write_hr_phase_dict`) now require `.xlsx`
   for Excel output and raise `FileExtensionError` for `.xls` paths before opening files (#110). Previously, `.xls`
@@ -319,6 +352,19 @@
 - `biopsykit.saliva`: Feature extraction and column-pattern utilities support non-string analyte sequences,
   including tuples, consistently with lists. Column patterns are paired one-to-one with analytes, and mismatched
   lengths raise `ValueError`. A single regex string is accepted for exactly one analyte (#113).
+- `biopsykit`: Results do not depend on the pandas version. Among others, pandas 3 would have silently shifted the time
+  axis of `load_csv_nilspod` to 1970, ignored `replace_missing_data`, and computed the standard deviation of
+  `HeartRateAggregation` with `ddof=0` instead of `ddof=1`.
+- `biopsykit.questionnaires`: `psqi` returns a missing `HabitualSleepEfficiency` if the bedtime or the time of getting up
+  is missing. Before, it returned a score computed from an invalid time in bed.
+- `biopsykit.saliva`: `standard_features` returns a missing `argmax` if all samples are missing (was -1).
+- `biopsykit.stats`: `StatsPipeline` with `friedman` works again with current SciPy versions.
+- Examples: `Sleep_Analyzer_Import_Example.ipynb` computes the timestamps independent of the pandas version. Code copied
+  from the previous version silently returns timestamps in 1970 with pandas 3.
+
+### Internal Changes
+
+- `biopsykit.stats`: Tests for `StatsPipeline` and `stepwise_backwards_linear_regression`.
 
 ### Changes
 

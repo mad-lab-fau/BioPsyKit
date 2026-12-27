@@ -216,7 +216,7 @@ def replace_missing_data(
     if not inplace:
         data = data.copy()
 
-    data[target_col].fillna(data[source_col], inplace=True)  # noqa: PD002
+    data[target_col] = data[target_col].fillna(data[source_col])
     if dropna:
         data = data.dropna(subset=[target_col])
 

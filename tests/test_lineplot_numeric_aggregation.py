@@ -227,7 +227,7 @@ def test_no_observation_is_dropped_silently():
 
 def test_object_floats_equal_float64_input_where_main_differed():
     # Object columns used to be aggregated by pandas' object path; they now equal float64 input exactly.
-    # On origin/main e16af60 the mean of phase A of this data was 15.263139659940608 (float64: ...594).
+    # On origin/main e16af60 the mean of phase A of this data was 15.263139659940608 (float64: ...594 with pandas 2).
     rng = np.random.default_rng(0)
     values = rng.normal(size=1000) * 1e3
     phases = np.repeat(list("ABCDE"), 200)
@@ -237,7 +237,7 @@ def test_object_floats_equal_float64_input_where_main_differed():
     fig_ref, ax_ref = lineplot(as_float, x="phase", y="value")
     for actual, expected in zip(_coordinates(ax), _coordinates(ax_ref)):
         np.testing.assert_array_equal(actual, expected)
-    assert _coordinates(ax)[1][0] == 15.263139659940594
+    assert _coordinates(ax)[1][0] == as_float.groupby("phase")["value"].mean()["A"]
     plt.close(fig)
     plt.close(fig_ref)
 

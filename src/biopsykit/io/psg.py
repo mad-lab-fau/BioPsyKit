@@ -7,7 +7,6 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
-from pytz.exceptions import AmbiguousTimeError, NonExistentTimeError
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
 from biopsykit.utils._deprecation import _renamed_attribute_getter
@@ -18,9 +17,11 @@ __all__ = ["PSGRecording"]
 
 __getattr__ = _renamed_attribute_getter(__name__, {"PSGDataset": "PSGRecording"})
 
-_AMBIGUOUS_OPTIONS = {"raise": "raise", "dst": True, "standard": False}
+# "raise": pandas returns NaT for unresolvable clocks, which is then reported as a ValueError. The exceptions that
+# pandas raises itself depend on its version.
+_AMBIGUOUS_OPTIONS = {"raise": "NaT", "dst": True, "standard": False}
 _ORIGIN_ERROR = "Cannot determine elapsed-time origin without a valid first timestamp or recording start."
-_NONEXISTENT_OPTIONS = {"raise": "raise", "shift_forward": "shift_forward", "shift_backward": "shift_backward"}
+_NONEXISTENT_OPTIONS = {"raise": "NaT", "shift_forward": "shift_forward", "shift_backward": "shift_backward"}
 
 
 class PSGRecording:
@@ -491,18 +492,16 @@ class PSGRecording:
             # MNE labels the local EDF header clock as UTC without converting it.
             local_clock = pd.Timestamp(edf.info["meas_date"]).tz_localize(None)
             recording_tz = tz or "UTC"
-            try:
-                start = local_clock.tz_localize(
-                    recording_tz,
-                    ambiguous=_AMBIGUOUS_OPTIONS[edf_clock_ambiguous],
-                    nonexistent=_NONEXISTENT_OPTIONS[edf_clock_nonexistent],
-                ).tz_convert("UTC")
-            except (AmbiguousTimeError, NonExistentTimeError) as error:
-                reason = "ambiguous" if isinstance(error, AmbiguousTimeError) else "nonexistent"
-                raise ValueError(
-                    f"EDF header clock {local_clock} is {reason} in recording timezone {recording_tz!r}."
-                ) from error
-            edf.set_meas_date(start.to_pydatetime())
+            start = local_clock.tz_localize(
+                recording_tz,
+                ambiguous=_AMBIGUOUS_OPTIONS[edf_clock_ambiguous],
+                nonexistent=_NONEXISTENT_OPTIONS[edf_clock_nonexistent],
+            )
+            if pd.isna(start):
+                is_ambiguous = pd.notna(local_clock.tz_localize(recording_tz, ambiguous=True, nonexistent="NaT"))
+                reason = "ambiguous" if is_ambiguous else "nonexistent"
+                raise ValueError(f"EDF header clock {local_clock} is {reason} in recording timezone {recording_tz!r}.")
+            edf.set_meas_date(start.tz_convert("UTC").to_pydatetime())
 
         # get sampling rate
         fs = edf.info["sfreq"]

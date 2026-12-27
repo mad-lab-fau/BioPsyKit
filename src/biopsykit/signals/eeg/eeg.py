@@ -125,14 +125,9 @@ class EegProcessor(_BaseProcessor):
             # band coefficients per sample to get the relative band powers
             df_bands = df_bands.div(df_bands.sum(axis=1), axis=0)
 
-            # create a time axis and set as new index
-            df_bands["timestamp"] = pd.to_datetime(
-                np.linspace(
-                    float(df.index[0].to_numpy()),
-                    float(df.index[-1].to_numpy()),
-                    len(df_bands),
-                )
-            )
+            # create a time axis (in UTC nanoseconds) and set as new index
+            start_ns, end_ns = df.index[[0, -1]].as_unit("ns").asi8
+            df_bands["timestamp"] = pd.to_datetime(np.linspace(float(start_ns), float(end_ns), len(df_bands)))
             df_bands = df_bands.set_index("timestamp")
             df_bands = df_bands.tz_localize("UTC").tz_convert("Europe/Berlin")
             eeg_result[key] = df_bands

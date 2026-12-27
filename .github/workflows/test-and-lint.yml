@@ -71,6 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
+        # uv.lock resolves to pandas 2 and tpcp 2 for Python 3.10, and to pandas 3 and tpcp 3 for newer versions.
         python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:

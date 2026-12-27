@@ -1,6 +1,7 @@
 """Module with utility functions to handle sleep data."""
 
 import datetime
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
@@ -39,7 +40,8 @@ def split_nights(data: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
     # concatenate both splitting criteria and split data
     idx_split = np.unique(np.concatenate([idx_date, idx_time]))
-    data_split = np.split(data, idx_split)
+    bounds = [0, *idx_split, len(data)]
+    data_split = [data.iloc[start:end] for start, end in pairwise(bounds)]
 
     time_6pm = pd.Timestamp("18:00:00").time()
 

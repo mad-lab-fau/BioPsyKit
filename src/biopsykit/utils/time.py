@@ -139,7 +139,7 @@ def time_to_timedelta(data: pd.Series) -> pd.Series:
 
     """
     _assert_is_dtype(data, pd.Series)
-    if np.issubdtype(data.dtype, np.timedelta64):
+    if pd.api.types.is_timedelta64_dtype(data.dtype):
         # data is already a timedelta
         return data
     return pd.to_timedelta(data.astype(str))

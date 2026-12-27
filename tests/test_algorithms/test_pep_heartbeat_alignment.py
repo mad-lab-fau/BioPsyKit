@@ -292,7 +292,7 @@ def test_missing_and_dtype_mismatched_ids_have_consistent_messages(enriched_tabl
             ),
             sampling_rate_hz=100,
         )
-    with pytest.raises(ValidationError, match=r"dtypes differ \(heartbeats: int64, q_peak_samples: object\)"):
+    with pytest.raises(ValidationError, match=r"dtypes differ \(heartbeats: int64, q_peak_samples: (object|str)\)"):
         PepExtraction().extract(
             heartbeats=h,
             q_peak_samples=q.set_axis(_ids(["10", "20", "30"])),

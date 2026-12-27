@@ -114,7 +114,7 @@ class RPeakExtractionNeurokit(BaseEcgExtraction, CanHandleMissingEventsMixin):
     #: Minimum number of detected R-peaks (exclusive): detections with this many or fewer peaks are "too few".
     _MAX_TOO_FEW_RPEAKS: ClassVar[int] = 3
 
-    #: R-peak detection methods of :func:`neurokit2.ecg_peaks` (NeuroKit2 0.2.x, ``ecg_findpeaks``), incl. aliases.
+    #: R-peak detection methods of :func:`neurokit2.ecg_peaks` (NeuroKit2 0.3, ``ecg_findpeaks``), incl. aliases.
     SUPPORTED_METHODS: ClassVar[tuple[str, ...]] = (
         "neurokit",
         "nk",
