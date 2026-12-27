@@ -10,17 +10,20 @@ import pandas as pd
 from pytz.exceptions import AmbiguousTimeError, NonExistentTimeError
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
+from biopsykit.utils._deprecation import _renamed_attribute_getter
 from biopsykit.utils._types_internal import path_t
 from biopsykit.utils.file_handling import _glob_files
 
-__all__ = ["PSGDataset"]
+__all__ = ["PSGRecording"]
+
+__getattr__ = _renamed_attribute_getter(__name__, {"PSGDataset": "PSGRecording"})
 
 _AMBIGUOUS_OPTIONS = {"raise": "raise", "dst": True, "standard": False}
 _ORIGIN_ERROR = "Cannot determine elapsed-time origin without a valid first timestamp or recording start."
 _NONEXISTENT_OPTIONS = {"raise": "raise", "shift_forward": "shift_forward", "shift_backward": "shift_backward"}
 
 
-class PSGDataset:
+class PSGRecording:
     """Load PSG recordings and expose consistent elapsed/absolute time coordinates.
 
     Aware timestamps retain their instant; naive timestamps are interpreted in ``tz`` (UTC if None).
@@ -73,7 +76,7 @@ class PSGDataset:
         edf_clock_ambiguous: Literal["raise", "dst", "standard"] = "raise",
         edf_clock_nonexistent: Literal["raise", "shift_forward", "shift_backward"] = "raise",
     ):
-        """Create a new Dataset from a valid .edf file.
+        """Create a new recording from a valid .edf file.
 
         Parameters
         ----------
@@ -99,7 +102,7 @@ class PSGDataset:
 
         Returns
         -------
-        PSGDataset : New Dataset instance
+        PSGRecording : New recording instance
 
         Raises
         ------
@@ -142,7 +145,7 @@ class PSGDataset:
 
     @property
     def timezone(self) -> str:
-        """Timezone the dataset was recorded in."""
+        """Timezone of the recording."""
         return self._tz
 
     def data_as_df(self, index: str | None = None) -> pd.DataFrame:
@@ -151,7 +154,7 @@ class PSGDataset:
         Parameters
         ----------
         index : str, optional
-            Specify which index should be used for the dataset. The options are:
+            Specify which index should be used for the recording. The options are:
             * "time": For the time in seconds since the first sample
             * "utc": For the utc time stamp of each sample
             * "utc_datetime": for a pandas DateTime index in UTC time
@@ -188,8 +191,8 @@ class PSGDataset:
         .. note::
             Other formats are not supported yet. To locate the workbook of a recording in the legacy project layout
             (``<subject>/edf/<recording>.edf`` and ``<subject>/labels/PSG_analyse.xlsx``), use
-            :meth:`~biopsykit.io.psg.PSGDataset.legacy_ground_truth_path` or
-            :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth_legacy`.
+            :meth:`~biopsykit.io.psg.PSGRecording.legacy_ground_truth_path` or
+            :meth:`~biopsykit.io.psg.PSGRecording.load_ground_truth_legacy`.
 
         Parameters
         ----------
@@ -209,7 +212,7 @@ class PSGDataset:
             If ``path`` is an existing directory.
         ValueError
             If ``path`` is an existing ``.edf`` file, which is a recording and not a ground truth workbook. Use
-            :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth_legacy` to load the workbook of that recording from
+            :meth:`~biopsykit.io.psg.PSGRecording.load_ground_truth_legacy` to load the workbook of that recording from
             the legacy project layout.
 
         """
@@ -221,8 +224,8 @@ class PSGDataset:
         if file_path.suffix.lower() == ".edf":
             raise ValueError(
                 f"{file_path} is an EDF recording, not a ground truth workbook. To load the workbook of this recording "
-                "from the legacy project layout, use PSGDataset.load_ground_truth_legacy(path) or pass "
-                "PSGDataset.legacy_ground_truth_path(path) to load_ground_truth."
+                "from the legacy project layout, use PSGRecording.load_ground_truth_legacy(path) or pass "
+                "PSGRecording.legacy_ground_truth_path(path) to load_ground_truth."
             )
         return pd.read_excel(file_path, sheet_name="Schlafprofil", header=7, index_col=0)
 
@@ -247,7 +250,7 @@ class PSGDataset:
     def load_ground_truth_legacy(self, path: path_t) -> pd.DataFrame:
         """Load ground truth data from the legacy project layout (``<subject>/labels/PSG_analyse.xlsx``).
 
-        This reproduces the discovery that :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth` performed before it
+        This reproduces the discovery that :meth:`~biopsykit.io.psg.PSGRecording.load_ground_truth` performed before it
         accepted explicit file paths, including the warning and the empty result if the workbook does not exist.
 
         Parameters

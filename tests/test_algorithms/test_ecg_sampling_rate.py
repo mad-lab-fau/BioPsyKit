@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from biopsykit.io.biopac import BiopacDataset
+from biopsykit.io.biopac import BiopacRecording
 from biopsykit.signals.ecg import EcgDatapoint, EcgProcessingPipeline
 from biopsykit.utils.exceptions import EcgProcessingError
 
@@ -130,7 +130,7 @@ def test_real_biopac_datapoint_runs_with_ecg_stream_rate():
     path = Path(__file__).parent.parent / "test_data" / "pep" / "pep_test_ecg.csv"
     ecg = pd.read_csv(path, index_col=0, parse_dates=True)
     original = ecg.copy(deep=True)
-    datapoint = BiopacDataset({"ecg": ecg, "acc": pd.DataFrame({"acc_x": [0.0]})}, {"ecg": 1000, "acc": 100})
+    datapoint = BiopacRecording({"ecg": ecg, "acc": pd.DataFrame({"acc_x": [0.0]})}, {"ecg": 1000, "acc": 100})
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False)
     assert pipeline.safe_run(datapoint) is pipeline
     assert len(pipeline.rpeaks_) > 3

@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from biopsykit.io.psg import PSGDataset
+from biopsykit.io.psg import PSGRecording
 
 
 def _workbook(path: Path, stages: list[str], sheet: str = "Schlafprofil", header_row: int = 7) -> Path:
@@ -21,7 +21,7 @@ def _stages(df: pd.DataFrame) -> list[str]:
 
 @pytest.fixture
 def dataset():
-    return PSGDataset({}, {})
+    return PSGRecording({}, {})
 
 
 @pytest.fixture
@@ -85,9 +85,9 @@ def test_header_row_is_row_eight(dataset, tmp_path):
 @pytest.mark.parametrize("as_type", [str, Path])
 def test_legacy_migration_from_edf(dataset, layout, as_type):
     decoy, alt, edf = layout
-    assert PSGDataset.legacy_ground_truth_path(as_type(edf)) == decoy
+    assert PSGRecording.legacy_ground_truth_path(as_type(edf)) == decoy
     assert _stages(dataset.load_ground_truth_legacy(as_type(edf))) == ["DECOY"] * 3
-    assert _stages(dataset.load_ground_truth(PSGDataset.legacy_ground_truth_path(as_type(edf)))) == ["DECOY"] * 3
+    assert _stages(dataset.load_ground_truth(PSGRecording.legacy_ground_truth_path(as_type(edf)))) == ["DECOY"] * 3
     # the explicit file is independent of the legacy layout
     assert _stages(dataset.load_ground_truth(as_type(alt))) == ["N1", "N3"]
 

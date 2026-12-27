@@ -5,17 +5,22 @@ from typing import ClassVar
 import pandas as pd
 from scipy.io import loadmat
 
+from biopsykit.utils._deprecation import _renamed_attribute_getter
 from biopsykit.utils._types_internal import path_t
 
+__all__ = ["TFMRecording"]
 
-class TFMDataset:
+__getattr__ = _renamed_attribute_getter(__name__, {"TFMDataset": "TFMRecording"})
+
+
+class TFMRecording:
     """Class for loading and processing Task Force Monitor (TFM) data."""
 
     CHANNEL_MAPPING: ClassVar[dict[str, str]] = {"ecg_1": "rawECG1", "ecg_2": "rawECG2", "icg_der": "rawICG"}
     _tz: str
 
     def __init__(self, data_dict: dict[str, pd.DataFrame], sampling_rate_dict: dict[str, float], tz: str | None = None):
-        """Initialize a TFM dataset.
+        """Initialize a TFM recording.
 
         Parameters
         ----------
@@ -42,7 +47,7 @@ class TFMDataset:
         # channel_mapping: Optional[Dict[str, str]] = None,
         tz: str | None = "Europe/Berlin",
     ):
-        """Load a TFM dataset from a .mat file.
+        """Load a TFM recording from a .mat file.
 
         Parameters
         ----------

@@ -15,12 +15,15 @@ except ImportError as e:
 import pandas as pd
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
+from biopsykit.utils._deprecation import _renamed_attribute_getter
 from biopsykit.utils._types_internal import path_t, str_t
 
-__all__ = ["BiopacDataset"]
+__all__ = ["BiopacRecording"]
+
+__getattr__ = _renamed_attribute_getter(__name__, {"BiopacDataset": "BiopacRecording"})
 
 
-class BiopacDataset:
+class BiopacRecording:
     """Class for loading and processing Biopac data."""
 
     _CHANNEL_NAME_MAPPING: ClassVar[dict[str, str]] = {
@@ -47,7 +50,7 @@ class BiopacDataset:
         event_markers: Sequence[bioread.reader.EventMarker] | None = None,
         tz: str | None = None,
     ):
-        """Get new Dataset instance.
+        """Get new recording instance.
 
         .. note::
             Usually you shouldn't use this init directly.
@@ -84,14 +87,15 @@ class BiopacDataset:
     def from_acq_file(
         cls, path: path_t, channel_mapping: dict[str, str] | None = None, tz: str | None = "Europe/Berlin"
     ):
-        """Create a new Dataset from a valid .acq file.
+        """Create a new recording from a valid .acq file.
 
         Parameters
         ----------
         path : :class:`pathlib.Path` or str
             Path to the file
         channel_mapping : dict, optional
-            Dictionary containing the mapping of the channel names in the .acq to the channel names used in the Dataset.
+            Dictionary containing the mapping of the channel names in the .acq to the channel names used in the
+            recording.
         tz : str, optional
             Timezone str of the recording. This can be used to localize the start and end time.
             Note, this should not be the timezone of your current PC, but the timezone relevant for the specific
@@ -130,7 +134,7 @@ class BiopacDataset:
 
     @property
     def timezone(self) -> str:
-        """Timezone the dataset was recorded in."""
+        """Timezone of the recording."""
         return self._tz
 
     @property
@@ -151,7 +155,7 @@ class BiopacDataset:
         datastreams : str, optional
             name(s) of datastream to return in dataframe. If ``None``, all datastreams are returned.
         index : str, optional
-            Specify which index should be used for the dataset. The options are:
+            Specify which index should be used for the recording. The options are:
             * "time": For the time in seconds since the first sample
             * "utc": For the utc time stamp of each sample
             * "utc_datetime": for a pandas DateTime index in UTC time
@@ -257,6 +261,6 @@ class BiopacDataset:
         # assert that all datastreams are available
         for datastream in datastreams:
             if datastream not in self._data:
-                raise ValueError(f"Datastream '{datastream}' is not available in Dataset!")
+                raise ValueError(f"Datastream '{datastream}' is not available in the recording!")
 
         return datastreams

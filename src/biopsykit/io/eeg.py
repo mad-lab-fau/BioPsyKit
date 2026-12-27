@@ -5,12 +5,15 @@ import warnings
 import pandas as pd
 
 from biopsykit.utils._datatype_validation_helper import _assert_has_columns
+from biopsykit.utils._deprecation import _renamed_attribute_getter
 from biopsykit.utils._types_internal import path_t
 
-__all__ = ["MuseDataset", "load_eeg_raw_muse"]
+__all__ = ["MuseRecording", "load_eeg_raw_muse"]
+
+__getattr__ = _renamed_attribute_getter(__name__, {"MuseDataset": "MuseRecording"})
 
 
-class MuseDataset:
+class MuseRecording:
     """Class for loading and processing EEG data from the Muse EEG wearable headband."""
 
     SAMPLING_RATE_HZ = 250.0
@@ -20,7 +23,7 @@ class MuseDataset:
     _sampling_rate: int
 
     def __init__(self, data: pd.DataFrame, tz: str | None = None):
-        """Get new Dataset instance.
+        """Get new recording instance.
 
         .. note::
             Usually you shouldn't use this init directly.
@@ -50,8 +53,8 @@ class MuseDataset:
 
         Returns
         -------
-        :class:`~biopsykit.io.eeg.MuseDataset`
-            Dataset instance containing the loaded data.
+        :class:`~biopsykit.io.eeg.MuseRecording`
+            Recording instance containing the loaded data.
 
         """
         data = pd.read_csv(file_path)
@@ -76,7 +79,7 @@ class MuseDataset:
         Parameters
         ----------
         index : str, optional
-            Specify which index should be used for the dataset. The options are:
+            Specify which index should be used for the recording. The options are:
             * "time": For the time in seconds since the first sample
             * "utc": For the utc time stamp of each sample
             * "utc_datetime": for a pandas DateTime index in UTC time
@@ -153,7 +156,7 @@ def load_eeg_raw_muse(file_path: path_t, tz: str | None = "Europe/Berlin") -> tu
     # raise deprecation warning
     warnings.warn(
         "The function `load_eeg_raw_muse` is deprecated and will be removed in a future version. "
-        "Use the `MuseDataset` class instead.",
+        "Use the `MuseRecording` class instead.",
         category=DeprecationWarning,
     )
     fs = 250.0
