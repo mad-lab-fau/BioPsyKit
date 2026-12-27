@@ -57,7 +57,9 @@ def saliva_feature_wide_to_long(
     return data.reorder_levels([*index_cols, j]).sort_index()
 
 
-def get_saliva_column_suggestions(data: pd.DataFrame, saliva_type: str | Sequence[str]) -> Sequence[str]:
+def get_saliva_column_suggestions(
+    data: pd.DataFrame, saliva_type: str | Sequence[str]
+) -> list[str] | dict[str, list[str]]:
     r"""Automatically extract possible saliva data columns from a pandas dataframe.
 
     This is for example useful when one large dataframe is used to store demographic information,
@@ -74,20 +76,20 @@ def get_saliva_column_suggestions(data: pd.DataFrame, saliva_type: str | Sequenc
     ----------
     data: :class:`~pandas.DataFrame`
         dataframe which should be extracted
-    saliva_type: str or list of str
-        saliva type variable which or list of saliva types should be used to extract columns (e.g. 'cortisol')
+    saliva_type: str or sequence of str
+        saliva type or sequence of saliva types to use to extract columns (e.g. 'cortisol')
 
     Returns
     -------
     list or dict
-        list of suggested column patterns (regular expressions) or dict of such if ``saliva_type`` is a list.
+        list of suggested column patterns (regular expressions) or dict of such if ``saliva_type`` is a sequence.
         More than one pattern means that the column names are ambiguous (e.g., ``amys0`` and ``amyls0``).
 
     """
     # check if input is dataframe
     _assert_is_dtype(data, pd.DataFrame)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         for saliva in saliva_type:
             dict_result[saliva] = get_saliva_column_suggestions(data=data, saliva_type=saliva)
@@ -151,7 +153,7 @@ def _column_name_to_pattern(column: str) -> str | None:
 
 
 def extract_saliva_columns(
-    data: pd.DataFrame, saliva_type: str | Sequence[str], col_pattern: str | Sequence[str] | None = None
+    data: pd.DataFrame, saliva_type: str | Sequence[str], col_pattern: str | Sequence[str | None] | None = None
 ) -> pd.DataFrame | dict[str, pd.DataFrame]:
     """Extract saliva sample columns from a pandas dataframe.
 
@@ -159,28 +161,36 @@ def extract_saliva_columns(
     ----------
     data: :class:`~pandas.DataFrame`
         dataframe to extract columns from
-    saliva_type: str or list of str
-        saliva type variable or list of saliva types which should be used to extract columns (e.g. 'cortisol')
-    col_pattern: str, optional
-        string pattern or list of string patterns to identify saliva columns.
-        If ``None``, it is attempted to automatically infer column names using :func:`get_saliva_column_suggestions()`.
-        If ``col_pattern`` is a list, it must be the same length like ``saliva_type``.
+    saliva_type: str or sequence of str
+        saliva type or sequence of saliva types to use to extract columns (e.g. 'cortisol')
+    col_pattern: str or sequence of str, optional
+        String pattern or sequence of patterns to identify saliva columns, one pattern per saliva type.
+        A single string pattern is valid for exactly one saliva type. A sequence of patterns must contain exactly
+        as many entries as there are saliva types. ``None`` infers all patterns using
+        :func:`get_saliva_column_suggestions`; individual entries may also be ``None`` to infer that pattern.
 
     Returns
     -------
     :class:`~pandas.DataFrame` or dict
-        pandas dataframe with extracted columns or dict of such if ``saliva_type`` is a list
+        pandas dataframe with extracted columns or dict of such if ``saliva_type`` is a sequence
 
     """
-    if isinstance(saliva_type, list):
-        if isinstance(col_pattern, list) and len(saliva_type) is not len(col_pattern):
-            raise ValueError("'saliva_type' and 'col_pattern' must have same length!")
-        dict_result = {}
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         if col_pattern is None:
             col_pattern = [None] * len(saliva_type)
-        for saliva, col_p in zip(saliva_type, col_pattern, strict=False):
-            dict_result[saliva] = extract_saliva_columns(data=data, saliva_type=saliva, col_pattern=col_p)
-        return dict_result
+        elif isinstance(col_pattern, str):
+            col_pattern = [col_pattern]
+        if len(saliva_type) != len(col_pattern):
+            raise ValueError("'saliva_type' and 'col_pattern' must have same length!")
+        return {
+            saliva: extract_saliva_columns(data=data, saliva_type=saliva, col_pattern=col_p)
+            for saliva, col_p in zip(saliva_type, col_pattern, strict=True)
+        }
+
+    if isinstance(col_pattern, Sequence) and not isinstance(col_pattern, str):
+        if len(col_pattern) != 1:
+            raise ValueError("'saliva_type' and 'col_pattern' must have same length!")
+        col_pattern = col_pattern[0]
 
     if col_pattern is None:
         col_suggs = get_saliva_column_suggestions(data, saliva_type)

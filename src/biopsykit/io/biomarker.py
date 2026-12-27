@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from biopsykit.io.io import _apply_index_cols, _resolve_participant_col
+from biopsykit.io.io import _apply_index_cols, _resolve_participant_col, _safe_excel_writer
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_has_columns
 from biopsykit.utils._participant_level import (
     DEFAULT_PARTICIPANT_LEVEL,
@@ -155,7 +155,7 @@ def save_saliva(
     Parameters
     ----------
     file_path: :class:`~pathlib.Path` or str
-        file path to export. Must be a csv or an Excel file
+        file path to export. Must be a ``.csv`` or ``.xlsx`` file
     data : :class:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
     saliva_type : str
@@ -172,12 +172,12 @@ def save_saliva(
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a SalivaRawDataFrame
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
-        if ``file_path`` is not a csv or Excel file
+        if ``file_path`` is not a ``.csv`` or ``.xlsx`` file
 
     """
     # ensure pathlib
     file_path = Path(file_path)
-    _assert_file_extension(file_path, [".csv", ".xls", ".xlsx"])
+    _assert_file_extension(file_path, [".csv", ".xlsx"])
 
     participant_level = _get_participant_level(data, participant_level)
     is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
@@ -187,12 +187,11 @@ def save_saliva(
         data = data.unstack(level=levels)
         data.columns = ["_".join(col) for col in data.columns]
 
-    if file_path.suffix in [".csv"]:
+    if file_path.suffix == ".csv":
         data.to_csv(file_path)
     else:
-        writer = pd.ExcelWriter(file_path, engine="xlsxwriter")  # pylint:disable=abstract-class-instantiated
-        data.to_excel(writer)
-        writer.close()
+        with _safe_excel_writer(file_path) as writer:
+            data.to_excel(writer)
 
 
 def load_saliva_wide_format(

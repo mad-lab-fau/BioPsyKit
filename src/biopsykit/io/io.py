@@ -1,7 +1,11 @@
 """Module containing different I/O functions to load time log data, subject condition lists, questionnaire data, etc."""
 
 import datetime
+import os
+import stat
+import tempfile
 from collections.abc import Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -652,6 +656,38 @@ def load_pandas_dict_excel(
     return dict_df
 
 
+def _target_file_mode(file_path: Path) -> int:
+    """Return the permission bits to apply to a replaced or newly created output file on POSIX."""
+    if file_path.exists():
+        return stat.S_IMODE(file_path.stat().st_mode)
+    proc_status = Path("/proc/self/status")
+    if proc_status.is_file():
+        for line in proc_status.read_text(encoding="utf-8").splitlines():
+            if line.startswith("Umask:"):
+                return 0o666 & ~int(line.split(":", 1)[1].strip(), 8)
+    current_umask = os.umask(0o077)
+    os.umask(current_umask)
+    return 0o666 & ~current_umask
+
+
+@contextmanager
+def _safe_excel_writer(file_path: path_t):
+    """Open an ``xlsxwriter`` workbook via a temporary file and clean up on failure."""
+    file_path = Path(file_path)
+    fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=".biopsykit_", suffix=".xlsx")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with pd.ExcelWriter(tmp_path, engine="xlsxwriter") as writer:  # pylint:disable=abstract-class-instantiated
+            yield writer
+        if os.name == "posix":
+            tmp_path.chmod(_target_file_mode(file_path))
+        tmp_path.replace(file_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def write_pandas_dict_excel(
     data_dict: dict[str, pd.DataFrame],
     file_path: path_t,
@@ -664,28 +700,29 @@ def write_pandas_dict_excel(
     data_dict : dict
         dictionary with pandas dataframes
     file_path : :class:`~pathlib.Path` or str
-        path to exported Excel file
+        path to exported Excel file. Must end with ``.xlsx``
     index_col : bool, optional
         ``True`` to include dataframe index in Excel export, ``False`` otherwise. Default: ``True``
 
     Raises
     ------
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
-        if ``file_path`` is not an Excel file
+        if ``file_path`` does not have the ``.xlsx`` extension
 
     """
     # ensure pathlib
     file_path = Path(file_path)
-    _assert_file_extension(file_path, [".xls", ".xlsx"])
+    _assert_file_extension(file_path, ".xlsx")
 
-    writer = pd.ExcelWriter(file_path, engine="xlsxwriter")  # pylint:disable=abstract-class-instantiated
-    for key, val in data_dict.items():
-        if isinstance(val.index, pd.DatetimeIndex):
-            # un-localize DateTimeIndex because Excel doesn't support timezone-aware dates
-            val.tz_localize(None).to_excel(writer, sheet_name=key, index=index_col)
-        else:
+    prepared_sheets = {
+        # un-localize DateTimeIndex because Excel doesn't support timezone-aware dates
+        key: val.tz_localize(None) if isinstance(val.index, pd.DatetimeIndex) else val
+        for key, val in data_dict.items()
+    }
+
+    with _safe_excel_writer(file_path) as writer:
+        for key, val in prepared_sheets.items():
             val.to_excel(writer, sheet_name=key, index=index_col)
-    writer.close()
 
 
 def write_result_dict(
@@ -693,13 +730,13 @@ def write_result_dict(
     file_path: path_t,
     index_name: str | None = DEFAULT_PARTICIPANT_LEVEL,
 ):
-    """Write dictionary with processing results (e.g. HR, HRV, RSA) to csv file.
+    """Write dictionary with processing results (e.g. HR, HRV, RSA) to csv or Excel file.
 
     The keys in the dictionary should be the subject IDs (or any other identifier),
     the values should be :class:`~pandas.DataFrame`. The index level(s) of the exported dataframe can be specified
     by the ``index_col`` parameter.
 
-    The dictionary will be concatenated to one large dataframe which will then be saved as csv file.
+    The dictionary will be concatenated to one large dataframe which will then be saved as csv or ``.xlsx`` file.
 
     Parameters
     ----------
@@ -707,14 +744,14 @@ def write_result_dict(
         Dictionary containing processing results for all subjects. The keys in the dictionary should be the Subject IDs
         (or any other identifier), the values should be pandas dataframes
     file_path : :class:`~pathlib.Path`, str
-        path to file
+        path to file. Must end with ``.csv`` or ``.xlsx``
     index_name : str, optional
         name of the index resulting from concatenting dataframes. Default: ``participant``
 
     Raises
     ------
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
-        if ``file_path`` is not a csv or Excel file
+        if ``file_path`` is not a ``.csv`` or ``.xlsx`` file
 
     Examples
     --------
@@ -734,14 +771,13 @@ def write_result_dict(
     """
     # ensure pathlib
     file_path = Path(file_path)
-    _assert_file_extension(file_path, [".csv", ".xls", ".xlsx"])
+    _assert_file_extension(file_path, [".csv", ".xlsx"])
     df_result_concat = pd.concat(result_dict, names=[index_name])
-    if file_path.suffix in [".csv"]:
+    if file_path.suffix == ".csv":
         df_result_concat.to_csv(file_path)
     else:
-        writer = pd.ExcelWriter(file_path, engine="xlsxwriter")  # pylint:disable=abstract-class-instantiated
-        df_result_concat.to_excel(writer)
-        writer.close()
+        with _safe_excel_writer(file_path) as writer:
+            df_result_concat.to_excel(writer)
 
 
 def _extract_date(dataset: Dataset, df: pd.DataFrame, date: str | datetime.datetime) -> datetime.datetime:

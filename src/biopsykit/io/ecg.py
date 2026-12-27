@@ -282,7 +282,14 @@ def write_hr_phase_dict(hr_phase_dict: HeartRatePhaseDict, file_path: path_t):
         a :obj:`~biopsykit.utils.dtypes.HeartRatePhaseDict` containing pandas dataframes
         with heart rate data
     file_path : :class:`~pathlib.Path` or str
-        path to export file
+        path to export file. Must end with ``.xlsx``
+
+    Raises
+    ------
+    :exc:`~biopsykit.utils.exceptions.FileExtensionError`
+        if ``file_path`` does not have the ``.xlsx`` extension
+    :exc:`~biopsykit.utils.exceptions.ValidationError`
+        if ``hr_phase_dict`` is not a :obj:`~biopsykit.utils.dtypes.HeartRatePhaseDict`
 
     See Also
     --------
@@ -293,8 +300,8 @@ def write_hr_phase_dict(hr_phase_dict: HeartRatePhaseDict, file_path: path_t):
     """
     from biopsykit.io import write_pandas_dict_excel  # noqa: PLC0415
 
-    # assert that file path is an Excel file
-    is_excel_file(file_path)
+    # assert that file path is a writable Excel (.xlsx) file
+    _assert_file_extension(file_path, ".xlsx")
 
     # assert that dict is in the right format
     is_hr_phase_dict(hr_phase_dict)

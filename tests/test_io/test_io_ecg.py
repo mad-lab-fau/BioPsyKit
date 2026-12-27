@@ -209,6 +209,8 @@ class TestIoEcg:
             (hr_phase_dict_datetimeindex_correct(), "test.xlsx", does_not_raise()),
             (hr_phase_dict_wrong_index_levels(), "test.xlsx", pytest.raises(ValidationError)),
             (hr_phase_dict_wrong_index_levels(), "", pytest.raises(FileExtensionError)),
+            (hr_phase_dict_correct(), "test.xls", pytest.raises(FileExtensionError)),
+            (hr_phase_dict_wrong_index_levels(), "test.xls", pytest.raises(FileExtensionError)),
             (hr_phase_dict_correct(), "test.csv", pytest.raises(FileExtensionError)),
         ],
     )

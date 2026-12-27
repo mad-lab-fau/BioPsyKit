@@ -56,8 +56,8 @@ def max_value(
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
-    saliva_type : str or list of str
-        saliva type or list of saliva types to compute features on
+    saliva_type : str or sequence of str
+        saliva type or sequence of saliva types to compute features on
     remove_s0 : bool, optional
         Deprecated. Remove samples labeled 0, "0", or "S0".
     remove_first : bool, optional
@@ -72,7 +72,7 @@ def max_value(
     Returns
     -------
     :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame` or dict of such
-        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a list
+        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a sequence
 
     Raises
     ------
@@ -85,7 +85,7 @@ def max_value(
     is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
     data, order = _prepare_sample_order(data, order)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         for saliva in saliva_type:
             saliva_col = [saliva]
@@ -136,8 +136,8 @@ def initial_value(
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
-    saliva_type : str or list of str
-        saliva type or list of saliva types to compute features on
+    saliva_type : str or sequence of str
+        saliva type or sequence of saliva types to compute features on
     remove_s0 : bool, optional
         Deprecated. Remove samples labeled 0, "0", or "S0".
     remove_first : bool, optional
@@ -152,7 +152,7 @@ def initial_value(
     Returns
     -------
     :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame` or dict of such
-        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a list
+        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a sequence
 
     Raises
     ------
@@ -165,7 +165,7 @@ def initial_value(
     is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
     data, order = _prepare_sample_order(data, order)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         for saliva in saliva_type:
             saliva_col = [saliva]
@@ -226,8 +226,8 @@ def max_increase(
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
-    saliva_type : str or list of str
-        saliva type or list of saliva types to compute features on
+    saliva_type : str or sequence of str
+        saliva type or sequence of saliva types to compute features on
     remove_s0 : bool, optional
         Deprecated. Remove samples labeled 0, "0", or "S0".
     remove_first : bool, optional
@@ -244,7 +244,7 @@ def max_increase(
     Returns
     -------
     :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame` or dict of such
-        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a list
+        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a sequence
 
     Raises
     ------
@@ -257,7 +257,7 @@ def max_increase(
     is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
     data, order = _prepare_sample_order(data, order)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         for saliva in saliva_type:
             saliva_col = [saliva]
@@ -349,8 +349,8 @@ def auc(
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
-    saliva_type : str or list of str
-        saliva type or list of saliva types to compute features on
+    saliva_type : str or sequence of str
+        saliva type or sequence of saliva types to compute features on
     remove_s0 : bool, optional
         Deprecated. Remove samples labeled 0, "0", or "S0".
     remove_first : bool, optional
@@ -400,7 +400,7 @@ def auc(
     Returns
     -------
     :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame` or dict of such
-        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a list
+        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a sequence
 
     Raises
     ------
@@ -426,7 +426,7 @@ def auc(
     # sample labels in sample order (resolved on the full data, since 'order' may name a column)
     data, order = _prepare_sample_order(data, order)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         for saliva in saliva_type:
             saliva_col = [saliva]
@@ -521,8 +521,8 @@ def slope(
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
-    saliva_type : str or list of str
-        saliva type or list of saliva types to compute features on
+    saliva_type : str or sequence of str
+        saliva type or sequence of saliva types to compute features on
     sample_labels : list or tuple
         pair of saliva sample labels to compute slope between.
         Labels correspond to the names in the `sample` column of the dataframe.
@@ -568,7 +568,7 @@ def slope(
     Returns
     -------
     :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame` or dict of such
-        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a list
+        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a sequence
 
     Raises
     ------
@@ -595,7 +595,7 @@ def slope(
     # sample labels in sample order (resolved on the full data, since 'order' may name a column)
     data, order = _prepare_sample_order(data, order)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         for saliva in saliva_type:
             saliva_col = [saliva]
@@ -664,9 +664,9 @@ def standard_features(
     ----------
     data : :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
-    saliva_type : str or list of str
-        saliva type or list of saliva types to compute features on
-    group_cols: str or list of str, optional
+    saliva_type : str or sequence of str
+        saliva type or sequence of saliva types to compute features on
+    group_cols: str or sequence of str, optional
         columns to group on before applying the aggregate function. If ``group_cols`` is ``None`` (the default),
         data will be grouped on by all columns except the `sample` column. Usually, data wants to be grouped by
         `participant` (followed by `condition`, `day`, `night`, etc., if applicable).
@@ -684,7 +684,7 @@ def standard_features(
     Returns
     -------
     :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame` or dict of such
-        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a list
+        dataframe containing the computed features, or a dict of such if ``saliva_type`` is a sequence
 
     Raises
     ------
@@ -699,7 +699,7 @@ def standard_features(
     is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
     data, order = _prepare_sample_order(data, order)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         for saliva in saliva_type:
             dict_result[saliva] = standard_features(
@@ -792,8 +792,8 @@ def mean_se(
     ----------
     data : :class:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
-    saliva_type : str or list of str
-        saliva type or list of saliva types to compute features on
+    saliva_type : str or sequence of str
+        saliva type or sequence of saliva types to compute features on
     group_cols: str or list of str, optional
         columns to group on before computing mean and se. If ``group_cols`` is ``None`` (the default),
         data will be grouped on by all columns except the `sample` column. Usually, data wants to be grouped by
@@ -812,7 +812,7 @@ def mean_se(
     Returns
     -------
     :class:`~biopsykit.utils.dtypes.SalivaMeanSeDataFrame`
-        dataframe with mean and standard error per saliva sample or a dict of such if ``saliva_type`` is a list
+        dataframe with mean and standard error per saliva sample or a dict of such if ``saliva_type`` is a sequence
 
     Raises
     ------
@@ -826,7 +826,7 @@ def mean_se(
     is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
     data, order = _prepare_sample_order(data, order)
 
-    if isinstance(saliva_type, list):
+    if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
         dict_result = {}
         # group columns that are data columns (not index levels) must stay in the selection
         group_data_cols = [

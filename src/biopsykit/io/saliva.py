@@ -126,7 +126,7 @@ def save_saliva(
     Parameters
     ----------
     file_path: :class:`~pathlib.Path` or str
-        file path to export. Must be a csv or an Excel file
+        file path to export. Must be a ``.csv`` or ``.xlsx`` file
     data : :class:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
     saliva_type : str
@@ -143,7 +143,7 @@ def save_saliva(
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a SalivaRawDataFrame
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
-        if ``file_path`` is not a csv or Excel file
+        if ``file_path`` is not a ``.csv`` or ``.xlsx`` file
 
     """
     biomarker.save_saliva(file_path, data, saliva_type, as_wide_format, participant_level)
