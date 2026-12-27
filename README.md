@@ -201,7 +201,7 @@ data = get_stats_example()
 # t-tests (within-variable: time) on each questionnaire subscale separately (grouping data by subscale).
 pipeline = StatsPipeline(
     steps=[("prep", "normality"), ("test", "pairwise_ttests")],
-    params={"dv": "PANAS", "groupby": "subscale", "subject": "subject", "within": "time"},
+    params={"dv": "PANAS", "groupby": "subscale", "subject": "participant", "within": "time"},
 )
 
 # apply statistics pipeline on data
@@ -285,7 +285,7 @@ print(pipeline_permuter.metric_summary())
 
 ## Installation
 
-``BioPsyKit`` supports Python 3.10 and newer (tested on 3.10 and 3.13) with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip.
+``BioPsyKit`` supports Python 3.10 and newer (tested on 3.10 to 3.13) with the NumPy 2 / NeuroKit 0.2.13 stack. First, install a compatible version of Python. Then install ``BioPsyKit`` via pip.
 
 Installation from [PyPi](https://pypi.org/): 
 ```bash

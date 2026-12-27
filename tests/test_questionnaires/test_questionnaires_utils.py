@@ -196,6 +196,42 @@ class TestQuestionnairesUtils:
         if expected_out is not None:
             assert_frame_equal(out, expected_out)
 
+    @pytest.mark.parametrize("inplace", [False, True])
+    def test_zero_pad_columns_subset(self, inplace):
+        data = pd.DataFrame(
+            [[1, 2, 3, 4]],
+            index=pd.Index(["participant"], name="subject"),
+            columns=["ABC_1", "XYZ_999", "ABC_10", "control_1"],
+        )
+        original = data.copy()
+        expected = data.rename(columns={"ABC_1": "ABC_01"})
+
+        output = zero_pad_columns(data, inplace=inplace, subset=["ABC_1", "ABC_10"])
+
+        if inplace:
+            assert output is None
+            assert_frame_equal(data, expected)
+        else:
+            assert_frame_equal(data, original)
+            assert_frame_equal(output, expected)
+
+    def test_zero_pad_columns_empty_subset(self):
+        data = pd.DataFrame({"ABC_1": [1], "XYZ_2": [2]})
+
+        output = zero_pad_columns(data, subset=[])
+
+        assert output is not data
+        assert_frame_equal(output, data)
+
+    def test_zero_pad_columns_rejects_unknown_subset_labels_before_mutation(self):
+        data = pd.DataFrame({"ABC_1": [1], "ABC_2": [2]})
+        original = data.copy()
+
+        with pytest.raises(KeyError, match="missing_column"):
+            zero_pad_columns(data, inplace=True, subset=["ABC_1", "missing_column"])
+
+        assert_frame_equal(data, original)
+
     @pytest.mark.parametrize(
         ("col_idxs", "expected"),
         [

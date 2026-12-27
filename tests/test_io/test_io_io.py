@@ -1,3 +1,5 @@
+import os
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -7,11 +9,14 @@ import pytest
 from nilspodlib import Dataset
 from pandas._testing import assert_frame_equal, assert_index_equal
 from pytz import UnknownTimeZoneError
+from xlsxwriter.exceptions import InvalidWorksheetName
 
 from biopsykit.io import (
     convert_time_log_datetime,
+    load_pandas_dict_excel,
     load_questionnaire_data,
     load_subject_condition_list,
+    write_pandas_dict_excel,
     write_result_dict,
 )
 from biopsykit.io.io import load_time_log
@@ -55,6 +60,11 @@ def time_log_not_continuous_correct():
         ),
     )
     return df
+
+
+def _participant_index(data):
+    """Rename the legacy level ``subject`` (kept only if the file column has this name) to the default name."""
+    return data.rename_axis(index={"subject": "participant"})
 
 
 def subject_condition_list_correct():
@@ -237,7 +247,7 @@ class TestIoIo:
                 None,
                 None,
                 True,
-                time_log_correct(),
+                _participant_index(time_log_correct()),
             ),
             (
                 "time_log_not_continuous_other_index_names.csv",
@@ -246,7 +256,7 @@ class TestIoIo:
                 None,
                 None,
                 False,
-                time_log_not_continuous_correct(),
+                _participant_index(time_log_not_continuous_correct()),
             ),
             (
                 "time_log.csv",
@@ -345,7 +355,12 @@ class TestIoIo:
     @pytest.mark.parametrize(
         ("file_path", "subject_col", "condition_col", "expected"),
         [
-            ("condition_list_other_column_names.csv", "ID", "Group", subject_condition_list_correct()),
+            (
+                "condition_list_other_column_names.csv",
+                "ID",
+                "Group",
+                _participant_index(subject_condition_list_correct()),
+            ),
         ],
     )
     def test_load_subject_condition_list_other_columns(self, file_path, subject_col, condition_col, expected):
@@ -442,9 +457,92 @@ class TestIoIo:
         [
             (result_dict_correct(), "test.csv", does_not_raise()),
             (result_dict_correct(), "test.xlsx", does_not_raise()),
+            (result_dict_correct(), "test.xls", pytest.raises(FileExtensionError)),
             (result_dict_correct(), "test.txt", pytest.raises(FileExtensionError)),
         ],
     )
     def test_write_result_dict(self, data, filename, expected, tmp_path):
+        file_path = tmp_path.joinpath(filename)
         with expected:
-            write_result_dict(data, tmp_path.joinpath(filename))
+            write_result_dict(data, file_path)
+        if isinstance(expected, type(does_not_raise())):
+            assert file_path.exists()
+        else:
+            assert not file_path.exists()
+
+    def test_write_result_dict_xlsx_roundtrip(self, tmp_path):
+        data = {
+            "Vp01": pd.DataFrame({"data": [1.5, 2.5]}, index=pd.Index([0, 1], name="time")),
+            "Vp02": pd.DataFrame({"data": [3.5, 4.5]}, index=pd.Index([0, 1], name="time")),
+        }
+        file_path = tmp_path.joinpath("results.xlsx")
+        write_result_dict(data, file_path)
+        loaded = pd.read_excel(file_path, index_col=[0, 1])
+        expected = pd.concat(data, names=["participant"])
+        assert_frame_equal(loaded, expected)
+
+    def test_write_result_dict_cleans_up_on_failed_write(self, tmp_path, monkeypatch):
+        file_path = tmp_path.joinpath("results.xlsx")
+
+        def _raise(*args, **kwargs):
+            raise RuntimeError("write failure")
+
+        monkeypatch.setattr(pd.DataFrame, "to_excel", _raise)
+        with pytest.raises(RuntimeError, match="write failure"):
+            write_result_dict(result_dict_correct(), file_path)
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize("filename", ["out.xls", "out.csv", "out.txt", ""])
+    def test_write_pandas_dict_excel_rejects_unsupported_suffix(self, filename, tmp_path):
+        data = {"s1": pd.DataFrame({"a": [1, 2]}, index=pd.Index([0, 1], name="time"))}
+        file_path = tmp_path.joinpath(filename) if filename else Path(filename)
+        with pytest.raises(FileExtensionError):
+            write_pandas_dict_excel(data, file_path)
+        if filename:
+            assert list(tmp_path.iterdir()) == []
+
+    def test_write_pandas_dict_excel_xlsx_roundtrip(self, tmp_path):
+        idx = pd.date_range("2021-02-12 12:00:00", periods=3, freq="s", tz="Europe/Berlin", name="time")
+        data = {
+            "phase1": pd.DataFrame({"val": [1.5, 2.5, 3.5]}, index=idx),
+            "phase2": pd.DataFrame({"val": [4.5, 5.5, 6.5]}, index=idx),
+        }
+        file_path = tmp_path.joinpath("dict.xlsx")
+        write_pandas_dict_excel(data, file_path)
+        loaded = load_pandas_dict_excel(file_path, timezone="Europe/Berlin")
+        assert list(loaded.keys()) == ["phase1", "phase2"]
+        for key in data:
+            assert_frame_equal(loaded[key], data[key], check_freq=False)
+
+    def test_write_pandas_dict_excel_cleans_up_on_failed_write(self, tmp_path):
+        df = pd.DataFrame({"val": [1, 2]}, index=pd.Index([0, 1], name="time"))
+        data = {"valid": df, "sheet_name_exceeding_thirty_one_characters": df}
+        file_path = tmp_path.joinpath("dict.xlsx")
+        with pytest.raises(InvalidWorksheetName, match="must be <= 31 chars"):
+            write_pandas_dict_excel(data, file_path)
+        assert list(tmp_path.iterdir()) == []
+
+        existing = tmp_path.joinpath("existing.xlsx")
+        existing.write_bytes(b"original")
+        with pytest.raises(InvalidWorksheetName, match="must be <= 31 chars"):
+            write_pandas_dict_excel(data, existing)
+        assert existing.read_bytes() == b"original"
+        assert [p.name for p in tmp_path.iterdir()] == ["existing.xlsx"]
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX file permission semantics")
+    def test_write_pandas_dict_excel_posix_permissions(self, tmp_path):
+        df = pd.DataFrame({"val": [1.5, 2.5]}, index=pd.Index([0, 1], name="time"))
+        data = {"s1": df}
+        new_file = tmp_path.joinpath("new.xlsx")
+        old_umask = os.umask(0o022)
+        try:
+            write_pandas_dict_excel(data, new_file)
+        finally:
+            os.umask(old_umask)
+        assert stat.S_IMODE(new_file.stat().st_mode) == 0o644
+
+        existing = tmp_path.joinpath("existing.xlsx")
+        existing.write_bytes(b"placeholder")
+        existing.chmod(0o640)
+        write_pandas_dict_excel(data, existing)
+        assert stat.S_IMODE(existing.stat().st_mode) == 0o640

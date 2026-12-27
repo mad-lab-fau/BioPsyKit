@@ -561,7 +561,7 @@ class TestIoSaliva:
             sample_times=sample_times,
             condition_list=condition_list,
         )
-        assert_frame_equal(data_out, expected)
+        assert_frame_equal(data_out, expected.rename_axis(index={"subject": "participant"}))
 
     @pytest.mark.parametrize(
         ("file_path", "expected"),
@@ -581,7 +581,7 @@ class TestIoSaliva:
         [
             (saliva_data_samples(), "cortisol", "test_saliva.csv", does_not_raise()),
             (saliva_data_samples(), "cortisol", "test_saliva.xlsx", does_not_raise()),
-            (saliva_data_samples(), "cortisol", "test_saliva.xls", does_not_raise()),
+            (saliva_data_samples(), "cortisol", "test_saliva.xls", pytest.raises(FileExtensionError)),
             (saliva_data_samples_time(), "cortisol", "test_saliva_time.csv", does_not_raise()),
             (saliva_data_samples_days(), "cortisol", "test_saliva_days.csv", does_not_raise()),
             (saliva_data_samples_condition(), "cortisol", "test_saliva_condition.csv", does_not_raise()),
@@ -592,8 +592,36 @@ class TestIoSaliva:
         ],
     )
     def test_save_saliva_raises(self, input_data, saliva_type, file_path, expected, tmp_path):
+        out_path = tmp_path.joinpath(file_path)
         with expected:
-            save_saliva(tmp_path.joinpath(file_path), input_data, saliva_type=saliva_type)
+            save_saliva(out_path, input_data, saliva_type=saliva_type)
+        if not isinstance(expected, type(does_not_raise())):
+            assert not out_path.exists()
+
+    def test_save_saliva_xlsx_roundtrip(self, tmp_path):
+        data = saliva_data_samples()
+        wide_path = tmp_path.joinpath("saliva_wide.xlsx")
+        save_saliva(wide_path, data, saliva_type="cortisol", as_wide_format=True)
+        loaded_wide = pd.read_excel(wide_path, index_col=0)
+        expected_wide = data.unstack(level="sample")
+        expected_wide.columns = ["_".join(col) for col in expected_wide.columns]
+        assert_frame_equal(loaded_wide, expected_wide)
+
+        long_path = tmp_path.joinpath("saliva_long.xlsx")
+        save_saliva(long_path, data, saliva_type="cortisol", as_wide_format=False)
+        loaded_long = pd.read_excel(long_path, index_col=[0, 1])
+        assert_frame_equal(loaded_long, data)
+
+    def test_save_saliva_cleans_up_on_failed_write(self, tmp_path, monkeypatch):
+        out_path = tmp_path.joinpath("saliva.xlsx")
+
+        def _raise(*args, **kwargs):
+            raise RuntimeError("write failure")
+
+        monkeypatch.setattr(pd.DataFrame, "to_excel", _raise)
+        with pytest.raises(RuntimeError, match="write failure"):
+            save_saliva(out_path, saliva_data_samples(), saliva_type="cortisol")
+        assert list(tmp_path.iterdir()) == []
 
     @pytest.mark.parametrize(
         ("file_path", "subject_col", "condition_col", "additional_index_cols", "sample_times", "expected"),
@@ -669,7 +697,14 @@ class TestIoSaliva:
             ("cortisol_wide_samples.csv", None, None, None, None, saliva_data_samples()),
             ("cortisol_wide_samples.csv", "subject", None, None, None, saliva_data_samples()),
             ("cortisol_wide_samples.csv", "subject", None, [0, 10, 20, 30], None, saliva_data_samples_time()),
-            ("cortisol_wide_samples_other_names.csv", "ID", None, None, None, saliva_data_samples()),
+            (
+                "cortisol_wide_samples_other_names.csv",
+                "ID",
+                None,
+                None,
+                None,
+                saliva_data_samples().rename_axis(index={"subject": "participant"}),
+            ),
             ("cortisol_wide_samples_condition.csv", None, None, None, None, saliva_data_samples_condition()),
             ("cortisol_wide_samples_condition.csv", None, "condition", None, None, saliva_data_samples_condition()),
             (
@@ -714,7 +749,7 @@ class TestIoPlateSampleIds:
         data_out = load_saliva_plate(file_path, saliva_type="cortisol")
 
         expected_index = pd.MultiIndex.from_product(
-            [["Vp01", "Vp02"], [f"S{sample}" for sample in range(12)]], names=["subject", "sample"]
+            [["Vp01", "Vp02"], [f"S{sample}" for sample in range(12)]], names=["participant", "sample"]
         )
         assert_index_equal(data_out.index, expected_index)
         # "Vp01 S10" and "Vp01 S1" are distinct samples with their own values
@@ -729,7 +764,7 @@ class TestIoPlateSampleIds:
         data_out = load_saliva_plate(file_path, saliva_type="cortisol", regex_str=r"(Vp\d+) (T\d+) (S\d+)")
 
         expected_index = pd.MultiIndex.from_product(
-            [["Vp01"], ["T1", "T10"], ["S1", "S10"]], names=["subject", "day", "sample"]
+            [["Vp01"], ["T1", "T10"], ["S1", "S10"]], names=["participant", "day", "sample"]
         )
         assert_index_equal(data_out.index, expected_index)
         assert data_out["cortisol"].tolist() == [0.0, 1.0, 2.0, 3.0]
@@ -761,7 +796,7 @@ class TestIoPlateSampleIds:
         data_out = load_biomarker_results(file_path, biomarker_type="cortisol")
 
         expected_index = pd.MultiIndex.from_product(
-            [["VP01"], ["T1", "T10"], ["B1", "B10"]], names=["subject", "day", "sample"]
+            [["VP01"], ["T1", "T10"], ["B1", "B10"]], names=["participant", "day", "sample"]
         )
         assert_index_equal(data_out.index, expected_index)
 

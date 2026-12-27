@@ -1,7 +1,11 @@
 """Module containing different I/O functions to load time log data, subject condition lists, questionnaire data, etc."""
 
 import datetime
+import os
+import stat
+import tempfile
 from collections.abc import Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +15,11 @@ import pytz
 from nilspodlib import Dataset
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_has_columns, _assert_is_dtype
+from biopsykit.utils._participant_level import (
+    DEFAULT_PARTICIPANT_LEVEL,
+    LEGACY_PARTICIPANT_LEVEL,
+    _resolve_participant_level,
+)
 from biopsykit.utils._types_internal import path_t
 from biopsykit.utils.dataframe_handling import convert_nan
 from biopsykit.utils.dtypes import (
@@ -78,6 +87,7 @@ def load_time_log(
     additional_index_cols: str | Sequence[str] | None = None,
     phase_cols: Sequence[str] | dict[str, str] | None = None,
     continuous_time: bool | None = True,
+    participant_level: str | None = None,
     **kwargs,
 ) -> pd.DataFrame:
     """Load time log information from file.
@@ -90,10 +100,8 @@ def load_time_log(
     file_path : :class:`~pathlib.Path` or str
         path to time log file. Must either be an Excel or csv file
     subject_col : str, optional
-        name of column containing subject IDs or ``None`` to use default column name ``subject``.
-        According to BioPsyKit's convention, the subject ID column is expected to have the name ``subject``.
-        If the subject ID column in the file has another name, the column will be renamed in the dataframe
-        returned by this function.
+        name of the column containing participant IDs or ``None`` to use the default column name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     condition_col : str, optional
         name of column containing condition assignments or ``None`` to use default column name ``condition``.
         According to BioPsyKit's convention, the condition column is expected to have the name ``condition``.
@@ -112,6 +120,10 @@ def load_time_log(
         beginning of the next phase or not. Default: ``True``.
         If ``continuous_time`` is set to ``False``, the start and end columns of all phases must have the
         suffixes "_start" and "_end", respectively
+    participant_level : str, optional
+        name of the index level with participant IDs in the returned dataframe or ``None`` to use the default name
+        ``participant``. If the column in the file is named ``subject``, ``None`` keeps this name (deprecated).
+        Default: ``None``
     **kwargs
         Additional parameters that are passed to :func:`pandas.read_csv` or :func:`pandas.read_excel`
 
@@ -137,7 +149,7 @@ def load_time_log(
     >>> data = bp.io.load_time_log(file_path)
     >>> # Example 2:
     >>> # load time log file into a pandas dataframe and specify the "ID" column
-    >>> # (instead of the default "subject" column) in the time log file to be the index of the dataframe
+    >>> # (instead of the default "participant" column) in the time log file to be the index of the dataframe
     >>> data = bp.io.load_time_log(file_path, subject_col="ID")
     >>> # Example 3:
     >>> # load time log file into a pandas dataframe and specify the columns "Phase1", "Phase2", and "Phase3"
@@ -165,7 +177,7 @@ def load_time_log(
     kwargs["dtype"] = str
     data = _load_dataframe(file_path, **kwargs)
 
-    data, index_cols = _sanitize_index_cols(data, subject_col, condition_col, additional_index_cols)
+    data, index_cols = _sanitize_index_cols(data, subject_col, condition_col, additional_index_cols, participant_level)
     data = _apply_index_cols(data, index_cols=index_cols)
     data = _apply_phase_cols(data, phase_cols=phase_cols)
     data.columns.name = "phase"
@@ -355,23 +367,23 @@ def load_subject_condition_list(
     subject_col: str | None = None,
     condition_col: str | None = None,
     return_dict: bool | None = False,
+    participant_level: str | None = None,
     **kwargs,
 ) -> SubjectConditionDataFrame | SubjectConditionDict:
     """Load subject condition assignment from file.
 
     This function can be used to load a file that contains the assignment of subject IDs to study conditions.
     It will return a dataframe or a dictionary that complies with BioPsyKit's naming convention, i.e.,
-    the subject ID index will be named ``subject`` and the condition column will be named ``condition``.
+    the participant ID index will be named ``participant`` (configurable via ``participant_level``) and the condition
+    column will be named ``condition``.
 
     Parameters
     ----------
     file_path : :class:`~pathlib.Path` or str
         path to time log file. Must either be an Excel or csv file
     subject_col : str, optional
-        name of column containing subject IDs or ``None`` to use default column name ``subject``.
-        According to BioPsyKit's convention, the subject ID column is expected to have the name ``subject``.
-        If the subject ID column in the file has another name, the column will be renamed in the dataframe
-        returned by this function.
+        name of the column containing participant IDs or ``None`` to use the default column name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     condition_col : str, optional
         name of column containing condition assignments or ``None`` to use default column name ``condition``.
         According to BioPsyKit's convention, the condition column is expected to have the name ``condition``.
@@ -380,6 +392,10 @@ def load_subject_condition_list(
     return_dict : bool, optional
         whether to return a dict with subject IDs per condition (``True``) or a dataframe (``False``).
         Default: ``False``
+    participant_level : str, optional
+        name of the index level with participant IDs in the returned dataframe or ``None`` to use the default name
+        ``participant``. If the column in the file is named ``subject``, ``None`` keeps this name (deprecated).
+        Default: ``None``
     **kwargs
         Additional parameters that are passed tos :func:`pandas.read_csv` or :func:`pandas.read_excel`
 
@@ -405,32 +421,27 @@ def load_subject_condition_list(
 
     data = _load_dataframe(file_path, **kwargs)
 
-    if subject_col is None:
-        subject_col = "subject"
+    subject_col, participant_level = _resolve_participant_col(data, subject_col, participant_level)
 
     if condition_col is None:
         condition_col = "condition"
 
     _assert_has_columns(data, [[subject_col, condition_col]])
 
-    if subject_col != "subject":
-        # rename column
-        subject_col = {subject_col: "subject"}
-        data = data.rename(columns=subject_col)
-        subject_col = "subject"
+    data = data.rename(columns={subject_col: participant_level})
 
     if condition_col != "condition":
         # rename column
         condition_col = {condition_col: "condition"}
         data = data.rename(columns=condition_col)
         condition_col = "condition"
-    data = data.set_index(subject_col)
+    data = data.set_index(participant_level)
 
     if return_dict:
         data = data.groupby(condition_col).groups
         is_subject_condition_dict(data)
         return data
-    is_subject_condition_dataframe(data)
+    is_subject_condition_dataframe(data, participant_level=participant_level)
     return _SubjectConditionDataFrame(data)
 
 
@@ -442,22 +453,22 @@ def load_questionnaire_data(
     replace_missing_vals: bool | None = True,
     remove_nan_rows: bool | None = True,
     sheet_name: str | int | None = 0,
+    participant_level: str | None = None,
     **kwargs,
 ) -> pd.DataFrame:
     """Load questionnaire data from file.
 
-    The resulting dataframe will comply with BioPsyKit's naming conventions, i.e., the subject ID index will be
-    named ``subject`` and a potential condition index will be named ``condition``.
+    The resulting dataframe will comply with BioPsyKit's naming conventions, i.e., the participant ID index
+    will be named ``participant`` (configurable via ``participant_level``) and a potential condition index will be named
+    ``condition``.
 
     Parameters
     ----------
     file_path : :class:`~pathlib.Path` or str
         path to time log file. Must either be an Excel or csv file
     subject_col : str, optional
-        name of column containing subject IDs or ``None`` to use default column name ``subject``.
-        According to BioPsyKit's convention, the subject ID column is expected to have the name ``subject``.
-        If the subject ID column in the file has another name, the column will be renamed in the dataframe
-        returned by this function.
+        name of the column containing participant IDs or ``None`` to use the default column name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     condition_col : str, optional
         name of column containing condition assignments or ``None`` to use default column name ``condition``.
         According to BioPsyKit's convention, the condition column is expected to have the name ``condition``.
@@ -477,6 +488,10 @@ def load_questionnaire_data(
     sheet_name : str or int, optional
         sheet_name identifier (str) or sheet_name index (int) if file is an Excel file.
         Default: 0 (i.e. first sheet in Excel file)
+    participant_level : str, optional
+        name of the index level with participant IDs in the returned dataframe or ``None`` to use the default name
+        ``participant``. If the column in the file is named ``subject``, ``None`` keeps this name (deprecated).
+        Default: ``None``
 
     Returns
     -------
@@ -496,7 +511,7 @@ def load_questionnaire_data(
     if file_path.suffix != ".csv":
         kwargs["sheet_name"] = sheet_name
     data = _load_dataframe(file_path, **kwargs)
-    data, index_cols = _sanitize_index_cols(data, subject_col, condition_col, additional_index_cols)
+    data, index_cols = _sanitize_index_cols(data, subject_col, condition_col, additional_index_cols, participant_level)
     data = _apply_index_cols(data, index_cols=index_cols)
 
     if replace_missing_vals:
@@ -641,6 +656,38 @@ def load_pandas_dict_excel(
     return dict_df
 
 
+def _target_file_mode(file_path: Path) -> int:
+    """Return the permission bits to apply to a replaced or newly created output file on POSIX."""
+    if file_path.exists():
+        return stat.S_IMODE(file_path.stat().st_mode)
+    proc_status = Path("/proc/self/status")
+    if proc_status.is_file():
+        for line in proc_status.read_text(encoding="utf-8").splitlines():
+            if line.startswith("Umask:"):
+                return 0o666 & ~int(line.split(":", 1)[1].strip(), 8)
+    current_umask = os.umask(0o077)
+    os.umask(current_umask)
+    return 0o666 & ~current_umask
+
+
+@contextmanager
+def _safe_excel_writer(file_path: path_t):
+    """Open an ``xlsxwriter`` workbook via a temporary file and clean up on failure."""
+    file_path = Path(file_path)
+    fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=".biopsykit_", suffix=".xlsx")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with pd.ExcelWriter(tmp_path, engine="xlsxwriter") as writer:  # pylint:disable=abstract-class-instantiated
+            yield writer
+        if os.name == "posix":
+            tmp_path.chmod(_target_file_mode(file_path))
+        tmp_path.replace(file_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def write_pandas_dict_excel(
     data_dict: dict[str, pd.DataFrame],
     file_path: path_t,
@@ -653,42 +700,43 @@ def write_pandas_dict_excel(
     data_dict : dict
         dictionary with pandas dataframes
     file_path : :class:`~pathlib.Path` or str
-        path to exported Excel file
+        path to exported Excel file. Must end with ``.xlsx``
     index_col : bool, optional
         ``True`` to include dataframe index in Excel export, ``False`` otherwise. Default: ``True``
 
     Raises
     ------
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
-        if ``file_path`` is not an Excel file
+        if ``file_path`` does not have the ``.xlsx`` extension
 
     """
     # ensure pathlib
     file_path = Path(file_path)
-    _assert_file_extension(file_path, [".xls", ".xlsx"])
+    _assert_file_extension(file_path, ".xlsx")
 
-    writer = pd.ExcelWriter(file_path, engine="xlsxwriter")  # pylint:disable=abstract-class-instantiated
-    for key, val in data_dict.items():
-        if isinstance(val.index, pd.DatetimeIndex):
-            # un-localize DateTimeIndex because Excel doesn't support timezone-aware dates
-            val.tz_localize(None).to_excel(writer, sheet_name=key, index=index_col)
-        else:
+    prepared_sheets = {
+        # un-localize DateTimeIndex because Excel doesn't support timezone-aware dates
+        key: val.tz_localize(None) if isinstance(val.index, pd.DatetimeIndex) else val
+        for key, val in data_dict.items()
+    }
+
+    with _safe_excel_writer(file_path) as writer:
+        for key, val in prepared_sheets.items():
             val.to_excel(writer, sheet_name=key, index=index_col)
-    writer.close()
 
 
 def write_result_dict(
     result_dict: dict[str, pd.DataFrame],
     file_path: path_t,
-    index_name: str | None = "subject",
+    index_name: str | None = DEFAULT_PARTICIPANT_LEVEL,
 ):
-    """Write dictionary with processing results (e.g. HR, HRV, RSA) to csv file.
+    """Write dictionary with processing results (e.g. HR, HRV, RSA) to csv or Excel file.
 
     The keys in the dictionary should be the subject IDs (or any other identifier),
     the values should be :class:`~pandas.DataFrame`. The index level(s) of the exported dataframe can be specified
     by the ``index_col`` parameter.
 
-    The dictionary will be concatenated to one large dataframe which will then be saved as csv file.
+    The dictionary will be concatenated to one large dataframe which will then be saved as csv or ``.xlsx`` file.
 
     Parameters
     ----------
@@ -696,14 +744,14 @@ def write_result_dict(
         Dictionary containing processing results for all subjects. The keys in the dictionary should be the Subject IDs
         (or any other identifier), the values should be pandas dataframes
     file_path : :class:`~pathlib.Path`, str
-        path to file
+        path to file. Must end with ``.csv`` or ``.xlsx``
     index_name : str, optional
-        name of the index resulting from concatenting dataframes. Default: ``subject``
+        name of the index resulting from concatenting dataframes. Default: ``participant``
 
     Raises
     ------
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
-        if ``file_path`` is not a csv or Excel file
+        if ``file_path`` is not a ``.csv`` or ``.xlsx`` file
 
     Examples
     --------
@@ -718,19 +766,18 @@ def write_result_dict(
     >>> # ...
     >>> }
     >>>
-    >>> write_result_dict(dict_param_output, file_path=file_path, index_name="subject")
+    >>> write_result_dict(dict_param_output, file_path=file_path, index_name="participant")
 
     """
     # ensure pathlib
     file_path = Path(file_path)
-    _assert_file_extension(file_path, [".csv", ".xls", ".xlsx"])
+    _assert_file_extension(file_path, [".csv", ".xlsx"])
     df_result_concat = pd.concat(result_dict, names=[index_name])
-    if file_path.suffix in [".csv"]:
+    if file_path.suffix == ".csv":
         df_result_concat.to_csv(file_path)
     else:
-        writer = pd.ExcelWriter(file_path, engine="xlsxwriter")  # pylint:disable=abstract-class-instantiated
-        df_result_concat.to_excel(writer)
-        writer.close()
+        with _safe_excel_writer(file_path) as writer:
+            df_result_concat.to_excel(writer)
 
 
 def _extract_date(dataset: Dataset, df: pd.DataFrame, date: str | datetime.datetime) -> datetime.datetime:
@@ -750,12 +797,33 @@ def _extract_date(dataset: Dataset, df: pd.DataFrame, date: str | datetime.datet
     return date
 
 
-def _get_subject_col(data: pd.DataFrame, subject_col: str):
-    if subject_col is None:
-        subject_col = "subject"
+def _resolve_participant_col(
+    data: pd.DataFrame, subject_col: str | None, participant_level: str | None
+) -> tuple[str, str]:
+    """Return the column with participant IDs and the name of the resulting index level.
+
+    The index level is named ``participant`` unless specified otherwise. Only the former default name ``subject`` is
+    kept (deprecated), so that existing code continues to work with files that have a ``subject`` column.
+    """
+    if participant_level is not None:
+        if subject_col is None:
+            # a file column that already has the requested name takes precedence over the default names
+            subject_col = next(
+                (
+                    col
+                    for col in [participant_level, DEFAULT_PARTICIPANT_LEVEL, LEGACY_PARTICIPANT_LEVEL]
+                    if col in data.columns
+                ),
+                DEFAULT_PARTICIPANT_LEVEL,
+            )
+    elif subject_col in [None, LEGACY_PARTICIPANT_LEVEL]:
+        names = data.columns if subject_col is None else [subject_col]
+        subject_col = participant_level = _resolve_participant_level(names)
+    else:
+        participant_level = DEFAULT_PARTICIPANT_LEVEL
     _assert_is_dtype(subject_col, str)
     _assert_has_columns(data, [[subject_col]])
-    return subject_col
+    return subject_col, participant_level
 
 
 def _sanitize_index_cols(
@@ -763,11 +831,11 @@ def _sanitize_index_cols(
     subject_col: str,
     condition_col: str | None,
     additional_index_cols: str | Sequence[str] | None,
+    participant_level: str | None = None,
 ) -> tuple[pd.DataFrame, Sequence[str]]:
-    subject_col = _get_subject_col(data, subject_col)
-    data = data.rename(columns={subject_col: "subject"})
-    subject_col = "subject"
-    index_cols = [subject_col]
+    subject_col, participant_level = _resolve_participant_col(data, subject_col, participant_level)
+    data = data.rename(columns={subject_col: participant_level})
+    index_cols = [participant_level]
 
     if condition_col is not None:
         _assert_is_dtype(condition_col, str)
@@ -842,7 +910,7 @@ def _parse_time_log_not_continuous(
         raise ValidationError("Not all phases have 'start' and 'end' columns!")
 
     if index_cols is None:
-        index_cols = [s for s in ["subject", "condition"] if s in data.columns]
+        index_cols = [s for s in ["participant", "subject", "condition"] if s in data.columns]
         data = data.set_index(index_cols)
     if isinstance(index_cols, dict):
         index_cols = data.index.names

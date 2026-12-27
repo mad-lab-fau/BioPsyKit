@@ -21,7 +21,7 @@ def saliva_none():
 
 def saliva_multiindex_wrong_name():
     return pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(5), range(5)], names=["subject", "id"]),
+        index=pd.MultiIndex.from_product([range(5), range(5)], names=["participant", "id"]),
         columns=["cortisol", "time"],
     )
 
@@ -32,7 +32,7 @@ def saliva_no_multiindex():
 
 def saliva_no_time(saliva_type: str | None = "cortisol"):
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
         columns=[saliva_type],
     )
     data[saliva_type] = np.concatenate(
@@ -52,7 +52,7 @@ def saliva_no_time(saliva_type: str | None = "cortisol"):
 
 def saliva_wrong_time_01():
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
         columns=["cortisol", "time"],
     )
     data["cortisol"] = np.concatenate(
@@ -74,7 +74,7 @@ def saliva_wrong_time_01():
 
 def saliva_wrong_time_02():
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
         columns=["cortisol", "time"],
     )
     data["cortisol"] = np.concatenate(
@@ -96,7 +96,7 @@ def saliva_wrong_time_02():
 
 def saliva_time(saliva_type: str | None = "cortisol"):
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
         columns=[saliva_type, "time"],
     )
     data[saliva_type] = np.concatenate(
@@ -117,7 +117,7 @@ def saliva_time(saliva_type: str | None = "cortisol"):
 
 def saliva_time_individual(saliva_type: str | None = "cortisol"):
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
         columns=[saliva_type, "time"],
     )
     data[saliva_type] = np.concatenate(
@@ -149,7 +149,9 @@ def saliva_time_individual(saliva_type: str | None = "cortisol"):
 
 def saliva_idx(saliva_type: str | None = "cortisol"):
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), [f"S{i}" for i in range(1, 6)]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product(
+            [range(1, 9), [f"S{i}" for i in range(1, 6)]], names=["participant", "sample"]
+        ),
         columns=[saliva_type, "time"],
     )
     data[saliva_type] = np.concatenate(
@@ -170,7 +172,9 @@ def saliva_idx(saliva_type: str | None = "cortisol"):
 
 def saliva_idx_multi_types():
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), [f"S{i}" for i in range(1, 6)]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product(
+            [range(1, 9), [f"S{i}" for i in range(1, 6)]], names=["participant", "sample"]
+        ),
     )
     data["cortisol"] = np.concatenate(
         [
@@ -202,7 +206,7 @@ def saliva_idx_multi_types():
 
 def saliva_multi_types(include_time: bool | None = False):
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
     )
     data["cortisol"] = np.concatenate(
         [
@@ -235,7 +239,7 @@ def saliva_multi_types(include_time: bool | None = False):
 
 def saliva_group_col(include_condition: bool | None = False, include_day: bool | None = False):
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
     )
     data["cortisol"] = np.concatenate(
         [
@@ -251,20 +255,20 @@ def saliva_group_col(include_condition: bool | None = False, include_day: bool |
     )
     if include_condition:
         condition = pd.Series(
-            ["Condition", "Control"] * 4, index=pd.Index(range(1, 9), name="subject"), name="condition"
+            ["Condition", "Control"] * 4, index=pd.Index(range(1, 9), name="participant"), name="condition"
         )
-        data = data.join(condition, on="subject")
+        data = data.join(condition, on="participant")
         data = data.set_index("condition", append=True)
     if include_day:
-        day = pd.Series([1, 2] * 4, index=pd.Index(range(1, 9), name="subject"), name="day")
-        data = data.join(day, on="subject")
+        day = pd.Series([1, 2] * 4, index=pd.Index(range(1, 9), name="participant"), name="day")
+        data = data.join(day, on="participant")
         data = data.set_index("day", append=True)
     return data
 
 
 def saliva_time_multiple_pre():
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 9), range(5)], names=["participant", "sample"]),
         columns=["cortisol", "time"],
     )
     data["cortisol"] = np.concatenate(
@@ -285,7 +289,7 @@ def saliva_time_multiple_pre():
 
 def saliva_pruessner_2003():
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 3), range(5)], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 3), range(5)], names=["participant", "sample"]),
         columns=["cortisol", "time"],
     )
     data["cortisol"] = np.concatenate([[3.5, 7, 14, 7, 10], [3.5, 7, 14, 7, 10]])
@@ -295,7 +299,7 @@ def saliva_pruessner_2003():
 
 def saliva_multi_days():
     data = pd.DataFrame(
-        index=pd.MultiIndex.from_product([range(1, 5), range(2), range(5)], names=["subject", "day", "sample"]),
+        index=pd.MultiIndex.from_product([range(1, 5), range(2), range(5)], names=["participant", "day", "sample"]),
         columns=["cortisol", "time"],
     )
     data["cortisol"] = np.concatenate(
@@ -317,7 +321,7 @@ def saliva_multi_days():
 def saliva_multi_days_idx():
     data = pd.DataFrame(
         index=pd.MultiIndex.from_product(
-            [range(1, 5), range(2), [f"S{i}" for i in range(1, 6)]], names=["subject", "day", "sample"]
+            [range(1, 5), range(2), [f"S{i}" for i in range(1, 6)]], names=["participant", "day", "sample"]
         ),
         columns=["cortisol", "time"],
     )
@@ -343,7 +347,7 @@ params_max_value = [
         pd.DataFrame(
             [0, 1, 4, 4, 6, 6, 6, 8],
             columns=pd.Index(["cortisol_max_val"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -351,7 +355,7 @@ params_max_value = [
         pd.DataFrame(
             [0, 1, 4, 5, 10, 6, 12, 8],
             columns=pd.Index(["cortisol_max_val"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
 ]
@@ -362,7 +366,7 @@ params_initial_value = [
         pd.DataFrame(
             [0, 1, 1, 4, 2, 2, -6, np.nan],
             columns=pd.Index(["cortisol_ini_val"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -370,7 +374,7 @@ params_initial_value = [
         pd.DataFrame(
             [0, 1, 0, 5, 10, -6, 12, 2],
             columns=pd.Index(["cortisol_ini_val"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
 ]
@@ -381,7 +385,7 @@ params_max_increase = [
         pd.DataFrame(
             [0, 0, 3, -1, 4, 4, 12, np.nan],
             columns=pd.Index(["cortisol_max_inc"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -389,7 +393,7 @@ params_max_increase = [
         pd.DataFrame(
             [0, 0, 4, -1, -4, 12, -6, 6],
             columns=pd.Index(["cortisol_max_inc"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
 ]
@@ -400,7 +404,7 @@ params_max_increase_percent = [
         pd.DataFrame(
             [np.nan, 0, 300.0, -25.0, 200.0, 200.0, 200.0, np.nan],
             columns=pd.Index(["cortisol_max_inc_percent"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -408,7 +412,7 @@ params_max_increase_percent = [
         pd.DataFrame(
             [np.nan, 0.0, np.inf, -20.0, -40.0, 200.0, -50.0, 300.0],
             columns=pd.Index(["cortisol_max_inc_percent"], name="saliva_feature"),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
 ]
@@ -427,7 +431,7 @@ params_auc = [
                 ["cortisol_auc_g", "cortisol_auc_i", "cortisol_auc_i_post"],
                 name="saliva_feature",
             ),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -442,7 +446,7 @@ params_auc = [
                 ["cortisol_auc_g", "cortisol_auc_i"],
                 name="saliva_feature",
             ),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -458,7 +462,7 @@ params_auc = [
                 ["cortisol_auc_g", "cortisol_auc_i", "cortisol_auc_i_post"],
                 name="saliva_feature",
             ),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -473,7 +477,7 @@ params_auc = [
                 ["cortisol_auc_g", "cortisol_auc_i"],
                 name="saliva_feature",
             ),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
 ]
@@ -488,7 +492,7 @@ params_auc_mutiple_pre = [
                 "cortisol_auc_i": [0, 0, 80, -80, -220, 340, -370, np.nan],
                 "cortisol_auc_i_post": [0, 0, 20.0, -20.0, 10.0, 10.0, 10.0, -50.0],
             },
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(
                 ["cortisol_auc_g", "cortisol_auc_i", "cortisol_auc_i_post"],
                 name="saliva_feature",
@@ -503,7 +507,7 @@ params_auc_mutiple_pre = [
                 "cortisol_auc_g": [0, 40, 80, 120, 180, 100, 110, np.nan],
                 "cortisol_auc_i": [0, 0, 80, -80, -220, 340, -370, np.nan],
             },
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(
                 ["cortisol_auc_g", "cortisol_auc_i"],
                 name="saliva_feature",
@@ -523,7 +527,7 @@ params_auc_mutiple_pre = [
                 ["cortisol_auc_g", "cortisol_auc_i", "cortisol_auc_i_post"],
                 name="saliva_feature",
             ),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
     (
@@ -538,7 +542,7 @@ params_auc_mutiple_pre = [
                 ["cortisol_auc_g", "cortisol_auc_i"],
                 name="saliva_feature",
             ),
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
         ),
     ),
 ]
@@ -549,7 +553,7 @@ params_slope = [
         ("S1", "S2"),
         pd.DataFrame(
             {"cortisol_slopeS1S2": [0.0, 0.0, 0.1, -0.1, -0.8, 0.8, -1.8, np.nan]},
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(["cortisol_slopeS1S2"], name="saliva_feature"),
         ),
     ),
@@ -558,7 +562,7 @@ params_slope = [
         ("S2", "S3"),
         pd.DataFrame(
             {"cortisol_slopeS2S3": [0.0, 0.0, 0.1, -0.1, 0.2, 0.2, 1.0, np.nan]},
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(["cortisol_slopeS2S3"], name="saliva_feature"),
         ),
     ),
@@ -567,7 +571,7 @@ params_slope = [
         ("S1", "S5"),
         pd.DataFrame(
             {"cortisol_slopeS1S5": [0.0, 0.0, 0.1, -0.1, -0.1, 0.3, -0.15, 0.1]},
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(["cortisol_slopeS1S5"], name="saliva_feature"),
         ),
     ),
@@ -576,7 +580,7 @@ params_slope = [
         ("S1", "S5"),
         pd.DataFrame(
             {"cortisol_slopeS1S5": [0.0, 0.0, 0.1, -0.1, -0.1, 0.3, -0.15, 0.1]},
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(["cortisol_slopeS1S5"], name="saliva_feature"),
         ),
     ),
@@ -811,7 +815,7 @@ class TestSaliva:
     def test_max_increase_multi_days(self, remove_s0, expected):
         out = saliva.max_increase(saliva_multi_days(), remove_s0=remove_s0)
         # set correct index to the expected output
-        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["subject", "day"])
+        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["participant", "day"])
         assert_frame_equal(out, expected, check_dtype=False)
 
     @pytest.mark.parametrize(
@@ -1027,7 +1031,7 @@ class TestSaliva:
         expected = pd.DataFrame(
             {"cortisol_auc_g": [34.75, 390], "cortisol_auc_i": [20.75, 232.50]},
             columns=pd.Index(["cortisol_auc_g", "cortisol_auc_i"], name="saliva_feature"),
-            index=pd.Index(range(1, 3), name="subject"),
+            index=pd.Index(range(1, 3), name="participant"),
         )
 
         # assure that warning is emitted because saliva times are not the same for all subjects
@@ -1046,7 +1050,7 @@ class TestSaliva:
     def test_auc_multi_days(self, remove_s0, compute_auc_post, expected):
         out = saliva.auc(saliva_multi_days(), compute_auc_post=compute_auc_post, remove_s0=remove_s0)
         # set correct index to the expected output
-        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["subject", "day"])
+        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["participant", "day"])
         assert_frame_equal(out, expected, check_dtype=False)
 
     @pytest.mark.parametrize(
@@ -1183,12 +1187,12 @@ class TestSaliva:
     def test_slope_multi_days(self, sample_idx, sample_labels, expected):
         out = saliva.slope(saliva_multi_days_idx(), sample_idx=sample_idx)
         # set correct index to the expected output
-        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["subject", "day"])
+        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["participant", "day"])
         assert_frame_equal(out, expected, check_dtype=False)
 
         out = saliva.slope(saliva_multi_days_idx(), sample_labels=sample_labels)
         # set correct index to the expected output
-        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["subject", "day"])
+        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["participant", "day"])
         assert_frame_equal(out, expected, check_dtype=False)
 
     @pytest.mark.parametrize(("sample_idx", "sample_labels", "expected"), params_slope)
@@ -1282,7 +1286,7 @@ class TestSaliva:
                     ss.kurtosis([2, np.nan, 8, 4, 6], bias=True),
                 ],
             },
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(
                 [
                     "cortisol_argmax",
@@ -1300,14 +1304,14 @@ class TestSaliva:
         ("group_cols", "keep_index", "expected"),
         [
             (None, True, does_not_raise()),
-            (["subject", "day"], True, does_not_raise()),
+            (["participant", "day"], True, does_not_raise()),
             (["day"], True, pytest.raises(DataFrameTransformationError)),
-            (["subject"], True, pytest.raises(DataFrameTransformationError)),
+            (["participant"], True, pytest.raises(DataFrameTransformationError)),
             (["sample"], True, pytest.raises(DataFrameTransformationError)),
             (None, False, does_not_raise()),
-            (["subject", "day"], False, does_not_raise()),
+            (["participant", "day"], False, does_not_raise()),
             (["day"], False, pytest.raises(ValidationError)),
-            (["subject"], False, does_not_raise()),
+            (["participant"], False, does_not_raise()),
             (["sample"], False, pytest.raises(ValidationError)),
             (["condition"], True, pytest.raises(ValueError)),
             (["condition"], False, pytest.raises(ValueError)),
@@ -1320,12 +1324,12 @@ class TestSaliva:
     @pytest.mark.parametrize(
         ("group_cols", "keep_index", "expected"),
         [
-            (None, True, ["subject", "day"]),
-            (["subject", "day"], True, ["subject", "day"]),
-            (None, False, ["subject", "day"]),
-            (["subject", "day"], False, ["subject", "day"]),
-            (["subject"], False, ["subject"]),
-            ("subject", False, ["subject"]),
+            (None, True, ["participant", "day"]),
+            (["participant", "day"], True, ["participant", "day"]),
+            (None, False, ["participant", "day"]),
+            (["participant", "day"], False, ["participant", "day"]),
+            (["participant"], False, ["participant"]),
+            ("participant", False, ["participant"]),
         ],
     )
     def test_standard_features_group_col_index(self, group_cols, keep_index, expected):
@@ -1370,7 +1374,7 @@ class TestSaliva:
                     ss.kurtosis([2, np.nan, 8, 4, 6], bias=True),
                 ],
             },
-            index=pd.Index(range(1, 9), name="subject"),
+            index=pd.Index(range(1, 9), name="participant"),
             columns=pd.Index(
                 [
                     "cortisol_argmax",
@@ -1384,7 +1388,7 @@ class TestSaliva:
         )
 
         # set correct index to the expected output
-        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["subject", "day"])
+        expected.index = pd.MultiIndex.from_product([range(1, 5), range(2)], names=["participant", "day"])
         assert_frame_equal(out, expected, check_dtype=False)
 
     @pytest.mark.parametrize(
@@ -1403,7 +1407,7 @@ class TestSaliva:
                 data_out[saliva_type],
             )
 
-    @pytest.mark.parametrize("group_cols", [["subject"], "subject"])
+    @pytest.mark.parametrize("group_cols", [["participant"], "participant"])
     def test_standard_features_multi_saliva_types_group_cols(self, group_cols):
         data_in = saliva_group_col(include_condition=True)
         data_in["amylase"] = data_in["cortisol"] * 2
@@ -1420,12 +1424,12 @@ class TestSaliva:
 
     @pytest.mark.parametrize("multi", [False, True])
     def test_standard_features_keep_index_group_cols_order(self, multi):
-        index = pd.MultiIndex.from_product([["s1", "s2"], range(4)], names=["subject", "sample"])
+        index = pd.MultiIndex.from_product([["s1", "s2"], range(4)], names=["participant", "sample"])
         data_in = pd.DataFrame({"cortisol": [1.0, 2.0, 3.0, 4.0, 11.0, 12.0, 13.0, 14.0]}, index=index)
         data_in["amylase"] = 2 * data_in["cortisol"]
         data_in["condition"] = ["b"] * 4 + ["a"] * 4
         data_in = data_in.set_index("condition", append=True)
-        group_cols = ["condition", "subject"]
+        group_cols = ["condition", "participant"]
         saliva_type = ["cortisol", "amylase"] if multi else "cortisol"
         if not multi:
             data_in = data_in[["cortisol"]]
@@ -1445,14 +1449,14 @@ class TestSaliva:
     @pytest.mark.parametrize(
         ("include_condition", "include_day", "expected_index_levels"),
         [
-            (True, True, ["subject", "condition", "day"]),
-            (True, False, ["subject", "condition"]),
-            (False, True, ["subject", "day"]),
+            (True, True, ["participant", "condition", "day"]),
+            (True, False, ["participant", "condition"]),
+            (False, True, ["participant", "day"]),
         ],
     )
     def test_standard_features_group_col(self, include_condition, include_day, expected_index_levels):
         data_in = saliva_group_col(include_condition, include_day)
-        group_cols = ["subject"]
+        group_cols = ["participant"]
         if include_condition:
             group_cols.append("condition")
         if include_day:
@@ -1509,13 +1513,13 @@ class TestSaliva:
         ("data_in", "group_cols", "expected"),
         [
             (saliva_no_time(), None, does_not_raise()),
-            (saliva_no_time(), ["subject"], pytest.raises(DataFrameTransformationError)),
-            (saliva_no_time(), ["subject", "sample"], pytest.raises(DataFrameTransformationError)),
+            (saliva_no_time(), ["participant"], pytest.raises(DataFrameTransformationError)),
+            (saliva_no_time(), ["participant", "sample"], pytest.raises(DataFrameTransformationError)),
             (saliva_no_time(), ["day"], pytest.raises(ValueError)),
             (saliva_multi_days(), None, does_not_raise()),
-            (saliva_multi_days(), ["subject", "day"], pytest.raises(DataFrameTransformationError)),
+            (saliva_multi_days(), ["participant", "day"], pytest.raises(DataFrameTransformationError)),
             (saliva_multi_days(), ["day"], pytest.raises(DataFrameTransformationError)),
-            (saliva_multi_days(), ["subject"], pytest.raises(DataFrameTransformationError)),
+            (saliva_multi_days(), ["participant"], pytest.raises(DataFrameTransformationError)),
         ],
     )
     def test_mean_se_group_col_raise(self, data_in, group_cols, expected):

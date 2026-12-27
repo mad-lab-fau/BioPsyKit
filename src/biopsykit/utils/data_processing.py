@@ -14,6 +14,7 @@ from biopsykit.utils._datatype_validation_helper import (
     _assert_has_multiindex,
     _assert_is_dtype,
 )
+from biopsykit.utils._participant_level import DEFAULT_PARTICIPANT_LEVEL, _resolve_participant_level
 from biopsykit.utils.array_handling import sanitize_input_1d
 from biopsykit.utils.dtypes import (
     MeanSeDataFrame,
@@ -119,7 +120,7 @@ def split_data(
 
 
 def exclude_subjects(
-    excluded_subjects: Sequence[str] | Sequence[int], index_name: str | None = "subject", **kwargs
+    excluded_subjects: Sequence[str] | Sequence[int], index_name: str | None = None, **kwargs
 ) -> pd.DataFrame | dict[str, pd.DataFrame]:
     """Exclude subjects from dataframes.
 
@@ -138,7 +139,8 @@ def exclude_subjects(
     excluded_subjects : list of str or int
         list with subjects IDs to be excluded
     index_name : str, optional
-        name of dataframe index level with subject IDs. Default: "subject"
+        name of dataframe index level with participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     **kwargs :
         data to be cleaned as key-value pairs
 
@@ -153,16 +155,17 @@ def exclude_subjects(
 
     for key, data in kwargs.items():
         _assert_is_dtype(data, pd.DataFrame)
-        if index_name in data.index.names:
-            level_values = data.index.get_level_values(index_name)
+        level_name = _resolve_participant_level(data.index.names, index_name)
+        if level_name in data.index.names:
+            level_values = data.index.get_level_values(level_name)
             if (level_values.dtype == object and all(isinstance(s, str) for s in excluded_subjects)) or (
                 level_values.dtype == int and all(isinstance(s, int) for s in excluded_subjects)
             ):
-                cleaned_data[key] = _exclude_single_subject(data, excluded_subjects, index_name, key)
+                cleaned_data[key] = _exclude_single_subject(data, excluded_subjects, level_name, key)
             else:
                 raise ValueError(f"{key}: dtypes of index and subject ids to be excluded do not match!")
         else:
-            raise ValueError(f"No '{index_name}' level in index!")
+            raise ValueError(f"No '{level_name}' level in index!")
     if len(cleaned_data) == 1:
         cleaned_data = next(iter(cleaned_data.values()))
     return cleaned_data
@@ -180,7 +183,8 @@ def _exclude_single_subject(
         return data.drop(index=excluded_subjects)
     except KeyError:
         warnings.warn(f"Not all subjects of {excluded_subjects} exist in '{dataset_name}'!")
-        return data
+        level = index_name if isinstance(data.index, pd.MultiIndex) else None
+        return data.drop(index=excluded_subjects, level=level, errors="ignore")
 
 
 def normalize_to_phase(subject_data_dict: SubjectDataDict, phase: str | pd.DataFrame) -> SubjectDataDict:
@@ -216,6 +220,11 @@ def normalize_to_phase(subject_data_dict: SubjectDataDict, phase: str | pd.DataF
 def resample_sec(data: pd.DataFrame | pd.Series) -> pd.DataFrame:
     """Resample input data to a frequency of 1 Hz.
 
+    The result has one sample per second at the times ``0, 1, ..., N-1`` seconds after the first sample of ``data``
+    (``N`` is the duration of ``data`` in seconds rounded up). The first sample is the first value of ``data``, and the
+    sample at index ``k`` is the value ``k`` seconds after the start, so a phase of ``N`` seconds is the interval
+    ``[0, N)`` with ``N`` samples. No value is extrapolated beyond the last sample of ``data``.
+
     .. note::
         For resampling the index of ``data`` either be has to be a :class:`~pandas.DatetimeIndex`
         or a :class:`~pandas.Index` with time information in seconds.
@@ -247,7 +256,7 @@ def resample_sec(data: pd.DataFrame | pd.Series) -> pd.DataFrame:
         x_old = np.array((data.index - data.index[0]).total_seconds())
     else:
         x_old = np.array(data.index - data.index[0])
-    x_new = np.arange(1, np.ceil(x_old[-1]) + 1)
+    x_new = np.arange(0, np.ceil(x_old[-1]))
     data = sanitize_input_1d(data)
 
     interpol_f = interpolate.interp1d(x=x_old, y=data, fill_value="extrapolate")
@@ -428,7 +437,7 @@ def merge_study_data_dict(
         ``StudyDataDict``, i.e. a dictionary with data from multiple phases, each phase containing data from
         different subjects.
     dict_levels : list of str
-        list with names of dictionary levels.
+        list with names of dictionary levels or ``None`` to use the default names ``["phase", "participant"]``.
 
 
     Returns
@@ -440,7 +449,7 @@ def merge_study_data_dict(
     is_study_data_dict(study_data_dict)
 
     if dict_levels is None:
-        dict_levels = ["phase", "subject"]
+        dict_levels = ["phase", DEFAULT_PARTICIPANT_LEVEL]
 
     dict_merged = {}
     for phase, dict_phase in study_data_dict.items():
@@ -470,11 +479,14 @@ def split_dict_into_subphases(
     * relative to the first timestamp for a :class:`~pandas.DatetimeIndex`, and
     * relative to 0 for a numeric index, i.e., the index values are the seconds since the start of the phase.
 
-    Boundary convention (the same for datetime and numeric times): subphases are half-open ``(start, end]``
-    relative to the origin, and a subphase that starts at 0 is closed at its start, i.e., includes the sample at
-    time 0. A sample exactly on a boundary therefore belongs only to the *earlier* subphase, so every sample belongs
-    to exactly one subphase (for consecutive subphases). This reproduces the former row-based slicing of 1 Hz data
-    with index ``1..N`` as returned by :func:`~biopsykit.utils.data_processing.resample_sec`. Samples with missing
+    Boundary convention (the same for datetime and numeric times): subphases are half-open ``[start, end)``
+    relative to the origin: they include the sample at ``start`` and exclude the sample at ``end``. A sample exactly on
+    a boundary therefore belongs only to the *later* subphase, so every sample belongs to exactly one subphase (for
+    consecutive subphases). The same rule applies to subphases given as durations and as ``(start, end)`` tuples: a
+    sample exactly at the end of the last subphase is *not* part of it. To keep all samples until the end of the data,
+    set the duration of the last subphase to 0 (see the note below). For 1 Hz data as returned by
+    :func:`~biopsykit.utils.data_processing.resample_sec` (index ``0..N-1``, the sample at index ``k`` is the value
+    ``k`` seconds after the start) a subphase of ``d`` seconds contains exactly ``d`` samples. Samples with missing
     values (NaN) stay in their subphase.
     For the handling of missing and invalid times see
     :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`.
@@ -599,13 +611,13 @@ def split_dataframe_into_subphases(
     :func:`~biopsykit.utils.data_processing.get_subphase_durations`) are relative to the first timestamp for
     datetime times and relative to 0 for numeric times.
 
-    Boundary convention (the same for datetime and numeric times): each subphase is half-open ``(start, end]`` and a
-    subphase starting at 0 is closed at its start (includes time 0). A boundary sample therefore belongs only to the
-    earlier subphase, and consecutive subphases neither duplicate nor lose samples. For subphases given as
-    ``(start, end)`` tuples the same rule applies to each tuple independently: gaps between tuples belong to no
-    subphase, and samples in the overlap of two tuples belong to both (a tuple starting at 0 includes time 0).
-    If the duration of the last subphase is 0, it lasts until (and includes) the last valid timestamp. Samples are
-    never dropped because of missing *values* (NaN). Rules for invalid and missing *times*:
+    Boundary convention (the same for datetime and numeric times): each subphase is half-open ``[start, end)``,
+    i.e., it includes the sample at ``start`` and excludes the sample at ``end``. A boundary sample therefore belongs
+    only to the later subphase, and consecutive subphases neither duplicate nor lose samples. The rule is the same for
+    subphases given as durations and as ``(start, end)`` tuples, including the last subphase: a sample exactly at its
+    end is not part of it. For tuples, gaps between them belong to no subphase, and samples in the overlap of two tuples
+    belong to both. If the duration of the last subphase is 0, it lasts until (and includes) the last valid timestamp.
+    Samples are never dropped because of missing *values* (NaN). Rules for invalid and missing *times*:
 
     * infinite and non-increasing (including duplicate) times raise a ``ValueError`` (checked by direct comparison, also
       for unsigned integer times)
@@ -667,15 +679,14 @@ def split_dataframe_into_subphases(
 
     result = {}
     windows = _subphase_windows(subphases)
-    is_tuple = len(subphases) > 0 and np.ndim(next(iter(subphases.values()))) > 0
-    for i, (name, (start, end)) in enumerate(zip(names, windows, strict=True)):
-        # one rule for all time types: (start, end], a subphase starting at 0 is closed at its start. For consecutive
-        # subphases (durations) only the first one starts at the origin, a zero-duration subphase before another
-        # subphase must not pull t = 0 into the next subphase as well
-        closed_start = start == 0 and (is_tuple or i == 0)
-        in_window = times >= to_time(start) if closed_start else times > to_time(start)
-        # an open-ended last subphase lasts until the last valid time (inclusive, no float round-trip)
-        in_window &= (times <= last_valid_time) if end is None else (times <= to_time(end))
+    for name, (start, end) in zip(names, windows, strict=True):
+        # one rule for all time types and notations: [start, end). Only an open-ended last subphase (duration 0) lasts
+        # until the last valid time (inclusive, no float round-trip)
+        in_window = times >= to_time(start)
+        if end is None:
+            in_window &= times <= last_valid_time
+        else:
+            in_window &= times < to_time(end)
         affected = any(in_window.iloc[neighbors].any() for neighbors in invalid_neighbors)
         result[name] = data.iloc[0:0].copy() if affected else data[in_window.to_numpy()].copy()
     return result
@@ -702,7 +713,7 @@ def get_subphase_durations(
         seconds, or ``time_column``), otherwise a ``ValueError`` is raised. Row counts are never used.
         If the data end before the start of the last subphase, this subphase has zero width at its start (never
         negative). The returned boundaries are the same for datetime and numeric times, and so is the splitting
-        convention at the boundaries (half-open ``(start, end]``, see
+        convention at the boundaries (half-open ``[start, end)``, see
         :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`).
 
     Parameters
@@ -761,7 +772,9 @@ def get_subphase_durations(
 
 
 def add_subject_conditions(
-    data: pd.DataFrame, condition_list: SubjectConditionDict | SubjectConditionDataFrame
+    data: pd.DataFrame,
+    condition_list: SubjectConditionDict | SubjectConditionDataFrame,
+    participant_level: str | None = None,
 ) -> pd.DataFrame:
     """Add subject conditions to dataframe.
 
@@ -777,6 +790,10 @@ def add_subject_conditions(
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDict` or
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDataFrame` with information on which subject belongs to
         which condition
+    participant_level : str, optional
+        name of the index level containing participant IDs in ``condition_list`` or ``None`` to use
+        the default name ``participant`` (the former default name ``subject`` is still recognized, but
+        deprecated). Default: ``None``
 
 
     Returns
@@ -785,14 +802,16 @@ def add_subject_conditions(
         dataframe with new index level ``condition`` indicating which subject belongs to which condition
 
     """
-    if is_subject_condition_dataframe(condition_list, raise_exception=False):
+    if is_subject_condition_dataframe(condition_list, raise_exception=False, participant_level=participant_level):
         condition_list = condition_list.groupby("condition").groups
     is_subject_condition_dict(condition_list)
     return pd.concat({cond: data.loc[subjects] for cond, subjects in condition_list.items()}, names=["condition"])
 
 
 def split_subject_conditions(
-    data_dict: dict[str, Any], condition_list: SubjectConditionDict | SubjectConditionDataFrame
+    data_dict: dict[str, Any],
+    condition_list: SubjectConditionDict | SubjectConditionDataFrame,
+    participant_level: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Split dictionary with data based on conditions subjects were assigned to.
 
@@ -809,6 +828,10 @@ def split_subject_conditions(
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDict` or
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDataFrame` with information on which subject belongs to
         which condition
+    participant_level : str, optional
+        name of the index level containing participant IDs in ``condition_list`` or ``None`` to use
+        the default name ``participant`` (the former default name ``subject`` is still recognized, but
+        deprecated). Default: ``None``
 
 
     Returns
@@ -817,7 +840,7 @@ def split_subject_conditions(
         dictionary with additional outer level indicating which subject belongs to which condition
 
     """
-    if is_subject_condition_dataframe(condition_list, raise_exception=False):
+    if is_subject_condition_dataframe(condition_list, raise_exception=False, participant_level=participant_level):
         condition_list = condition_list.groupby("condition").groups
     is_subject_condition_dict(condition_list)
     return {cond: _splits_subject_conditions(data_dict, subjects) for cond, subjects in condition_list.items()}
@@ -830,7 +853,12 @@ def _splits_subject_conditions(data_dict: dict[str, Any], subject_list: Sequence
     return {key: _splits_subject_conditions(value, subject_list) for key, value in data_dict.items()}
 
 
-def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], param_name: str) -> pd.DataFrame:
+def mean_per_subject_dict(
+    data: dict[str, Any],
+    dict_levels: Sequence[str],
+    param_name: str,
+    participant_level: str = DEFAULT_PARTICIPANT_LEVEL,
+) -> pd.DataFrame:
     """Compute mean values of time-series data from a nested dictionary.
 
     This function computes the mean value of time-series data in a nested dictionary per subject and combines it into
@@ -849,6 +877,9 @@ def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], para
     param_name : str
         type of data of which mean values will be computed from.
         This will also be the column name in the resulting dataframe.
+    participant_level : str, optional
+        name of the index level with participant IDs if the dataframes in ``data`` have one column per participant
+        (see :obj:`~biopsykit.utils.dtypes.MergedStudyDataDict`). Default: ``participant``
 
 
     Returns
@@ -867,10 +898,10 @@ def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], para
                 raise ValueError("Invalid number of 'dict_levels' specified!")
             # nested dictionary
             key_len = 1 if isinstance(key, str | int) else len(key)
-            result_data[key] = mean_per_subject_dict(value, dict_levels[key_len:], param_name)
+            result_data[key] = mean_per_subject_dict(value, dict_levels[key_len:], param_name, participant_level)
         else:
             # do not modify the input (its column index may be shared with previously returned frames)
-            value_subject = value.rename_axis(columns="subject")
+            value_subject = value.rename_axis(columns=participant_level)
             if len(value.columns) == 1:
                 one_col_df = True
             df = pd.DataFrame(value_subject.mean(axis=0), columns=[param_name])
@@ -889,17 +920,20 @@ def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], para
     return ret
 
 
-def mean_se_per_phase(data: pd.DataFrame) -> MeanSeDataFrame:
+def mean_se_per_phase(data: pd.DataFrame, participant_level: str | None = None) -> MeanSeDataFrame:
     """Compute mean and standard error over all subjects in a dataframe.
 
     .. note::
         The dataframe in ``data`` is expected to have a :class:`~pandas.MultiIndex` with at least two levels,
-        one of the levels being the level "subject"!
+        one of the levels being the level with participant IDs!
 
     Parameters
     ----------
     data : :class:`~pandas.DataFrame`
         dataframe with :class:`~pandas.MultiIndex` from which to compute mean and standard error
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Returns
     -------
@@ -907,13 +941,14 @@ def mean_se_per_phase(data: pd.DataFrame) -> MeanSeDataFrame:
         dataframe with mean and standard error over all subjects
 
     """
-    # expect dataframe to have at least 2 levels, one of it being "subject"
+    # expect dataframe to have at least 2 levels, one of it being the participant level
     _assert_has_multiindex(data, expected=True, nlevels=2, nlevels_atleast=True)
-    _assert_has_index_levels(data, ["subject"], match_atleast=True)
+    participant_level = _resolve_participant_level(data.index.names, participant_level)
+    _assert_has_index_levels(data, [participant_level], match_atleast=True)
 
-    # group by all columns except the "subject" column
+    # group by all columns except the participant column
     group_cols = list(data.index.names)
-    group_cols.remove("subject")
+    group_cols.remove(participant_level)
 
     data = data.groupby(group_cols, sort=False).agg(["mean", se])
     is_mean_se_dataframe(data)

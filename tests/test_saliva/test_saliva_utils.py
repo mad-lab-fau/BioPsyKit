@@ -111,7 +111,7 @@ def sample_times_series_wrong_input():
                 [0, 15, 30],
             ]
         ),
-        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["participant", "sample"]),
     )
 
 
@@ -125,7 +125,7 @@ def sample_times_series_seconds_missing():
                 ["09:00", "09:15", "09:30"],
             ]
         ),
-        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["participant", "sample"]),
     )
 
 
@@ -139,7 +139,7 @@ def sample_times_series_str_correct():
                 ["09:00:00", "09:15:00", "09:30:00"],
             ]
         ),
-        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["participant", "sample"]),
     )
 
 
@@ -153,7 +153,7 @@ def sample_times_series_timedelta_correct():
                 [pd.Timedelta(minutes=0), pd.Timedelta(minutes=15), pd.Timedelta(minutes=30)],
             ]
         ),
-        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["participant", "sample"]),
     )
 
 
@@ -183,14 +183,14 @@ def sample_times_series_datetime_correct():
                 ],
             ]
         ),
-        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["participant", "sample"]),
     )
 
 
 def sample_times_series_correct_output():
     return pd.Series(
         [0.0, 15.0, 30.0] * 4,
-        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["subject", "sample"]),
+        index=pd.MultiIndex.from_product([range(4), ["T1", "T2", "T3"]], names=["participant", "sample"]),
     )
 
 
