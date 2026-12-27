@@ -784,7 +784,8 @@ class StatsPipeline:
             ``False`` otherwise. Only needed for pairwise tests (:func:`~pingouin.pairwise_tests`). Default: ``False``
         number_format : str, optional
             Python fixed-point, general, or scientific format specifier for numeric table cells, such as
-            ``".2f"``, ``".3g"``, or ``".2e"``. P-values retain their usual precision and significance markers.
+            ``".2f"``, ``".3g"``, or ``".2e"``. P-values retain their usual precision and significance markers, and
+            degrees of freedom retain their usual precision.
             Default: ``None`` uses three decimal places and displays whole numbers without decimals.
         kwargs
             additional keywords that are passed to :meth:`~pandas.DataFrame.to_latex`.
@@ -843,7 +844,9 @@ class StatsPipeline:
         if len(data.index.names) > 1:
             data.index = data.index.droplevel(-1)
         data = data.assign(**{pcol: data.loc[:, pcol].apply(self._format_pvals_stars)})
-        data = data.map(format_number)
+        # the degrees of freedom do not depend on number_format
+        formatters = dict.fromkeys(("dof", "df"), self._format_number)
+        data = data.apply(lambda col: col.map(formatters.get(col.name, format_number)))
 
         if unstack_levels is not None:
             data = data.stack()

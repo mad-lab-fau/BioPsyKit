@@ -42,6 +42,20 @@ def test_custom_number_format_in_latex_table(statistics_result):
     assert "<0.001$^{***}$" in formatted
 
 
+@pytest.mark.parametrize("number_format", [None, ".1f", ".2e"])
+@pytest.mark.parametrize(("dof", "expected"), [(12, "12"), (12.0, "12"), (11.23456, "11.235")])
+def test_number_format_keeps_degrees_of_freedom_in_latex_table(statistics_result, number_format, dof, expected):
+    """Print whole degrees of freedom without decimals and corrected ones with the usual precision."""
+    pipe = StatsPipeline(steps=[], params={})
+    ttest = statistics_result.assign(dof=dof)
+    anova = statistics_result.rename(columns={"T": "F", "dof": "DF", "hedges": "np2"}).assign(DF=dof)
+
+    for stats_test, data, dof_column in [("pairwise_tests", ttest, 2), ("anova", anova, 1)]:
+        table = pipe.results_to_latex_table(stats_test, data=data, collapse_dof=False, number_format=number_format)
+        row = next(line for line in table.splitlines() if "example" in line)
+        assert row.split(" & ")[dof_column] == expected
+
+
 def test_scientific_number_format_in_latex(statistics_result):
     """Render exponents in LaTeX math mode and keep e notation for siunitx cells."""
     pipe = StatsPipeline(steps=[], params={})
