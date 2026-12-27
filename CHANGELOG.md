@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New Features
+
+- `biopsykit.questionnaires.utils.zero_pad_columns`: Add a `subset` argument to pad item numbers in selected
+  columns. The selected columns determine the padding width.
+
 ### Breaking changes
 
 - `biopsykit.protocols.cft`: The `CFT` protocol methods (`baseline_hr`, `extract_cft_interval`, `onset`,
