@@ -88,15 +88,15 @@
   `icg_der`. `is_icg_raw_dataframe` now accepts only `icg`; use `is_icg_derivative_dataframe` for `icg_der`. The cleaned
   output of `IcgPreprocessingBandpass` is still labeled `icg_der`. The units are not checked (the peak prominence of
   `CPointExtractionScipyFindPeaks` is 1 in signal units, i.e., Ohm/s).
-- `biopsykit.io.psg`: `PSGDataset.load_ground_truth(path)` loads the workbook given in `path` (str or Path), as
+- `biopsykit.io.psg`: `PSGRecording.load_ground_truth(path)` loads the workbook given in `path` (str or Path), as
   documented (#108). Before, `path` was treated as a file inside the `edf` folder of a project layout: a str raised
   `AttributeError: 'str' object has no attribute 'parents'`, and a Path loaded `<path>/../../labels/PSG_analyse.xlsx`
   instead of the selected file (silently another recording's labels if that file existed, otherwise a warning and an
   empty DataFrame). Sheet `Schlafprofil`, `header=7`, and the first column as index are unchanged. A missing file now
   raises `FileNotFoundError` instead of warning and returning an empty DataFrame, an existing directory raises
   `IsADirectoryError`, and an existing `.edf` file raises a `ValueError` that points to the legacy loader. To keep the
-  old behavior, use the new `PSGDataset.load_ground_truth_legacy(edf_path)` (same discovery, warning, and empty
-  result) or `PSGDataset.legacy_ground_truth_path(edf_path)` to get the workbook path.
+  old behavior, use the new `PSGRecording.load_ground_truth_legacy(edf_path)` (same discovery, warning, and empty
+  result) or `PSGRecording.legacy_ground_truth_path(edf_path)` to get the workbook path.
 - `biopsykit.utils.array_handling`: `sliding_window_view` and `sliding_window` return `(n_windows, window_length, 1)`
   instead of `(n_windows, window_length)` for a 2-D input with a single column (the column axis is no longer
   squeezed). Use `data[:, 0]` of the 1-D input or `result[..., 0]` if the old shape is needed. `sliding_windows_imu`
@@ -319,6 +319,19 @@
 - `biopsykit.saliva`: Feature extraction and column-pattern utilities support non-string analyte sequences,
   including tuples, consistently with lists. Column patterns are paired one-to-one with analytes, and mismatched
   lengths raise `ValueError`. A single regex string is accepted for exactly one analyte (#113).
+
+### Changes
+
+- `biopsykit.io`: The classes that hold a single recording of a device were renamed from `*Dataset` to `*Recording`, so
+  that they are not confused with `tpcp.Dataset`, which is an index over many datapoints:
+  - `biopsykit.io.biopac`: `BiopacDataset` -> `BiopacRecording`
+  - `biopsykit.io.eeg`: `MuseDataset` -> `MuseRecording`
+  - `biopsykit.io.fibion`: `FibionDataset` -> `FibionRecording`
+  - `biopsykit.io.psg`: `PSGDataset` -> `PSGRecording`
+  - `biopsykit.io.tfm`: `TFMDataset` -> `TFMRecording`
+
+  Only the names changed. The old names are deprecated: they still refer to the same classes (imports, `isinstance`
+  checks, and unpickling keep working), but emit a `FutureWarning` and will be removed in a future version.
 
 ## Version 0.15.0 - December 25, 2026
 

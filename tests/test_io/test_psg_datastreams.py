@@ -31,17 +31,17 @@ def _folder_with_edf(tmp_path):
 
 
 def _load(method, tmp_path, datastreams):
-    from biopsykit.io.psg import PSGDataset
+    from biopsykit.io.psg import PSGRecording
 
     if method == "load_data":
-        data_dict, _, _ = PSGDataset.load_data(tmp_path / "recording.edf", datastreams)
+        data_dict, _, _ = PSGRecording.load_data(tmp_path / "recording.edf", datastreams)
         return data_dict
     if method == "load_data_folder":
-        data_dict, _, _ = PSGDataset.load_data_folder(_folder_with_edf(tmp_path), datastreams)
+        data_dict, _, _ = PSGRecording.load_data_folder(_folder_with_edf(tmp_path), datastreams)
         return data_dict
     if method == "from_edf_file":
-        return PSGDataset.from_edf_file(tmp_path / "recording.edf", datastreams)._data
-    return PSGDataset.from_edf_file(_folder_with_edf(tmp_path), datastreams)._data
+        return PSGRecording.from_edf_file(tmp_path / "recording.edf", datastreams)._data
+    return PSGRecording.from_edf_file(_folder_with_edf(tmp_path), datastreams)._data
 
 
 METHODS = ["load_data", "load_data_folder", "from_edf_file", "from_edf_file_folder"]
@@ -98,18 +98,18 @@ def test_missing_datastream_raises_without_printing(raw_psg, tmp_path, capsys):
 @pytest.mark.parametrize("folder", [False, True])
 def test_real_edf_missing_datastream_raises(tmp_path, folder):
     pytest.importorskip("mne")
-    from biopsykit.io.psg import PSGDataset
+    from biopsykit.io.psg import PSGRecording
 
     path = tmp_path / "recording.edf"
     _write_edf_plus(path, datetime(2026, 7, 1, 12, 0, 13))
     target = tmp_path if folder else path
 
-    dataset = PSGDataset.from_edf_file(target, ["ECG"])
+    dataset = PSGRecording.from_edf_file(target, ["ECG"])
     assert dataset.channels == ["ECG"]
     np.testing.assert_allclose(dataset.ECG["ECG"], np.arange(380) * 1e-6, rtol=0, atol=1e-15)
 
     with pytest.raises(ValueError, match=re.escape("Datastreams ['EEG'] not found in recording.edf")):
-        PSGDataset.from_edf_file(target, ["ECG", "EEG"])
+        PSGRecording.from_edf_file(target, ["ECG", "EEG"])
 
 
 @pytest.mark.parametrize("method", METHODS)

@@ -19,7 +19,7 @@ from biopsykit.io import (
     load_time_log,
 )
 from biopsykit.io.ecg import _read_hr_phase_dict, _rename_legacy_hr_columns
-from biopsykit.io.eeg import MuseDataset
+from biopsykit.io.eeg import MuseRecording
 from biopsykit.io.nilspod import load_dataset_nilspod
 from biopsykit.io.saliva import load_saliva_plate, load_saliva_wide_format
 from biopsykit.io.sleep_analyzer import (
@@ -508,7 +508,7 @@ def get_sleep_imu_example() -> tuple[pd.DataFrame, float]:
     return load_dataset_nilspod(file_path=_get_data("sleep_imu/sleep_imu_sample_01.bin"))
 
 
-def get_eeg_example() -> MuseDataset:
+def get_eeg_example() -> MuseRecording:
     """Return raw EEG example data collected from a Muse EEG headband.
 
     Returns
@@ -519,7 +519,7 @@ def get_eeg_example() -> MuseDataset:
         sampling rate of recorded data
 
     """
-    return MuseDataset.from_csv_file(_get_data("eeg_muse_example.csv"), tz="Europe/Berlin")
+    return MuseRecording.from_csv_file(_get_data("eeg_muse_example.csv"), tz="Europe/Berlin")
 
 
 def get_time_log_example() -> pd.DataFrame:

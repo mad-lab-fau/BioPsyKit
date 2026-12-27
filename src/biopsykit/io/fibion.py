@@ -10,13 +10,16 @@ from typing import ClassVar
 import pandas as pd
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
+from biopsykit.utils._deprecation import _renamed_attribute_getter
 from biopsykit.utils._types_internal import path_t, str_t
 from biopsykit.utils.file_handling import _glob_files
 
-__all__ = ["FibionDataset"]
+__all__ = ["FibionRecording"]
+
+__getattr__ = _renamed_attribute_getter(__name__, {"FibionDataset": "FibionRecording"})
 
 
-class FibionDataset:
+class FibionRecording:
     """Class for loading and processing Fibion data."""
 
     _CHANNEL_NAME_MAPPING: ClassVar[dict[str, str]] = {
@@ -42,7 +45,7 @@ class FibionDataset:
         start_time: pd.Timestamp | None = None,
         tz: str | None = None,
     ):
-        """Get new Dataset instance.
+        """Get new recording instance.
 
         .. note::
             Usually you shouldn't use this init directly.
@@ -75,7 +78,7 @@ class FibionDataset:
 
     @classmethod
     def from_edf_file(cls, path: path_t, tz: str | None = "Europe/Berlin"):
-        """Create a new Dataset from a valid .edf file.
+        """Create a new recording from a valid .edf file.
 
         Parameters
         ----------
@@ -120,7 +123,7 @@ class FibionDataset:
 
     @classmethod
     def from_csv_file(cls, path: path_t, tz: str | None = "Europe/Berlin"):
-        """Create a new Dataset from a valid .csv file.
+        """Create a new recording from a valid .csv file.
 
         Parameters
         ----------
@@ -152,7 +155,7 @@ class FibionDataset:
 
     @classmethod
     def from_folder(cls, path: path_t, tz: str | None = "Europe/Berlin"):
-        """Create a new Dataset from a folder containing EDF or CSV files.
+        """Create a new recording from a folder containing EDF or CSV files.
 
         Parameters
         ----------
@@ -181,11 +184,11 @@ class FibionDataset:
         sampling_rate_dict = {}
         start_time = None
         for file in files:
-            dataset = load_fn(file, tz=tz)
-            data_dict.update(dataset._data)
-            sampling_rate_dict.update(dataset._sampling_rate)
+            recording = load_fn(file, tz=tz)
+            data_dict.update(recording._data)
+            sampling_rate_dict.update(recording._sampling_rate)
             if start_time is None:
-                start_time = dataset.start_time_unix
+                start_time = recording.start_time_unix
 
         if edf_files and csv_files:
             csv_start_time = cls._get_start_time_from_csv_footer(csv_files[0])
@@ -201,7 +204,7 @@ class FibionDataset:
 
     @property
     def timezone(self) -> str:
-        """Timezone the dataset was recorded in."""
+        """Timezone of the recording."""
         return self._tz
 
     def data_as_df(
@@ -217,7 +220,7 @@ class FibionDataset:
         datastreams : str, optional
             name(s) of datastream to return in dataframe. If ``None``, all datastreams are returned.
         index : str, optional
-            Specify which index should be used for the dataset. The options are:
+            Specify which index should be used for the recording. The options are:
             * "time": For the time in seconds since the first sample
             * "utc": For the utc time stamp of each sample
             * "utc_datetime": for a pandas DateTime index in UTC time
@@ -295,7 +298,7 @@ class FibionDataset:
         # assert that all datastreams are available
         for datastream in datastreams:
             if datastream not in self._data:
-                raise ValueError(f"Datastream '{datastream}' is not available in Dataset!")
+                raise ValueError(f"Datastream '{datastream}' is not available in the recording!")
 
         return datastreams
 
