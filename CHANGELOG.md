@@ -4,6 +4,13 @@
 
 ### Breaking changes
 
+- `biopsykit.io`, `biopsykit.io.biomarker`, `biopsykit.io.ecg`: **Breaking** Excel writers
+  (`write_pandas_dict_excel`, `write_result_dict`, `save_saliva`, and `write_hr_phase_dict`) now require `.xlsx`
+  for Excel output and raise `FileExtensionError` for `.xls` paths before opening files (#110). Previously, `.xls`
+  paths passed extension validation and wrote `xlsxwriter` XLSX output under a `.xls` filename. Excel readers
+  (`is_excel_file`, `load_pandas_dict_excel`, and other loaders) still accept both `.xls` and `.xlsx`. The `.xlsx`
+  writers now use a temporary-file context manager that removes partial output on write errors, preserves existing
+  target files when an overwrite fails, and applies POSIX umask or existing target file permissions.
 - `biopsykit.protocols.cft`: The `CFT` protocol methods (`baseline_hr`, `extract_cft_interval`, `onset`,
   `peak_bradycardia`, `mean_bradycardia`, `poly_fit`, `compute_cft_parameter`, `cft_plot`) and `CftFeatureExtraction`
   now use the same input format, interval convention, and code (#137). Both accept heartbeat-level data of one
