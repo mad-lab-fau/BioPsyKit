@@ -105,6 +105,17 @@
   `Series` or an array that is not 2-D with three columns, and `RestPeriods.predict` for a DataFrame without
   the columns `acc_x`, `acc_y`, `acc_z` (before, a `KeyError`). A `Series` was accepted by `WearDetection` before
   and treated as a single axis (#101).
+- `biopsykit.signals.pep`, `biopsykit.signals.icg`: `PepExtraction.extract`, the B-point extractors, and the B-point
+  outlier correctors `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018` raise a
+  `ValidationError` if the heartbeat IDs of the input tables differ (#97, #153). Before, `PepExtraction` accepted a
+  subset of heartbeats (e.g., one phase) together with the full Q-peak and B-point tables, and missing Q- or B-points
+  gave NaN. Migration: select the same heartbeats in all tables, e.g., `q_peaks.loc[heartbeats.index]`. Results for
+  tables with identical IDs in the same order are unchanged. Details: see Bugfixes.
+- `biopsykit.plotting`: `feature_boxplot` and `multi_feature_boxplot` raise a `ValueError` for some inputs that were
+  accepted before (#115, #157): NaN, `None`, or out-of-range p-values of annotated box pairs, `test` or
+  `perform_stat_test=True` together with box pairs, and, for `multi_feature_boxplot`, a number of `axs` that differs
+  from the number of features. Migration: remove box pairs without a defined p-value, pass only `pairs` and `pvalues`
+  (e.g., from `StatsPipeline.sig_brackets`), and pass one axes per feature. Details: see Bugfixes.
 
 ### New Features
 
