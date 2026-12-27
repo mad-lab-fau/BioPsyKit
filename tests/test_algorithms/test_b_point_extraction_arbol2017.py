@@ -22,7 +22,7 @@ def does_not_raise():
 
 
 class TestBPointExtractionArbol2017:
-    def setup(self):
+    def _setup(self):
         # Sample ECG data
         self.ecg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_ecg.csv"), index_col=0)
         self.icg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_icg.csv"), index_col=0)
@@ -39,7 +39,7 @@ class TestBPointExtractionArbol2017:
         self.test_case = unittest.TestCase()
 
     def test_extract(self):
-        self.setup()
+        self._setup()
 
         self.extract_algo.extract(
             icg=self.icg_data,
@@ -54,7 +54,7 @@ class TestBPointExtractionArbol2017:
 
     # add regression test to check if the extracted q-wave onsets match with the saved reference
     def test_regression_extract_dataframe(self):
-        self.setup()
+        self._setup()
 
         icg_data = self.icg_data
         _assert_is_dtype(icg_data, pd.DataFrame)
@@ -67,7 +67,7 @@ class TestBPointExtractionArbol2017:
         self._check_b_point_equal(reference_b_points, self.extract_algo.points_)
 
     def test_regression_extract_series(self):
-        self.setup()
+        self._setup()
 
         icg_data = self.icg_data.squeeze()
         _assert_is_dtype(icg_data, pd.Series)

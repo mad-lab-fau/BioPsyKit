@@ -79,20 +79,22 @@ class RspProcessor(_BaseProcessor):
 
         Examples
         --------
-        >>> from biopsykit.signals.ecg import EcgProcessor
-        >>> # initialize EcgProcessor instance
-        >>> ecg_processor = EcgProcessor(...)
-
-        >>> # Extract respiration signal estimated from ECG using the 'peak_trough_diff' method
-        >>> rsp_signal = ecg_processor.ecg_estimate_rsp(ecg_processor, key="Data", edr_type='peak_trough_diff')
+        >>> import neurokit2 as nk
+        >>> from biopsykit.signals.rsp import RspProcessor
+        >>> # ``pipeline`` is an EcgProcessingPipeline that was run on an ECG recording with `sampling_rate_hz`
+        >>> # Extract respiration signal estimated from ECG (ECG-derived respiration, EDR) using NeuroKit2
+        >>> rsp_signal = nk.ecg_rsp(pipeline.ecg_processed_["heart_rate_bpm"], sampling_rate=sampling_rate_hz)
         >>> # Compute respiration rate from respiration signal
-        >>> rsp_rate = ecg_processor.rsp_compute_rate(rsp_signal)
+        >>> rsp_rate = RspProcessor.rsp_compute_rate(rsp_signal, sampling_rate=sampling_rate_hz)
 
         """
         # find peaks: minimal distance between peaks: 1 seconds
         rsp_signal = sanitize_input_1d(rsp_signal)
         edr_maxima = ss.find_peaks(rsp_signal, height=0, distance=sampling_rate)[0]
         edr_minima = ss.find_peaks(-1 * rsp_signal, height=0, distance=sampling_rate)[0]
+        # no peaks (e.g., constant signal): no respiration cycle, hence no rate
+        if edr_maxima.size == 0:
+            return np.nan
         # threshold: 0.2 * Q3 (= 75th percentile)
         max_threshold = 0.2 * np.percentile(rsp_signal[edr_maxima], 75)
         # find all maxima that are above the threshold
@@ -101,9 +103,15 @@ class RspProcessor(_BaseProcessor):
         # rearrange maxima into 2D array to that each row contains the start and end of one cycle
         rsp_cycles_start_end = np.vstack([edr_maxima[:-1], edr_maxima[1:]]).T
 
+        if rsp_cycles_start_end.size == 0:
+            return np.nan
+
         # check for
         valid_resp_phases_mask = np.apply_along_axis(cls._check_contains_trough, 1, rsp_cycles_start_end, edr_minima)
         rsp_cycles_start_end = rsp_cycles_start_end[valid_resp_phases_mask]
+        # a rate is computed from the distance between cycles, so at least two are needed
+        if len(rsp_cycles_start_end) < 2:
+            return np.nan
 
         edr_signal_split: list = np.split(rsp_signal, rsp_cycles_start_end.flatten())[1::2]
         rsp_cycles_start_end = rsp_cycles_start_end.T

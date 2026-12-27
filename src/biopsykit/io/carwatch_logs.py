@@ -13,6 +13,7 @@ from tqdm.auto import tqdm
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
 from biopsykit.utils._types_internal import path_t
+from biopsykit.utils.file_handling import _glob_files
 from biopsykit.utils.time import tz, utc
 
 if TYPE_CHECKING:
@@ -62,16 +63,16 @@ def load_logs_all_subjects(
     base_folder = Path(base_folder)
 
     if has_subject_folders:
-        folder_list = [p for p in sorted(base_folder.glob("*")) if p.is_dir() and not p.name.startswith(".")]
+        folder_list = [p for p in _glob_files(base_folder, "*") if p.is_dir() and not p.name.startswith(".")]
         dict_log_files = _load_log_file_folder(folder_list)
     else:
         # first, look for available csv files
-        file_list = sorted(base_folder.glob("*.csv"))
+        file_list = _glob_files(base_folder, "*.csv")
         if len(file_list) > 0:
             dict_log_files = _load_log_file_list_csv(file_list, log_filename_pattern)
         else:
             # fallback: look for zip files
-            file_list = sorted(base_folder.glob("*.zip"))
+            file_list = _glob_files(base_folder, "*.zip")
             dict_log_files = _load_log_file_zip(file_list, log_filename_pattern)
 
     if return_df:
@@ -151,7 +152,7 @@ def load_log_one_subject(
         with zipfile.ZipFile(path, "r") as zip_ref:
             export_folder = path.parent.joinpath(re.search(log_filename_pattern, path.name).group(1))
             export_folder.mkdir(exist_ok=True)
-            if overwrite_unzipped_logs or len(list(export_folder.glob("*"))) == 0:
+            if overwrite_unzipped_logs or len(_glob_files(export_folder, "*")) == 0:
                 zip_ref.extractall(export_folder)
                 # call recursively with newly exported folder
                 return log_folder_to_dataframe(export_folder)
@@ -179,7 +180,7 @@ def log_folder_to_dataframe(folder_path: path_t) -> pd.DataFrame:
         dataframe with log data for one subject
 
     """
-    file_list = sorted(folder_path.glob("*.csv"))
+    file_list = _glob_files(folder_path, "*.csv")
     return pd.concat([_load_log_file_csv(file) for file in file_list])
 
 

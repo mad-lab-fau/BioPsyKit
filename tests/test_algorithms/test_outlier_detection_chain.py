@@ -155,7 +155,8 @@ def test_input_index_order_and_levels_are_preserved(inputs, multi_index):
     assert chain.points_["is_outlier"].tolist() == [False, False, True]
 
 
-@pytest.mark.parametrize("detectors", [(), [("physiological", RPeakOutlierDetectionPhysiological())]])
+# Detectors with a minimum number of R-peaks raise on empty input (see test_rpeak_minimum_contract.py).
+@pytest.mark.parametrize("detectors", [(), [("flag", FlagDetector())]])
 def test_empty_peak_input_keeps_a_boolean_empty_schema(inputs, detectors):
     inputs["rpeaks"] = inputs["rpeaks"].iloc[:0]
     chain = RPeakOutlierDetectionChain(detectors).detect_outlier(**inputs)
@@ -303,7 +304,8 @@ def test_pipeline_without_detectors_uses_a_false_mask(datapoint, detector):
 def test_pipeline_rejects_implicit_lists_and_invalid_single_masks(datapoint):
     pipeline = EcgProcessingPipeline.get_default_biopsykit_pipeline(compute_hrv=False)
     pipeline.set_params(outlier_detection_algo=[RPeakOutlierDetectionPhysiological()])
-    with pytest.raises(TypeError, match="explicit RPeakOutlierDetectionChain"):
+    # re-pinned: TypeError -> ValueError (invalid parameters are ValueErrors)
+    with pytest.raises(ValueError, match="explicit RPeakOutlierDetectionChain"):
         pipeline.run(datapoint)
     pipeline.set_params(outlier_detection_algo=FlagDetector(invalid="order"))
     with pytest.raises(ValueError, match="index"):

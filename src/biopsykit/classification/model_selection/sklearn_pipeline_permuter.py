@@ -7,7 +7,6 @@ import pickle
 import re
 from collections.abc import Sequence
 from copy import deepcopy
-from inspect import getmembers, signature
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +23,7 @@ from sklearn.pipeline import Pipeline
 from tqdm.auto import tqdm
 from typing_extensions import Self
 
+from biopsykit.classification.metrics._metrics import _compute_additional_metrics
 from biopsykit.classification.model_selection import nested_cv_param_search
 from biopsykit.classification.utils import _PipelineWrapper, merge_nested_dicts
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
@@ -217,6 +217,32 @@ def _per_candidate_fold(results: pd.DataFrame) -> pd.DataFrame:
     return pd.concat(parts, axis=1)[[c for c in results.columns if c in score_cols or c in other_cols]]
 
 
+def _split_sample_identity(X: Any, y: Any) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:  # noqa: N803
+    """Return ``X`` and ``y`` as arrays and the identity of the samples and features used for fitting.
+
+    The sample labels and feature names are only taken from a DataFrame ``X`` (both are ``None`` if ``X`` is an
+    array, also if ``y`` is a Series, whose index often is a default ``RangeIndex``).
+    """
+    sample_index = feature_names = None
+    if isinstance(X, pd.DataFrame):
+        sample_index, feature_names = X.index, X.columns
+        X = X.to_numpy()  # noqa: N806
+    if isinstance(y, pd.Series | pd.DataFrame):
+        if sample_index is not None and not y.index.equals(sample_index):
+            raise ValueError("The index of `y` must be identical to the index of `X` (same labels in the same order).")
+        y = y.to_numpy()
+        if y.ndim == 2 and y.shape[1] == 1:
+            # a single-column DataFrame is a 1-D target (avoids scikit-learn's DataConversionWarning)
+            y = y.ravel()
+    if sample_index is not None and not sample_index.is_unique:
+        duplicated = sample_index[sample_index.duplicated()].unique()
+        raise ValueError(
+            "The index of `X` must uniquely identify each sample, but it contains duplicated labels: "
+            f"{list(duplicated[:5])}. Add an index level that makes the labels unique, or pass NumPy arrays."
+        )
+    return X, y, {"sample_index": sample_index, "feature_names": feature_names, "n_samples": len(X)}
+
+
 def _is_regression_scoring(scoring: str_t) -> bool:
     """Return ``True`` if all scoring metrics are scikit-learn regression metrics (e.g. MAE, R²).
 
@@ -391,7 +417,12 @@ class SklearnPipelinePermuter:
         """Dictionary specifying the selected hyperparameter search method for each estimator."""
 
         self.param_searches: dict[tuple[str, str], dict[str, Any]] = {}
-        """Dictionary with parameter search results for each pipeline step combination."""
+        """Dictionary with parameter search results for each pipeline step combination.
+
+        Besides the results of :func:`~biopsykit.classification.model_selection.nested_cv_param_search`, each entry
+        contains the identity of the fitted samples: ``"sample_index"`` (index labels of ``X``), ``"feature_names"``
+        (columns of ``X``), and ``"n_samples"``. ``"sample_index"`` and ``"feature_names"`` are ``None`` if ``X`` was
+        an array; all three are missing for results of earlier versions."""
 
         self.results: pd.DataFrame | None = None
         """Dataframe with parameter search results of each pipeline step combination."""
@@ -551,10 +582,14 @@ class SklearnPipelinePermuter:
 
         Parameters
         ----------
-        X : array-like of shape (`n_samples`, `n_features`)
+        X : array-like or :class:`~pandas.DataFrame` of shape (`n_samples`, `n_features`)
             Training vector, where `n_samples` is the number of samples and `n_features` is the number of features.
-        y : array-like of shape (`n_samples`, `n_output`) or (`n_samples`,)
-            Target (i.e., class labels) relative to X for classification or regression.
+            If ``X`` is a :class:`~pandas.DataFrame`, its index labels (which must be unique) and column names are
+            stored as the identity of the samples and features (see Notes).
+        y : array-like or :class:`~pandas.Series` of shape (`n_samples`, `n_output`) or (`n_samples`,)
+            Target (i.e., class labels) relative to X for classification or regression. If ``y`` is a
+            :class:`~pandas.Series` (or :class:`~pandas.DataFrame`) and ``X`` is a :class:`~pandas.DataFrame`, both
+            must have the identical index. The index of ``y`` is never stored as sample identity.
         outer_cv :
             Cross-validation object determining the cross-validation splitting strategy of the outer cross-validation.
         inner_cv :
@@ -570,10 +605,22 @@ class SklearnPipelinePermuter:
             class instance (e.g., :class:`~sklearn.model_selection.GridSearchCV` or
             :class:`~sklearn.model_selection.RandomizedSearchCV`).
 
+        Notes
+        -----
+        Pass ``X`` as a :class:`~pandas.DataFrame` (e.g., the dataframe passed to
+        :func:`~biopsykit.classification.utils.prepare_df_sklearn`) to store the sample labels and feature names
+        together with the outer folds. :func:`~biopsykit.classification.analysis.predictions_as_df` and
+        :func:`~biopsykit.classification.analysis.predict_proba_from_estimator` then match the rows of the data passed
+        to them by these labels instead of by position. Fit with the same index (including the label level) that you
+        will pass to these functions, e.g., ``fit(data, y)`` with ``data`` indexed by subject and label. If ``X`` is
+        an array, no labels are stored (also not from a :class:`~pandas.Series` ``y``), and rows are matched by
+        position with a warning. The values are converted to NumPy arrays before fitting, so the results are
+        identical to fitting the arrays.
+
         """
         return self._fit(X=X, y=y, outer_cv=outer_cv, inner_cv=inner_cv, scoring=scoring, use_cache=use_cache, **kwargs)
 
-    def _fit(  # noqa: C901
+    def _fit(  # noqa: C901, PLR0915
         self,
         *,
         X: np.ndarray,  # noqa: N803
@@ -587,6 +634,8 @@ class SklearnPipelinePermuter:
         **kwargs,
     ):
         self.results = None
+
+        X, y, sample_identity = _split_sample_identity(X, y)  # noqa: N806
 
         if len(self.model_combinations) == 0:
             raise ValueError("No model combinations specified. Please specify at least one model combination.")
@@ -665,6 +714,8 @@ class SklearnPipelinePermuter:
                     random_state=self.random_state,
                     **kwargs,
                 )
+                # identity of the samples and features that the stored fold positions refer to
+                result_dict.update(sample_identity)
                 self.param_searches[model_combination] = result_dict
 
                 if save_intermediate:
@@ -696,10 +747,14 @@ class SklearnPipelinePermuter:
 
         Parameters
         ----------
-        X : array-like of shape (`n_samples`, `n_features`)
+        X : array-like or :class:`~pandas.DataFrame` of shape (`n_samples`, `n_features`)
             Training vector, where `n_samples` is the number of samples and `n_features` is the number of features.
-        y : array-like of shape (`n_samples`, `n_output`) or (`n_samples`,)
-            Target (i.e., class labels) relative to X for classification or regression.
+            If ``X`` is a :class:`~pandas.DataFrame`, its index labels (which must be unique) and column names are
+            stored as the identity of the samples and features (see :meth:`fit`).
+        y : array-like or :class:`~pandas.Series` of shape (`n_samples`, `n_output`) or (`n_samples`,)
+            Target (i.e., class labels) relative to X for classification or regression. If ``y`` is a
+            :class:`~pandas.Series` (or :class:`~pandas.DataFrame`) and ``X`` is a :class:`~pandas.DataFrame`, both
+            must have the identical index. The index of ``y`` is never stored as sample identity.
         outer_cv :
             Cross-validation object determining the cross-validation splitting strategy of the outer cross-validation.
         inner_cv :
@@ -799,9 +854,9 @@ class SklearnPipelinePermuter:
         Parameters
         ----------
         additional_metrics : str or list of str, optional
-            additional metrics to compute. Default: ``None``. Available metrics can be found in scikit-learn's
-            `metrics and scoring <https://scikit-learn.org/stable/modules/model_evaluation.html#scoring-parameter>`_
-            module.
+            additional scalar scikit-learn metrics ``func(y_true, y_pred)`` to compute from the hard predicted labels of
+            each fold, given by the function name in :mod:`sklearn.metrics` with or without the suffix ``_score``
+            (e.g., ``"f1"``). See :meth:`compute_additional_metrics`. Default: ``None``.
         pos_label : str, optional
             positive label for binary classification, must be specified if `additional_metrics` is specified.
 
@@ -1317,26 +1372,18 @@ class SklearnPipelinePermuter:
 
         return base_permuter
 
-    @staticmethod
-    def _apply_score(row: pd.Series, score_func, pos_label: str):
-        true_labels_folds = row.iloc[0]
-        predicted_labels_folds = row.iloc[1]
-
-        kwargs = {}
-        params = signature(score_func).parameters
-        if "pos_label" in params:
-            kwargs["pos_label"] = pos_label
-        if "zero_division" in params:
-            kwargs["zero_division"] = 0
-
-        scores = [
-            score_func(true_labels, predicted_labels, **kwargs)
-            for true_labels, predicted_labels in zip(true_labels_folds, predicted_labels_folds, strict=True)
-        ]
-        return pd.Series(scores)
-
     def compute_additional_metrics(self, metric_summary: pd.DataFrame, metrics: str_t, pos_label: str) -> pd.DataFrame:
         """Compute additional classification metrics.
+
+        The metrics are resolved and aggregated like in
+        :func:`~biopsykit.classification.metrics.compute_additional_metrics`, which lists the supported metrics: scalar
+        scikit-learn metrics of the form ``func(y_true, y_pred)`` that are computed from the true and the hard
+        predicted labels of each fold (e.g., ``"accuracy"``, ``"f1"``, ``"matthews_corrcoef"``). A metric is given by
+        its function name in :mod:`sklearn.metrics` or by that name without the suffix ``_score``. Probabilities or
+        decision scores are not available, so metrics that expect them (e.g., ``roc_auc_score``, ``log_loss``) do not
+        measure the quality of predicted probabilities. Non-scalar functions (e.g., ``confusion_matrix``) fail with
+        the error of the called function. In contrast to that function, the suffix ``_score`` is omitted in the output
+        columns (``mean_test_accuracy`` instead of ``mean_test_accuracy_score``).
 
         Parameters
         ----------
@@ -1353,36 +1400,7 @@ class SklearnPipelinePermuter:
             metric summary with additional metrics computed
 
         """
-        if isinstance(metrics, str):
-            metrics = [metrics]
-        metric_slice = metric_summary[["true_labels_folds", "predicted_labels_folds"]].copy()
-        metric_out = {}
-        score_funcs = dict(getmembers(sklearn.metrics))
-        for metric in metrics:
-            if metric.endswith("_score"):
-                score_name = metric
-                # strip '_score' suffix from metric name for column name
-                metric = metric.replace("_score", "")  # noqa: PLW2901
-            else:
-                # name for calling sklearn metric function
-                score_name = metric + "_score"
-
-            if score_name in score_funcs:
-                score_func = score_funcs[score_name]
-            else:
-                raise ValueError(f"Metric '{metric}' not found.")
-
-            metric_out[metric] = metric_slice.apply(self._apply_score, args=(score_func, pos_label), axis=1)
-        metric_out = pd.concat(metric_out, names=["score", "folds"], axis=1)
-
-        metric_out = metric_out.stack(["score", "folds"], future_stack=True)
-        metric_out = metric_out.groupby(metric_out.index.names[:-1]).agg(
-            [("mean", functools.partial(np.mean)), ("std", functools.partial(np.std))]
-        )
-
-        metric_out = metric_out.unstack("score").sort_index(axis=1, level="score")
-        metric_out.columns = metric_out.columns.map("_test_".join)
-        metric_summary = metric_summary.join(metric_out)
+        metric_summary = _compute_additional_metrics(metric_summary, metrics, pos_label, strip_score_suffix=True)
 
         # resort columns so that all "mean_test_*" and "std_test_*" columns are at the end
         cols = list(metric_summary.filter(regex="^(?!mean_test_|std_test_).*$").columns)

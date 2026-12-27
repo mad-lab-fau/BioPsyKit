@@ -22,6 +22,7 @@ def load_saliva_plate(
     regex_str: str | None = None,
     sample_times: Sequence[int] | None = None,
     condition_list: Sequence | dict[str, Sequence] | pd.Index | None = None,
+    participant_level: str | None = None,
     **kwargs,
 ) -> SalivaRawDataFrame:
     r"""Read saliva from an Excel sheet in 'plate' format.
@@ -33,22 +34,26 @@ def load_saliva_plate(
     ``regex_str`` would output:
 
         * "Vp01 S1"
-          => ``r"(Vp\d+) (S\d)"`` (this is the default pattern, you can also just set ``regex_str`` to ``None``)
-          => data ``[Vp01, S1]`` in two columns: ``subject``, ``sample``
-          (unless column names are explicitly specified in ``data_col_names``)
-        * "Vp01 T1 S1" ... "Vp01 T1 S5" (only *numeric* characters in day/sample)
-          => ``r"(Vp\d+) (T\d) (S\d)"``
-          => three columns: ``subject``, ``sample`` with data ``[Vp01, T1, S1]``
-          (unless column names are explicitly specified in ``data_col_names``)
+          => ``r"(Vp\d+) (S\d+)"`` (this is the default pattern, you can also just set ``regex_str`` to ``None``)
+          => data ``[Vp01, S1]`` in two columns: ``participant``, ``sample``
+          (unless column names are explicitly specified in ``id_col_names``)
+        * "Vp01 T1 S1" ... "Vp01 T1 S12" (only *numeric* characters in day/sample)
+          => ``r"(Vp\d+) (T\d+) (S\d+)"``
+          => three columns: ``participant``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          (unless column names are explicitly specified in ``id_col_names``)
         * "Vp01 T1 S1" ... "Vp01 T1 SA" (also *letter* characters in day/sample)
-          => ``r"(Vp\d+) (T\w) (S\w)"``
-          => three columns: ``subject``, ``sample`` with data ``[Vp01, T1, S1]``
-          (unless column names are explicitly specified in ``data_col_names``)
+          => ``r"(Vp\d+) (T\w+) (S\w+)"``
+          => three columns: ``participant``, ``day``, ``sample`` with data ``[Vp01, T1, S1]``
+          (unless column names are explicitly specified in ``id_col_names``)
+
+    Use ``\d+`` (or ``\w+``) instead of ``\d`` (or ``\w``) in the capture groups: a single ``\d`` only matches
+    one character, so "Vp01 S10" would be read as sample ``S1``. If two sample identifiers are mapped to the same
+    (subject, [day,] sample) combination, a ``ValueError`` is raised.
 
     If you **don't** want to extract the 'S' or 'T' prefixes in saliva or day IDs, respectively,
     you have to move it **out** of the capture group in the ``regex_str`` (round brackets), like this:
-    ``(S\d)`` (would give ``S1``, ``S2``, ...)
-    => ``S(\d)`` (would give ``1``, ``2``, ...)
+    ``(S\d+)`` (would give ``S1``, ``S2``, ...)
+    => ``S(\d+)`` (would give ``1``, ``2``, ...)
 
 
     Parameters
@@ -63,14 +68,19 @@ def load_saliva_plate(
         column name of the Excel sheet containing saliva data to be analyzed.
         Default: Select default column name based on ``biomarker_type``, e.g. ``cortisol`` => ``cortisol (nmol/l)``
     id_col_names: list of str, optional
-        names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
+        names of the extracted ID column names. ``None`` to use the default column names
+        (['participant', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject ID, day ID and sample ID from the sample identifier.
-        ``None`` to use default regex string (``r"(Vp\d+) (S\d)"``)
+        ``None`` to use default regex string (``r"(Vp\d+) (S\d+)"``)
     sample_times: list of int, optional
         times at which saliva samples were collected
     condition_list: 1d-array, optional
         list of conditions which subjects were assigned to
+    participant_level : str, optional
+        name of the index level with participant IDs. Must be one of ``id_col_names`` if they are specified. ``None``
+        uses the default name ``participant`` (the former default name ``subject`` is still recognized in
+        ``id_col_names``, but deprecated). Default: ``None``
     **kwargs
         Additional parameters that are passed to :func:`pandas.read_excel`
 
@@ -85,12 +95,22 @@ def load_saliva_plate(
         if file is no Excel file (.xls or .xlsx)
     ValueError
         if any saliva sample can not be converted into a float (e.g. because there was text in one of the columns)
+        or if two sample identifiers are mapped to the same (subject, [day,] sample) combination by ``regex_str``
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if imported data can not be parsed to a SalivaRawDataFrame
 
     """
     return biomarker.load_saliva_plate(
-        file_path, saliva_type, sample_id_col, data_col, id_col_names, regex_str, sample_times, condition_list, **kwargs
+        file_path,
+        saliva_type,
+        sample_id_col,
+        data_col,
+        id_col_names,
+        regex_str,
+        sample_times,
+        condition_list,
+        participant_level,
+        **kwargs,
     )
 
 
@@ -99,13 +119,14 @@ def save_saliva(
     data: SalivaRawDataFrame,
     saliva_type: str | None = "cortisol",
     as_wide_format: bool | None = False,
+    participant_level: str | None = None,
 ):
     """Save saliva data to csv file.
 
     Parameters
     ----------
     file_path: :class:`~pathlib.Path` or str
-        file path to export. Must be a csv or an Excel file
+        file path to export. Must be a ``.csv`` or ``.xlsx`` file
     data : :class:`~biopsykit.utils.dtypes.SalivaRawDataFrame`
         saliva data in `SalivaRawDataFrame` format
     saliva_type : str
@@ -113,16 +134,19 @@ def save_saliva(
     as_wide_format : bool, optional
         ``True`` to save data in wide format (and flatten all index levels), ``False`` to save data in long-format.
         Default: ``False``
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Raises
     ------
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if ``data`` is not a SalivaRawDataFrame
     :exc:`~biopsykit.utils.exceptions.FileExtensionError`
-        if ``file_path`` is not a csv or Excel file
+        if ``file_path`` is not a ``.csv`` or ``.xlsx`` file
 
     """
-    biomarker.save_saliva(file_path, data, saliva_type, as_wide_format)
+    biomarker.save_saliva(file_path, data, saliva_type, as_wide_format, participant_level)
 
 
 def load_saliva_wide_format(
@@ -132,13 +156,14 @@ def load_saliva_wide_format(
     condition_col: str | None = None,
     additional_index_cols: str | Sequence[str] | None = None,
     sample_times: Sequence[int] | None = None,
+    participant_level: str | None = None,
     **kwargs,
 ) -> SalivaRawDataFrame:
     """Load saliva data that is in wide-format from csv file.
 
     It will return a `SalivaRawDataFrame`, a long-format dataframe that complies with BioPsyKit's naming convention,
-    i.e., the subject ID index will be named ``subject``, the sample index will be names ``sample``,
-    and the value column will be named after the saliva biomarker type.
+    i.e., the participant ID index will be named ``participant`` (configurable via ``participant_level``), the sample
+    index will be named ``sample``, and the value column will be named after the saliva biomarker type.
 
     Parameters
     ----------
@@ -146,11 +171,9 @@ def load_saliva_wide_format(
         path to file
     saliva_type: str
         saliva type to load from file. Example: ``cortisol``
-    subject_col: str, optional
-        name of column containing subject IDs or ``None`` to use the default column name ``subject``.
-        According to BioPsyKit's convention, the subject ID column is expected to have the name ``subject``.
-        If the subject ID column in the file has another name, the column will be renamed in the dataframe
-        returned by this function. Default: ``None``
+    subject_col : str, optional
+        name of the column containing participant IDs or ``None`` to use the default column name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     condition_col : str, optional
         name of the column containing condition assignments or ``None`` if no conditions are present.
         According to BioPsyKit's convention, the condition column is expected to have the name ``condition``.
@@ -162,6 +185,10 @@ def load_saliva_wide_format(
         or ``None`` for no additional index levels. Default: ``None``
     sample_times: list of int, optional
         times at which saliva samples were collected or ``None`` if no sample times should be specified.
+        Default: ``None``
+    participant_level : str, optional
+        name of the index level with participant IDs in the returned dataframe or ``None`` to use the default name
+        ``participant``. If the column in the file is named ``subject``, ``None`` keeps this name (deprecated).
         Default: ``None``
     **kwargs
         Additional parameters that are passed to :func:`pandas.read_csv` or :func:`pandas.read_excel`
@@ -178,7 +205,14 @@ def load_saliva_wide_format(
 
     """
     return biomarker.load_saliva_wide_format(
-        file_path, saliva_type, subject_col, condition_col, additional_index_cols, sample_times, **kwargs
+        file_path,
+        saliva_type,
+        subject_col,
+        condition_col,
+        additional_index_cols,
+        sample_times,
+        participant_level,
+        **kwargs,
     )
 
 

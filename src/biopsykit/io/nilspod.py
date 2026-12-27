@@ -13,6 +13,7 @@ from nilspodlib import Dataset, SyncedSession
 
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir, _assert_is_dtype
 from biopsykit.utils._types_internal import path_t
+from biopsykit.utils.file_handling import _glob_files
 from biopsykit.utils.time import tz
 
 COUNTER_INCONSISTENCY_HANDLING = Literal["raise", "warn", "ignore"]
@@ -160,7 +161,11 @@ def load_synced_session_nilspod(
         * "ignore": ignore the counter check result
 
     **kwargs
-        optional arguments passed to :func:`~nilspodlib.Session.from_folder_path`, such as:
+        optional arguments passed to :func:`~nilspodlib.Session.from_file_paths` (the files are selected like
+        :func:`~nilspodlib.Session.from_folder_path` does, but macOS AppleDouble files ``._*`` are ignored), such as:
+
+        filter_pattern : str, optional
+            glob pattern to select the files in the folder. Default: ``"*.bin"``
 
         legacy_support : {"error", "warn", "resolve"}, optional
             Flag indicating how to deal with older NilsPod firmware versions:
@@ -205,12 +210,18 @@ def load_synced_session_nilspod(
     # ensure pathlib
     folder_path = Path(folder_path)
 
-    nilspod_files = sorted(folder_path.glob("*.bin"))
-    if len(nilspod_files) == 0:
+    # replicate the file selection of ``SyncedSession.from_folder_path`` (same glob call and order), but ignore
+    # macOS AppleDouble files
+    if len(_glob_files(folder_path, "*.bin")) == 0:
         raise ValueError("No NilsPod files found in directory!")
 
+    filter_pattern = kwargs.pop("filter_pattern", "*.bin")
+    nilspod_files = _glob_files(folder_path, filter_pattern, sort=False)
+    if len(nilspod_files) == 0:
+        raise ValueError(f'No files matching "{filter_pattern}" where found in {folder_path}')
+
     kwargs.setdefault("tz", kwargs.pop("timezone", tz))
-    session = SyncedSession.from_folder_path(folder_path, **kwargs)
+    session = SyncedSession.from_file_paths(nilspod_files, **kwargs)
     session = session.align_to_syncregion()
 
     _handle_counter_inconsistencies_session(session, handle_counter_inconsistency)
@@ -420,7 +431,7 @@ def load_folder_nilspod(
     _assert_is_dir(folder_path)
 
     # look for all NilsPod binary files in the folder
-    dataset_list = sorted(folder_path.glob("*.bin"))
+    dataset_list = _glob_files(folder_path, "*.bin")
     if len(dataset_list) == 0:
         raise ValueError(f"No NilsPod files found in folder {folder_path}!")
     if phase_names is None:

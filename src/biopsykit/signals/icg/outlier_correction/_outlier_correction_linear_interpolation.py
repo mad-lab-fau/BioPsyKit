@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -53,10 +55,16 @@ class OutlierCorrectionLinearInterpolation(BaseBPointOutlierCorrection):
         -------
         self
 
+        Warns
+        -----
+        UserWarning
+            If outliers are still detected after the maximum number of correction cycles (199)
+
         """
         verbose = kwargs.get("verbose", False)
         is_b_point_dataframe(b_points)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(b_points, c_points)
 
         corrected_b_points = pd.DataFrame(index=b_points.index, columns=["b_point_sample"])
         # stationarize the B-Point time data
@@ -79,6 +87,13 @@ class OutlierCorrectionLinearInterpolation(BaseBPointOutlierCorrection):
         # Perform the outlier correction until no more outliers are detected
         while len(outliers) > 0:
             if counter >= 200:
+                heartbeat_ids = self._format_heartbeat_ids(outliers.index)
+                warnings.warn(
+                    f"OutlierCorrectionLinearInterpolation did not converge: stopped after {counter - 1} correction "
+                    f"cycles with {len(outliers)} outlier(s) still detected (heartbeats: {heartbeat_ids}).",
+                    UserWarning,
+                    stacklevel=2,
+                )
                 break
             corrected_b_points = self._correct_outlier_linear_interpolation(
                 b_points, c_points, stationary_data, outliers, stationary_data["baseline"], sampling_rate_hz
@@ -93,7 +108,7 @@ class OutlierCorrectionLinearInterpolation(BaseBPointOutlierCorrection):
         if verbose:
             print("No more outliers got detected!")
 
-        corrected_b_points = corrected_b_points.astype({"b_point_sample": "Int64", "nan_reason": "object"})
+        corrected_b_points = self._cast_b_point_dtypes(corrected_b_points)
         is_b_point_dataframe(corrected_b_points)
 
         self.points_ = corrected_b_points

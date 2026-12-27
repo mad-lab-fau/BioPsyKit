@@ -15,9 +15,9 @@ from matplotlib.legend_handler import HandlerTuple
 
 from biopsykit.plotting import feature_boxplot, lineplot, multi_feature_boxplot
 from biopsykit.protocols._utils import _get_sample_times
-from biopsykit.saliva.utils import _remove_s0
+from biopsykit.saliva.utils import _drop_samples, _prepare_sample_order, _samples_to_remove
 from biopsykit.utils._types_internal import str_t
-from biopsykit.utils.data_processing import get_subphase_durations
+from biopsykit.utils.data_processing import _TIME_INDEX_NAMES, _is_time_name, _validate_times, get_subphase_durations
 from biopsykit.utils.dtypes import (
     MeanSeDataFrame,
     MergedStudyDataDict,
@@ -250,6 +250,10 @@ def hr_ensemble_plot(
     legend_loc = kwargs.get("legend_loc", _hr_ensemble_plot_params.get("legend_loc"))
     legend_bbox_to_anchor = kwargs.get("legend_bbox_to_anchor", _hr_ensemble_plot_params.get("legend_bbox_to_anchor"))
 
+    # the x-axis of the plot is time in seconds: validate it (all phases, independent of the subphases) and convert
+    # datetime indices to elapsed seconds relative to the first timestamp
+    data = {phase: _ensemble_time_data(df) for phase, df in data.items()}
+
     for i, phase in enumerate(data):
         df_hr_phase = data[phase]
         x = df_hr_phase.index
@@ -397,7 +401,7 @@ def hr_ensemble_plot_df(
 
     participant_level = data.index.names[0]
     for i, (key, group_df) in enumerate(data.groupby(group_level)):
-        phase_df = group_df.xs(key, level=group_level).unstack(participant_level)
+        phase_df = _ensemble_time_data(group_df.xs(key, level=group_level).unstack(participant_level))
         x = phase_df.index
         hr_mean = phase_df.mean(axis=1)
         hr_stderr = phase_df.std(axis=1) / np.sqrt(phase_df.shape[1])
@@ -447,8 +451,9 @@ def _hr_ensemble_plot_end_phase_annotation(ax: plt.Axes, data: pd.DataFrame, pha
     end_phase_line_style = kwargs.get("end_phase_line_style", _hr_ensemble_plot_params.get("end_phase_line_style"))
     end_phase_line_width = kwargs.get("end_phase_line_width", _hr_ensemble_plot_params.get("end_phase_line_width"))
 
+    end_time = _phase_end_time(data)
     ax.vlines(
-        x=len(data),
+        x=end_time,
         ymin=0,
         ymax=1,
         transform=ax.get_xaxis_transform(),
@@ -459,7 +464,7 @@ def _hr_ensemble_plot_end_phase_annotation(ax: plt.Axes, data: pd.DataFrame, pha
     )
     ax.annotate(
         text=end_phase_text.format(phase),
-        xy=(len(data), 0.85 - 0.075 * i),
+        xy=(end_time, 0.85 - 0.075 * i),
         xytext=(-5, 0),
         xycoords=ax.get_xaxis_transform(),
         textcoords="offset points",
@@ -468,6 +473,45 @@ def _hr_ensemble_plot_end_phase_annotation(ax: plt.Axes, data: pd.DataFrame, pha
         bbox={"facecolor": "#e0e0e0", "alpha": 0.7, "boxstyle": "round"},
         zorder=5,
     )
+
+
+def _ensemble_time_data(df: pd.DataFrame) -> pd.DataFrame:
+    """Return ``df`` with the index (x-axis of the ensemble plot) as validated time index in seconds, named ``time``.
+
+    * A :class:`~pandas.DatetimeIndex` is converted to elapsed seconds relative to the first timestamp (naive and
+      timezone-aware).
+    * A numeric index is interpreted as seconds. For compatibility with legacy ensemble data this is also done for
+      unnamed numeric indices (including an unnamed :class:`~pandas.RangeIndex`); an explicitly named index must be
+      named like a time in seconds (see :func:`~biopsykit.utils.data_processing.split_dataframe_into_subphases`).
+    * Times must be finite and strictly increasing (missing times are allowed), otherwise a ``ValueError`` is raised.
+    """
+    index = df.index
+    if isinstance(index, pd.DatetimeIndex):
+        if len(index) > 0 and pd.isna(index[0]):
+            raise ValueError("Cannot plot ensemble data: the time of the first sample (plot origin) is missing.")
+        _validate_times(pd.Series(index.to_numpy()))
+        # resolution-aware (ns, us, ms, s) conversion of the elapsed time to seconds, NaT -> NaN
+        seconds = np.asarray((index - index[0]) / pd.Timedelta(1, "s"), dtype=float) if len(index) > 0 else np.array([])
+    else:
+        is_numeric = pd.api.types.is_numeric_dtype(index) and not pd.api.types.is_bool_dtype(index)
+        if not is_numeric or isinstance(index, pd.MultiIndex) or not (index.name is None or _is_time_name(index.name)):
+            raise ValueError(
+                "Ensemble plots require time in seconds as index: a DatetimeIndex, an unnamed numeric index or a "
+                f"numeric index named after time in seconds ({sorted(_TIME_INDEX_NAMES)}), got index of type "
+                f"{type(index).__name__} with name {index.name!r}."
+            )
+        _validate_times(pd.Series(index.to_numpy()))
+        seconds = index.to_numpy()
+    return df.set_axis(pd.Index(seconds, name="time"), axis=0)
+
+
+def _phase_end_time(df: pd.DataFrame) -> float:
+    """End of the phase on the x-axis (seconds), i.e., the last valid time of the (validated) time index."""
+    index = pd.Series(df.index.to_numpy())
+    index = index[index.notna()]
+    if len(index) == 0:
+        raise ValueError("Cannot determine the end of the phase: all time values of the data are missing.")
+    return float(index.iloc[-1])
 
 
 def _hr_ensemble_plot_subphase_vspans(
@@ -825,7 +869,11 @@ def saliva_plot(  # pylint:disable=too-many-branches
     sample_times: Sequence[int] | dict[str, Sequence[int]] | None = None,
     test_times: Sequence[int] | None = None,
     sample_times_absolute: bool | None = False,
-    remove_s0: bool | None = False,
+    remove_s0: bool | None = None,
+    *,
+    order: str | Sequence | dict[str, Sequence] | None = None,
+    remove_first: bool = False,
+    participant_level: str | None = None,
     **kwargs,
 ) -> tuple[plt.Figure, plt.Axes] | None:
     r"""Plot saliva data during psychological protocol as mean ± standard error.
@@ -863,7 +911,14 @@ def saliva_plot(  # pylint:disable=too-many-branches
         added to the sample times), ``False`` if relative sample times were provided and absolute times should be
         computed based on test times specified by ``test_times``. Default: ``False``
     remove_s0 : bool, optional
-        whether to remove the first saliva sample for plotting or not. Default: ``False``
+        Deprecated. Remove samples labeled 0, "0", or "S0".
+    remove_first : bool, optional
+        Remove the first sample in sample order.
+    order : str or list-like, optional
+        Sample order as in :func:`~biopsykit.saliva.auc`.
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     **kwargs
         additional parameters to be passed to the plot.
 
@@ -928,16 +983,19 @@ def saliva_plot(  # pylint:disable=too-many-branches
         palette = _get_palette(palette, len(data))
 
     for i, key in enumerate(data):
-        df = data[key]
-        if remove_s0:
-            df = _remove_s0(df)
+        df, labels = _prepare_sample_order(data[key], order.get(key) if isinstance(order, dict) else order)
+        remove = _samples_to_remove(labels, remove_first, remove_s0)
         if sample_times is None:
             st = None
         else:
             st = sample_times[key]
-            if remove_s0:
-                st = st[1:]
+            if st is not None:
+                if len(st) != len(labels):
+                    raise ValueError("Sample times must include every sample in sample order.")
+                st = np.asarray(st)[~labels.isin(remove)]
+        df = _drop_samples(df, remove)
         kwargs_copy = _saliva_plot_extract_style_params(key, linestyle, marker, palette, **kwargs)
+        kwargs_copy["sample_order"] = list(labels[~labels.isin(remove)])
         _saliva_plot(
             data=df,
             saliva_type=key,
@@ -945,6 +1003,7 @@ def saliva_plot(  # pylint:disable=too-many-branches
             sample_times=st,
             test_times=test_times,
             sample_times_absolute=sample_times_absolute,
+            participant_level=participant_level,
             **kwargs_copy,
         )
 
@@ -1015,6 +1074,7 @@ def _saliva_plot(
     sample_times: Sequence[int] | dict[str, Sequence[int]] | None = None,
     test_times: Sequence[int] | None = None,
     sample_times_absolute: bool | None = False,
+    participant_level: str | None = None,
     **kwargs,
 ):
     ax: plt.Axes = kwargs.get("ax")
@@ -1027,19 +1087,24 @@ def _saliva_plot(
 
     data, ylabel = _saliva_plot_sanitize_dicts(data, ylabel, saliva_type)
 
-    _assert_saliva_data_input(data, saliva_type)
+    _assert_saliva_data_input(data, saliva_type, participant_level)
 
     data = data.copy()
+    sample_order = kwargs.pop("sample_order")
 
     if sample_times is None and "time" not in data.reset_index().columns:
         x = "sample"
         xlabel = "Sample"
+        kwargs["order"] = sample_order
     else:
+        if sample_times is None:
+            sample_times = _saliva_times_from_data(data, sample_order)
         sample_times = _get_sample_times(data, sample_times, test_times, sample_times_absolute)
         if "time" in data.index.names:
             data.index = data.index.droplevel("time")
-        data["time"] = sample_times * int(len(data) / len(sample_times))
+        data["time"] = data.index.get_level_values("sample").map(dict(zip(sample_order, sample_times, strict=True)))
         x = "time"
+        kwargs["order"] = list(sample_times)
 
     kwargs.setdefault("hue", "condition" if "condition" in data.index.names else None)
     kwargs.setdefault("style", kwargs.get("hue"))
@@ -1066,8 +1131,18 @@ def _saliva_plot(
     _saliva_plot_style_xaxis(xticks, xaxis_tick_locator, ax)
 
 
-def _assert_saliva_data_input(data: pd.DataFrame, saliva_type: str):
-    ret = is_saliva_raw_dataframe(data, saliva_type, raise_exception=False)
+def _saliva_times_from_data(data: pd.DataFrame, order: Sequence) -> list:
+    frame = data.reset_index()
+    if "time" not in frame:
+        raise ValueError("No sample times specified.")
+    times = frame.groupby("sample", observed=True)["time"]
+    if (times.nunique() != 1).any():  # noqa: PD101
+        raise ValueError("Each sample must have a unique time for plotting.")
+    return times.first().reindex(order).to_list()
+
+
+def _assert_saliva_data_input(data: pd.DataFrame, saliva_type: str, participant_level: str | None = None):
+    ret = is_saliva_raw_dataframe(data, saliva_type, raise_exception=False, participant_level=participant_level)
     ret = ret or is_saliva_mean_se_dataframe(data, raise_exception=False)
     if not ret:
         raise ValidationError("'data' is expected to be either a SalivaRawDataFrame or a SalivaMeanSeDataFrame!")
@@ -1156,6 +1231,7 @@ def saliva_feature_boxplot(
     hue: str | None = None,
     feature: str | None = None,
     stats_kwargs: dict[str, Any] | None = None,
+    participant_level: str | None = None,
     **kwargs,
 ) -> tuple[plt.Figure, plt.Axes]:
     """Draw a boxplot with significance brackets, specifically designed for saliva features.
@@ -1181,6 +1257,9 @@ def saliva_feature_boxplot(
         name of feature to plot or ``None``
     stats_kwargs : dict, optional
         dictionary with arguments for significance brackets
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     **kwargs
         additional arguments that are passed to :func:`~biopsykit.plotting.feature_boxplot` and :func:`~seaborn.boxplot`
 
@@ -1201,7 +1280,7 @@ def saliva_feature_boxplot(
         class to create statistical analysis pipelines and get parameter for plotting significance brackets
 
     """
-    is_saliva_feature_dataframe(data, saliva_type)
+    is_saliva_feature_dataframe(data, saliva_type, participant_level=participant_level)
 
     if feature is not None:
         if isinstance(feature, str):

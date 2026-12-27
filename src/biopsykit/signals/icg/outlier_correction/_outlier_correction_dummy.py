@@ -47,7 +47,7 @@ class OutlierCorrectionDummy(BaseBPointOutlierCorrection):
 
         """
         is_b_point_dataframe(b_points)
-        b_points = b_points.astype({"b_point_sample": "Int64", "nan_reason": "object"})
+        b_points = self._cast_b_point_dtypes(b_points)
 
         self.points_ = b_points
         return self

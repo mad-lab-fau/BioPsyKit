@@ -16,7 +16,7 @@ from biopsykit.sleep.sleep_wake_detection.sleep_wake_detection import SleepWakeD
 from biopsykit.utils._types_internal import arr_t
 
 
-def predict_pipeline_acceleration(
+def predict_pipeline_acceleration(  # noqa: PLR0911
     data: arr_t, sampling_rate: float, convert_to_g: bool | None = True, **kwargs
 ) -> dict[str, Any]:
     """Apply sleep processing pipeline on raw acceleration data.
@@ -74,6 +74,9 @@ def predict_pipeline_acceleration(
 
     df_wear = wd.predict(data)
     major_wear_block = wd.get_major_wear_block(df_wear)
+    if major_wear_block is None:
+        # no wear detected (e.g., empty or all non-wear data): nothing to analyze
+        return {}
 
     # cut data to major wear block
     data = wd.cut_to_wear_block(data, major_wear_block)
@@ -101,6 +104,9 @@ def predict_pipeline_acceleration(
 
     df_sw = sw.predict(df_ac)
     df_rp = rp.predict(data)
+    if df_rp.empty:
+        # no rest period can be determined
+        return {}
     bed_interval = [df_rp["start"].iloc[0], df_rp["end"].iloc[0]]
     if isinstance(df_sw.index, pd.DatetimeIndex):
         bed_interval = [

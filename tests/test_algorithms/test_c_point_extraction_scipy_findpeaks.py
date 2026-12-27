@@ -19,7 +19,7 @@ def does_not_raise():
 
 
 class TestCPointExtractionSciPyFindpeaks:
-    def setup(self):
+    def _setup(self):
         # Sample ECG data
         self.ecg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_ecg.csv"), index_col=0)
         self.icg_data = pd.read_csv(TEST_FILE_PATH.joinpath("pep_test_icg.csv"), index_col=0)
@@ -32,7 +32,7 @@ class TestCPointExtractionSciPyFindpeaks:
         self.test_case = unittest.TestCase()
 
     def test_extract(self):
-        self.setup()
+        self._setup()
 
         self.extract_algo.extract(icg=self.icg_data, heartbeats=self.heartbeats, sampling_rate_hz=self.sampling_rate_hz)
 
@@ -42,7 +42,7 @@ class TestCPointExtractionSciPyFindpeaks:
 
     # add regression test to check if the extracted q-wave onsets match with the saved reference
     def test_regression_extract_dataframe(self):
-        self.setup()
+        self._setup()
 
         icg_data = self.icg_data
         _assert_is_dtype(icg_data, pd.DataFrame)
@@ -53,7 +53,7 @@ class TestCPointExtractionSciPyFindpeaks:
         self._check_c_point_equal(reference_c_points, self.extract_algo.points_)
 
     def test_regression_extract_series(self):
-        self.setup()
+        self._setup()
 
         icg_data = self.icg_data.squeeze()
         _assert_is_dtype(icg_data, pd.Series)
@@ -73,7 +73,7 @@ class TestCPointExtractionSciPyFindpeaks:
 
 
 class TestCPointExtractionSciPyFindpeaksParameters:
-    def setup(
+    def _setup(
         self,
         window_c_correction: int | None = 3,
     ):
@@ -93,7 +93,7 @@ class TestCPointExtractionSciPyFindpeaksParameters:
         [(1), (2), (3), (5), (7)],
     )
     def test_extract_window_c_correction(self, window_c_correction):
-        self.setup(window_c_correction=window_c_correction)
+        self._setup(window_c_correction=window_c_correction)
 
         self.extract_algo.extract(icg=self.icg_data, heartbeats=self.heartbeats, sampling_rate_hz=self.sampling_rate_hz)
 

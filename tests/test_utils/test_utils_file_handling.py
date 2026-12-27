@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from biopsykit.utils.exceptions import FileExtensionError
-from biopsykit.utils.file_handling import get_subject_dirs, is_excel_file, mkdirs
+from biopsykit.utils.file_handling import _glob_files, get_subject_dirs, is_excel_file, mkdirs
 
 TEST_FILE_PATH = Path(__file__).parent.joinpath("../test_data/load_hr_subject_dict_folder")
 
@@ -74,3 +74,16 @@ class TestUtilsFileHandling:
     )
     def test_is_excel_file_bool(self, file_name, expected):
         assert is_excel_file(file_name, raise_exception=False) == expected
+
+
+def test_glob_files_sorted_and_ignores_appledouble_files(tmp_path):
+    for name in ["b.edf", "a.edf", "._a.edf", "._b.edf", ".hidden.edf", "c.txt"]:
+        tmp_path.joinpath(name).write_bytes(b"x")
+    assert [p.name for p in _glob_files(tmp_path, "*.edf")] == [".hidden.edf", "a.edf", "b.edf"]
+    assert _glob_files(str(tmp_path), "*.csv") == []
+
+
+def test_get_subject_dirs_ignores_appledouble_entries(tmp_path):
+    tmp_path.joinpath("Vp01").mkdir()
+    tmp_path.joinpath("._Vp01").mkdir()
+    assert [p.name for p in get_subject_dirs(tmp_path, "Vp*")] == ["Vp01"]
