@@ -72,8 +72,9 @@ def split_data(
         * dictionary with phase names (keys) and tuples with start and end times of the phase (values)
 
     include_start: bool, optional
-        ``True`` to include data from the beginning of the recording to the start of the first phase as the
-        first phase (this phase will be named "Start"), ``False`` to discard this data. Default: ``False``
+        ``True`` to include data from the beginning of the recording to the start of the earliest phase as the
+        first phase (this phase will be named "Start"), ``False`` to discard this data. There is no phase "Start" if
+        the recording starts within a phase or after all phases. Default: ``False``
 
 
     Returns
@@ -111,12 +112,28 @@ def split_data(
 
     data_dict = {name: data.between_time(*start_end) for name, start_end in time_intervals.items()}
     data_dict = {name: data for name, data in data_dict.items() if not data.empty}
-    # a recording that starts within a phase has no data before the first phase
-    if include_start and time_intervals and all(phase.index[0] > data.index[0] for phase in data_dict.values()):
-        first_phase = next(iter(data_dict or time_intervals))
-        start_end = (data.index[0].to_pydatetime().time(), time_intervals[first_phase][0])
-        data_dict = {"Start": data.between_time(*start_end), **data_dict}
+    if include_start:
+        start = _get_start_phase(data, data_dict, time_intervals)
+        if not start.empty:
+            data_dict = {"Start": start, **data_dict}
     return data_dict
+
+
+def _get_start_phase(
+    data: pd.DataFrame, data_dict: dict[str, pd.DataFrame], time_intervals: dict[str, Sequence[str]]
+) -> pd.DataFrame:
+    if not data_dict:
+        # no phase contains data: the recording must end before the start times of all phases
+        ends_before = [len(data.iloc[-1:].between_time("00:00", start)) for start, *_ in time_intervals.values()]
+        return data if ends_before and all(ends_before) else data.iloc[:0]
+
+    first_phase = min(data_dict, key=lambda name: data_dict[name].index[0])
+    first_time = data_dict[first_phase].index[0]
+    start = data[data.index < first_time]
+    if start.empty or data_dict[first_phase].iloc[:1].at_time(time_intervals[first_phase][0]).empty:
+        return start
+    # a sample exactly at the boundary belongs to both phases, as for all other phases
+    return data[data.index <= first_time]
 
 
 def exclude_subjects(

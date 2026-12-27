@@ -319,6 +319,11 @@
 - `biopsykit.saliva`: Feature extraction and column-pattern utilities support non-string analyte sequences,
   including tuples, consistently with lists. Column patterns are paired one-to-one with analytes, and mismatched
   lengths raise `ValueError`. A single regex string is accepted for exactly one analyte (#113).
+- `biopsykit.utils.data_processing`: `split_data(include_start=True)` returns the data before the earliest phase as
+  the phase `"Start"`. Before, a `Series` of start times gave no `"Start"` phase and a wrong last phase, a time log
+  with start and end times gave no `"Start"` phase, and a dictionary raised an `AttributeError`. A recording that
+  starts within a phase or after all phases has no `"Start"` phase. The passed `time_intervals` are no longer
+  modified.
 
 ## Version 0.15.0 - December 25, 2026
 
@@ -777,10 +782,6 @@
   `ValueError` that lists the colliding sample identifiers. Before, such duplicates were loaded silently:
   `biopsykit.saliva.mean_se` merged both samples into one group, while `max_increase`, `auc`, and `standard_features`
   failed with a pandas reshape error.
-- `biopsykit.utils.data_processing`: `split_data(include_start=True)` returns the data before the first phase as
-  the phase `"Start"`. Before, a `Series` of start times gave no `"Start"` phase and a wrong last phase, a time log
-  with start and end times gave no `"Start"` phase, and a dictionary raised an `AttributeError`. A recording that
-  starts within a phase has no `"Start"` phase. The passed `time_intervals` are no longer modified.
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
