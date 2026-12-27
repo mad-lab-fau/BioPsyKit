@@ -182,7 +182,8 @@ def _exclude_single_subject(
         return data.drop(index=excluded_subjects)
     except KeyError:
         warnings.warn(f"Not all subjects of {excluded_subjects} exist in '{dataset_name}'!")
-        return data
+        level = index_name if isinstance(data.index, pd.MultiIndex) else None
+        return data.drop(index=excluded_subjects, level=level, errors="ignore")
 
 
 def normalize_to_phase(subject_data_dict: SubjectDataDict, phase: str | pd.DataFrame) -> SubjectDataDict:
