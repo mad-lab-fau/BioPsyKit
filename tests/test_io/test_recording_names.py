@@ -22,7 +22,9 @@ RENAMED = [
 class TestRenamedRecordings:
     def test_old_name_is_deprecated_alias(self, module_name, old_name, new_name):
         module = importlib.import_module(module_name)
-        with pytest.warns(FutureWarning, match=f"`{old_name}` was renamed to `{new_name}`") as record:
+        with pytest.warns(
+            FutureWarning, match=f"`{old_name}` was renamed to `{new_name}`.*removed in version 1.0"
+        ) as record:
             old_class = getattr(module, old_name)
         assert old_class is getattr(module, new_name)
         assert old_class.__name__ == new_name

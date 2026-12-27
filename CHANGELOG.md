@@ -331,7 +331,7 @@
   - `biopsykit.io.tfm`: `TFMDataset` -> `TFMRecording`
 
   Only the names changed. The old names are deprecated: they still refer to the same classes (imports, `isinstance`
-  checks, and unpickling keep working), but emit a `FutureWarning` and will be removed in a future version.
+  checks, and unpickling keep working), but emit a `FutureWarning` and will be removed in version 1.0.
 
 ## Version 0.15.0 - December 25, 2026
 

@@ -31,8 +31,8 @@ def _renamed_attribute_getter(module_name: str, renamed: Mapping[str, str]) -> C
             raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
         new_name = renamed[name]
         warnings.warn(
-            f"`{name}` was renamed to `{new_name}`. The old name is deprecated and will be removed in a future "
-            f"version, use `{module_name}.{new_name}` instead.",
+            f"`{name}` was renamed to `{new_name}`. The old name is deprecated and will be removed in version "
+            f"1.0, use `{module_name}.{new_name}` instead.",
             FutureWarning,
             stacklevel=2,
         )
