@@ -1,5 +1,6 @@
 """A couple of helper functions that ease the use of the typical biopsykit data formats."""
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -1243,7 +1244,7 @@ def is_merged_study_data_dict(data: MergedStudyDataDict, raise_exception: bool |
 
 
 def is_biomarker_raw_dataframe(
-    data: BiomarkerRawDataFrame, biomarker_type: str | list[str], raise_exception: bool | None = True
+    data: BiomarkerRawDataFrame, biomarker_type: str | Sequence[str], raise_exception: bool | None = True
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`.
 
@@ -1251,8 +1252,8 @@ def is_biomarker_raw_dataframe(
     ----------
     data : :class:`~pandas.DataFrame`
         data to check if it is a ``SalivaRawDataFrame``
-    saliva_type : str or list of str
-        type of saliva data (or list of saliva types) in the dataframe, e.g., "cortisol" or "amylase"
+    saliva_type : str or sequence of str
+        type of saliva data (or sequence of saliva types) in the dataframe, e.g., "cortisol" or "amylase"
     raise_exception : bool, optional
         whether to raise an exception or return a bool value
 
@@ -1292,7 +1293,7 @@ def is_biomarker_raw_dataframe(
 
 
 def is_saliva_raw_dataframe(
-    data: SalivaRawDataFrame, saliva_type: str | list[str], raise_exception: bool | None = True
+    data: SalivaRawDataFrame, saliva_type: str | Sequence[str], raise_exception: bool | None = True
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`.
 
@@ -1300,8 +1301,8 @@ def is_saliva_raw_dataframe(
     ----------
     data : :class:`~pandas.DataFrame`
         data to check if it is a ``SalivaRawDataFrame``
-    saliva_type : str or list of str
-        type of saliva data (or list of saliva types) in the dataframe, e.g., "cortisol" or "amylase"
+    saliva_type : str or sequence of str
+        type of saliva data (or sequence of saliva types) in the dataframe, e.g., "cortisol" or "amylase"
     raise_exception : bool, optional
         whether to raise an exception or return a bool value
 

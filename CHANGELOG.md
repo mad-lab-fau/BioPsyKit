@@ -280,6 +280,9 @@
 - `biopsykit.signals.rsp`: `RspProcessor.rsp_compute_rate` returns NaN if fewer than two valid respiration cycles are
   detected (e.g., constant or empty signals, or a single breath). Before, it raised an `IndexError` or `ValueError`.
   Results for signals with two or more valid cycles are unchanged (#103).
+- `biopsykit.saliva`: Feature extraction and column-pattern utilities support non-string analyte sequences,
+  including tuples, consistently with lists. Column patterns are paired one-to-one with analytes, and mismatched
+  lengths raise `ValueError`. A single regex string is accepted for exactly one analyte (#113).
 
 ## Version 0.15.0 - December 25, 2026
 
