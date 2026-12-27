@@ -425,7 +425,7 @@ def sliding_window_view(array: np.ndarray, window_length: int, overlap: int, nan
         array on which sliding window action should be performed. Windowing
         will always be performed along axis 0.
     window_length : int
-        length of desired window (must be smaller than array length n)
+        length of desired window
     overlap : int
         length of desired overlap (must be smaller than window_length)
     nan_padding : bool
@@ -437,7 +437,11 @@ def sliding_window_view(array: np.ndarray, window_length: int, overlap: int, nan
     -------
     :class:`~numpy.ndarray`
         windowed view (or copy if ``nan_padding`` is ``True``) of input array as specified,
-        last window might be nan-padded if necessary to match window size
+        last window might be nan-padded if necessary to match window size.
+        The shape is always ``(n_windows, window_length)`` for an array with shape (n,) and
+        ``(n_windows, window_length, m)`` for an array with shape (n, m). Dimensions are never squeezed, so one window
+        gives ``n_windows == 1`` and no window (empty input, or input shorter than ``window_length`` without
+        ``nan_padding``) gives an empty array with ``n_windows == 0``.
 
     Examples
     --------
@@ -456,34 +460,62 @@ def sliding_window_view(array: np.ndarray, window_length: int, overlap: int, nan
     if window_length < 2:
         raise ValueError("Invalid Input, window_length must be larger than 1!")
 
-    # calculate length of necessary np.nan-padding to make sure windows and overlaps exactly fits data length
-    n_windows = np.ceil((len(array) - window_length) / (window_length - overlap)).astype(int)
-    pad_length = window_length + n_windows * (window_length - overlap) - len(array)
+    if array.ndim not in (1, 2):
+        raise ValueError(f"Invalid Input, array must be 1-D or 2-D, got {array.ndim} dimensions!")
 
-    # had to handle 1D arrays separately
-    if array.ndim == 1:
-        if nan_padding:
-            # np.pad always returns a copy of the input array even if pad_length is 0!
-            array = np.pad(array.astype(float), (0, pad_length), constant_values=np.nan)
+    step = window_length - overlap
+    n_samples = len(array)
+    trailing_shape = array.shape[1:]
 
-        new_shape = (array.size - window_length + 1, window_length)
-    else:
-        if nan_padding:
-            # np.pad always returns a copy of the input array even if pad_length is 0!
-            array = np.pad(array.astype(float), [(0, pad_length), (0, 0)], constant_values=np.nan)
+    if n_samples == 0 or (n_samples < window_length and not nan_padding):
+        # no complete window (or nothing to pad): keep the (windows, samples[, axes]) layout with zero windows
+        dtype = float if nan_padding else array.dtype
+        return np.empty((0, window_length, *trailing_shape), dtype=dtype)
 
-        shape = (window_length, array.shape[-1])
-        n = np.array(array.shape)
-        o = n - shape + 1  # output shape
-        new_shape = np.concatenate((o, shape), axis=0)
+    if nan_padding:
+        # calculate length of necessary np.nan-padding to make sure windows and overlaps exactly fits data length
+        n_windows = max(int(np.ceil((n_samples - window_length) / step)), 0)
+        pad_length = window_length + n_windows * step - n_samples
+        # np.pad always returns a copy of the input array even if pad_length is 0!
+        array = np.pad(array.astype(float), [(0, pad_length)] + [(0, 0)] * len(trailing_shape), constant_values=np.nan)
 
-    # apply stride_tricks magic
-    new_strides = np.concatenate((array.strides, array.strides), axis=0)
-    view = np.lib.stride_tricks.as_strided(array, new_shape, new_strides)[0 :: (window_length - overlap)]
-
-    view = np.squeeze(view)  # get rid of single-dimensional entries from the shape of an array.
+    # strided view with shape (n_windows, window_length[, n_axes]); the window and sample axes are never squeezed
+    view = np.lib.stride_tricks.sliding_window_view(array, window_length, axis=0, writeable=True)[::step]
+    if array.ndim == 2:
+        # NumPy appends the window axis last: (n_windows, n_axes, window_length) -> (n_windows, window_length, n_axes)
+        view = np.swapaxes(view, 1, 2)
 
     return view
+
+
+def _window_start_positions(n_samples: int, window: int, overlap: int) -> np.ndarray:
+    """Return the zero-based start position of each window created by ``sliding_window_view(nan_padding=True)``.
+
+    The positions are integers, so index labels (integer, naive or timezone-aware datetime) can be selected with
+    ``index[starts]`` without a round trip through floating point values. An empty recording has no window.
+
+    Parameters
+    ----------
+    n_samples : int
+        number of samples of the windowed array
+    window : int
+        window length in samples
+    overlap : int
+        window overlap in samples
+
+    Returns
+    -------
+    :class:`~numpy.ndarray`
+        integer start positions with shape (n_windows,)
+
+    """
+    if overlap >= window:
+        raise ValueError("Invalid Input, overlap must be smaller than window length!")
+    if n_samples == 0:
+        return np.empty(0, dtype=int)
+    step = window - overlap
+    n_windows = max(int(np.ceil((n_samples - window) / step)), 0) + 1
+    return np.arange(n_windows, dtype=int) * step
 
 
 def downsample(

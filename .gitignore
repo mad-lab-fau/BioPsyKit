@@ -86,3 +86,6 @@ MANIFEST
 # Per-project virtualenvs
 .venv*/
 .conda*/
+
+# local agent handoff notes
+HANDOFF.md

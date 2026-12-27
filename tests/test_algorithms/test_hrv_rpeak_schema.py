@@ -349,7 +349,7 @@ def _compute_subphases(protocol, **kwargs):
     return protocol.hrv_results["sub"]
 
 
-def test_split_into_subphases_boundary_beat_only_in_earlier_subphase():
+def test_split_into_subphases_boundary_beat_only_in_later_subphase():
     from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
 
     rpeaks = _synthetic_rpeaks()
@@ -358,20 +358,22 @@ def test_split_into_subphases_boundary_beat_only_in_earlier_subphase():
     a, b = split["A"], split["B"]
     pd.testing.assert_frame_equal(
         a,
-        rpeaks[rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=60)]
+        rpeaks[rpeaks["r_peak_time"] < start + pd.Timedelta(seconds=60)]
         .reset_index(drop=True)
         .rename_axis("heartbeat_id"),
     )
     expected_b = rpeaks[
-        (rpeaks["r_peak_time"] > start + pd.Timedelta(seconds=60))
-        & (rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=120))
+        (rpeaks["r_peak_time"] >= start + pd.Timedelta(seconds=60))
+        & (rpeaks["r_peak_time"] < start + pd.Timedelta(seconds=120))
     ]
     pd.testing.assert_frame_equal(b, expected_b.reset_index(drop=True).rename_axis("heartbeat_id"))
-    # the beat exactly at 60 s belongs only to the earlier subphase (issue #131), the first beat (t = 0) to A
-    assert a["r_peak_sample"].iloc[-1] == 60 * 250
-    assert b["r_peak_sample"].iloc[0] > a["r_peak_sample"].iloc[-1]
-    assert (len(a), len(b)) == (61, 60)
-    assert len(a) + len(b) == int((rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=120)).sum())
+    # the beat exactly at 60 s belongs only to the later subphase (issue #131), the first beat (t = 0) to A; the
+    # beat exactly at 120 s is the end of B and not part of it
+    assert b["r_peak_sample"].iloc[0] == 60 * 250
+    assert a["r_peak_sample"].iloc[-1] < b["r_peak_sample"].iloc[0]
+    assert b["r_peak_sample"].iloc[-1] < 120 * 250
+    assert (len(a), len(b)) == (60, 60)
+    assert len(a) + len(b) == int((rpeaks["r_peak_time"] < start + pd.Timedelta(seconds=120)).sum())
 
 
 def test_subphase_hrv_values_match_reference_slices():
@@ -379,11 +381,11 @@ def test_subphase_hrv_values_match_reference_slices():
     result = _compute_subphases(_subphase_protocol({"S1": rpeaks}))
     start = rpeaks["r_peak_time"].iloc[0]
     for name, (lo, hi) in {"A": (0, 60), "B": (60, 120)}.items():
-        # (lo, hi], the first subphase is closed at 0
-        after_start = (
-            rpeaks["r_peak_time"] >= start if lo == 0 else rpeaks["r_peak_time"] > start + pd.Timedelta(seconds=lo)
+        # [lo, hi)
+        in_window = (rpeaks["r_peak_time"] >= start + pd.Timedelta(seconds=lo)) & (
+            rpeaks["r_peak_time"] < start + pd.Timedelta(seconds=hi)
         )
-        ref = rpeaks[after_start & (rpeaks["r_peak_time"] <= start + pd.Timedelta(seconds=hi))]
+        ref = rpeaks[in_window]
         correction, extraction = resolve_hrv_algos("default", TIME_ONLY)
         expected = compute_hrv_from_rpeaks(ref, 250, correction, extraction).iloc[0]
         np.testing.assert_allclose(result.loc[("S1", "P", name)].to_numpy(float), expected.to_numpy(float), rtol=1e-12)
@@ -395,10 +397,10 @@ def test_split_without_duplicate_removal_of_last_duration_zero():
 
     rpeaks = _synthetic_rpeaks(n=100, pattern=(300,))  # 1.2 s spacing
     split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 60, "B": 0})["S"]
-    assert len(split["A"]) == 51
+    assert len(split["A"]) == 50
     # B lasts until the last R-peak (and is not cut after len(data) = 100 seconds)
     assert split["B"]["r_peak_sample"].iloc[-1] == rpeaks["r_peak_sample"].iloc[-1]
-    assert len(split["B"]) == 49  # the beat exactly at 60 s belongs only to A
+    assert len(split["B"]) == 50  # the beat exactly at 60 s belongs only to B
     assert len(split["A"]) + len(split["B"]) == len(rpeaks)
 
 
@@ -728,7 +730,7 @@ def test_nan_schema_is_independent_of_the_sampling_rate(fs):
 
 
 def test_rpeak_boundary_convention_partitions_beats_and_matches_numeric_rule():
-    """Boundary beats belong to the earlier subphase only; same rule as the numeric/datetime HR splitter (#131)."""
+    """Boundary beats belong to the later subphase only; same rule as the numeric/datetime HR splitter (#131)."""
     from biopsykit.protocols._utils import _split_rpeak_dict_into_subphases  # noqa: PLC0415
 
     rpeaks = _synthetic_rpeaks(n=200)
@@ -738,10 +740,11 @@ def test_rpeak_boundary_convention_partitions_beats_and_matches_numeric_rule():
         assert len(np.unique(samples)) == len(samples)  # no beat in two subphases
         if list(subphases.values())[-1] == 0:
             assert len(samples) == len(rpeaks)  # nothing lost for an open-ended last subphase
-    # exact boundary beats (multiples of 30 s) are only in the earlier subphase
+    # exact boundary beats (multiples of 30 s) are only in the later subphase
     split = _split_rpeak_dict_into_subphases({"S": rpeaks}, {"A": 30, "B": 30, "C": 0})["S"]
-    assert split["A"]["r_peak_sample"].iloc[-1] == 30 * 250
-    assert split["B"]["r_peak_sample"].iloc[-1] == 60 * 250
-    assert split["B"]["r_peak_sample"].iloc[0] > 30 * 250
+    assert split["A"]["r_peak_sample"].iloc[-1] < 30 * 250
+    assert split["B"]["r_peak_sample"].iloc[0] == 30 * 250
+    assert split["B"]["r_peak_sample"].iloc[-1] < 60 * 250
+    assert split["C"]["r_peak_sample"].iloc[0] == 60 * 250
     # t = 0: the first beat is in the first subphase
     assert split["A"]["r_peak_sample"].iloc[0] == 0

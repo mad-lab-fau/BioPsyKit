@@ -1,10 +1,13 @@
 """Single-sample and short Series inputs keep their shape through sanitization and preprocessing."""
 
+import datetime
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import signal
 
 from biopsykit.signals.ecg.preprocessing import EcgPreprocessingNeurokit
 from biopsykit.signals.icg.preprocessing import IcgPreprocessingBandpass
@@ -101,18 +104,247 @@ def test_ecg_empty_input_returns_empty():
     assert list(out.columns) == ["ecg"]
 
 
-def test_icg_short_signals_give_nan_and_long_signal_is_filtered():
-    """ICG: zero, one, and several short samples give NaN output for all filter methods; long input is filtered."""
-    t = np.arange(1000) / 100.0
-    for method in ["butterworth", "elliptic", "savgol"]:
-        for n in [0, 1, 3]:
-            icg_df = pd.DataFrame({"icg_der": np.ones(n)}, index=pd.RangeIndex(n, name="sample"))
-            icg_algo = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=100)
-            assert list(icg_algo.icg_clean_.columns) == ["icg_der"]
-            pd.testing.assert_index_equal(icg_algo.icg_clean_.index, icg_df.index)
-            assert icg_algo.icg_clean_["icg_der"].isna().all()
+ICG_METHODS = ["butterworth", "elliptic", "savgol"]
+ICG_RATES = [100, 250, 1000]
 
-        icg_long = pd.DataFrame({"icg_der": np.sin(2 * np.pi * 1.0 * t)})
-        icg_algo = IcgPreprocessingBandpass(method=method).clean(icg=icg_long, sampling_rate_hz=100)
-        pd.testing.assert_index_equal(icg_algo.icg_clean_.index, icg_long.index)
-        assert np.isfinite(icg_algo.icg_clean_["icg_der"].to_numpy()).all()
+
+def _icg_frame(values):
+    return pd.DataFrame({"icg_der": values}, index=pd.RangeIndex(len(values), name="sample"))
+
+
+def _reference_filter(method, values, rate=100):
+    """Direct SciPy call as in the previous implementation (finite input only)."""
+    if method == "savgol":
+        return signal.savgol_filter(values, window_length=61, polyorder=3)
+    if method == "butterworth":
+        sos = signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=rate)
+    else:
+        sos = signal.ellip(N=2, rp=1.0, rs=80.0, Wn=[0.75, 40], btype="bandpass", output="sos", fs=rate, analog=False)
+    return signal.sosfiltfilt(sos, values)
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("rate", ICG_RATES)
+def test_icg_one_sample_below_minimum_raises(method, rate):
+    """ICG: one sample below ceil(1 s * rate) raises InsufficientSignalDurationError (a ValueError)."""
+    n = rate - 1
+    with pytest.raises(InsufficientSignalDurationError, match=rf"{n} samples.*{method}.*{rate} samples"):
+        IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np.ones(n)), sampling_rate_hz=rate)
+    with pytest.raises(ValueError, match="requires at least"):
+        IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np.ones(1)), sampling_rate_hz=rate)
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("rate", ICG_RATES)
+def test_icg_exactly_minimum_gives_finite_output(method, rate):
+    """ICG: exactly ceil(1 s * rate) samples are filtered."""
+    t = np.arange(rate) / rate
+    icg_df = _icg_frame(np.sin(2 * np.pi * 1.0 * t))
+    out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=rate).icg_clean_
+    pd.testing.assert_index_equal(out.index, icg_df.index)
+    assert list(out.columns) == ["icg_der"]
+    assert np.isfinite(out["icg_der"].to_numpy()).all()
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+def test_icg_non_integer_rate_uses_ceil(method):
+    """ICG: the minimum length is ceil(1 s * rate) for non-integer rates."""
+    with pytest.raises(InsufficientSignalDurationError):
+        IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np.ones(100)), sampling_rate_hz=100.5)
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np.ones(101)), sampling_rate_hz=100.5)
+    assert np.isfinite(out.icg_clean_["icg_der"].to_numpy()).all()
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("n", [0, 1, 500])
+def test_icg_rate_below_minimum_raises(method, n):
+    """ICG: a sampling rate below 100 Hz raises a ValueError naming the method, also for empty/one-sample input."""
+    with pytest.raises(ValueError, match=rf"too low.*'{method}'.*minimum is 100 Hz"):
+        IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np.ones(n)), sampling_rate_hz=99.9)
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize(
+    "rate",
+    [
+        0,
+        -1,
+        np.nan,
+        np.inf,
+        True,
+        np.bool_(True),
+        "100",
+        None,
+        np.timedelta64(100, "ns"),
+        np.datetime64("2020-01-01"),
+        datetime.timedelta(seconds=100),
+        datetime.date(2020, 1, 1),
+    ],
+)
+@pytest.mark.parametrize("n", [0, 1, 500])
+def test_icg_invalid_rate_raises(method, rate, n):
+    """ICG: invalid sampling rates raise a ValueError, also for empty and one-sample input."""
+    with pytest.raises(ValueError, match="Invalid ICG sampling rate"):
+        IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np.ones(n)), sampling_rate_hz=rate)
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("n", [1, 5, 99, 100, 1000])
+def test_icg_all_nan_gives_all_nan(method, n):
+    """ICG: entirely NaN input gives all-NaN output with the input index and dtype for any length."""
+    for dtype in [np.float64, np.float32]:
+        icg_df = _icg_frame(np.full(n, np.nan, dtype=dtype))
+        out = IcgPreprocessingBandpass(method=method).clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
+        pd.testing.assert_index_equal(out.index, icg_df.index)
+        assert list(out.columns) == ["icg_der"]
+        assert out["icg_der"].isna().all()
+        expected_dtype = dtype if n >= 100 and method == "savgol" else np.float64
+        assert out["icg_der"].dtype == expected_dtype
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+def test_icg_empty_input_returns_empty(method):
+    """ICG: empty input with a valid rate returns an empty frame (as for ECG)."""
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(np.ones(0)), sampling_rate_hz=100).icg_clean_
+    assert out.empty
+    assert list(out.columns) == ["icg_der"]
+
+
+def test_icg_invalid_method_raises_before_empty_shortcut():
+    """ICG: an invalid method raises for empty, one-sample and long input."""
+    for n in [0, 1, 500]:
+        with pytest.raises(ValueError, match="Filter type can only be"):
+            IcgPreprocessingBandpass(method="invalid").clean(icg=_icg_frame(np.ones(n)), sampling_rate_hz=100)
+
+
+def test_icg_constants():
+    """ICG: the fixed minimums are class-level constants."""
+    assert IcgPreprocessingBandpass.MIN_DURATION_S == 1.0
+    assert IcgPreprocessingBandpass.MIN_SAMPLING_RATE_HZ == 100.0
+
+
+@pytest.mark.parametrize("rate", ICG_RATES)
+def test_icg_long_signal_equals_direct_scipy_filter(rate):
+    """ICG: signals long enough give exactly the SciPy filter output (bit-for-bit as before the minimums)."""
+    path = Path(__file__).parent.parent.joinpath("test_data/pep/pep_test_icg.csv")
+    icg = pd.read_csv(path, index_col=0)
+    ref = icg["icg_der"].to_numpy()
+    sos_but = signal.butter(N=4, Wn=[0.5, 25], btype="bandpass", output="sos", fs=rate)
+    sos_ell = signal.ellip(N=2, rp=1.0, rs=80.0, Wn=[0.75, 40], btype="bandpass", output="sos", fs=rate, analog=False)
+    expected = {
+        "butterworth": signal.sosfiltfilt(sos_but, ref),
+        "elliptic": signal.sosfiltfilt(sos_ell, ref),
+        "savgol": signal.savgol_filter(ref, window_length=61, polyorder=3),
+    }
+    for method, exp in expected.items():
+        out = IcgPreprocessingBandpass(method=method).clean(icg=icg, sampling_rate_hz=rate).icg_clean_
+        np.testing.assert_array_equal(out["icg_der"].to_numpy(), exp)
+
+
+def _savgol_expected_nan_mask(nan_positions, n):
+    """NaN mask of savgol (window 61, interp): interior window [i-30, i+30]; edges from the first/last 61 samples."""
+    mask = np.zeros(n, dtype=bool)
+    for k in nan_positions:
+        mask[max(k - 30, 30) : min(k + 30, n - 31) + 1] = True
+        if k < 61:
+            mask[:30] = True
+        if k >= n - 61:
+            mask[n - 30 :] = True
+    return mask
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(
+    "nan_positions",
+    [[0], [29], [30], [50], [60], [61], [100], [138], [139], [140], [199], [10, 100, 190], [20, 21, 22, 120, 121]],
+)
+def test_icg_savgol_partly_nan_local_propagation(nan_positions, dtype):
+    """ICG savgol: only outputs that depend on a NaN are NaN; all others equal the filter result on finite data."""
+    n = 200
+    rng = np.random.default_rng(0)
+    finite = rng.normal(size=n).astype(dtype)
+    data = finite.copy()
+    data[nan_positions] = np.nan
+    icg_df = _icg_frame(data)
+    out = IcgPreprocessingBandpass(method="savgol").clean(icg=icg_df, sampling_rate_hz=100).icg_clean_
+    pd.testing.assert_index_equal(out.index, icg_df.index)
+    assert list(out.columns) == ["icg_der"]
+    res = out["icg_der"].to_numpy()
+    assert res.dtype == dtype
+    expected_mask = _savgol_expected_nan_mask(nan_positions, n)
+    np.testing.assert_array_equal(np.isnan(res), expected_mask)
+    ref = signal.savgol_filter(finite, window_length=61, polyorder=3)
+    # outputs whose inputs are all finite: bit-identical to savgol_filter on data without NaN at those inputs
+    np.testing.assert_array_equal(res[~expected_mask], ref[~expected_mask])
+
+
+def test_icg_savgol_single_nan_pins_81_outputs():
+    """ICG savgol: a single NaN at sample 50 of 200 gives NaN for outputs 0..80 and finite values elsewhere."""
+    data = np.sin(np.arange(200) / 10.0)
+    data[50] = np.nan
+    out = IcgPreprocessingBandpass(method="savgol").clean(icg=_icg_frame(data), sampling_rate_hz=100).icg_clean_
+    res = out["icg_der"].to_numpy()
+    assert np.isnan(res).sum() == 81
+    assert np.isnan(res[:81]).all()
+    assert np.isfinite(res[81:]).all()
+
+
+@pytest.mark.parametrize("method", ["butterworth", "elliptic"])
+def test_icg_sos_methods_spread_nan_to_whole_output(method):
+    """ICG butterworth/elliptic: a NaN sample gives NaN for the whole output (unchanged behaviour)."""
+    data = np.sin(np.arange(200) / 10.0)
+    data[50] = np.nan
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(data), sampling_rate_hz=100).icg_clean_
+    assert out["icg_der"].isna().all()
+
+
+INT_SERIES = {
+    "uint16": lambda: pd.Series(np.arange(200, dtype=np.uint16)),
+    "int16": lambda: pd.Series((np.arange(200) * 300 - 30000).astype(np.int16)),
+    "Int16": lambda: pd.Series((np.arange(200) * 300 - 30000).astype(np.int16)).astype("Int16"),
+}
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("name", list(INT_SERIES))
+def test_icg_integer_input_is_filtered_as_float64(name, method):
+    """ICG: integer input equals filtering the same values as float64 (no overflow in the edge padding)."""
+    series = INT_SERIES[name]()
+    out = IcgPreprocessingBandpass(method=method).clean(icg=pd.DataFrame({"icg_der": series}), sampling_rate_hz=100)
+    res = out.icg_clean_["icg_der"].to_numpy()
+    expected = _reference_filter(method, series.to_numpy(dtype=np.float64))
+    assert res.dtype == np.float64
+    np.testing.assert_array_equal(res, expected)
+    assert np.isfinite(res).all()
+    assert np.abs(res).max() <= 2 * np.abs(series.to_numpy(dtype=np.float64)).max()  # no overflow artefacts
+
+
+def test_icg_integer_overflow_regression_values():
+    """ICG: pin the first outputs of np.arange(200, dtype=uint16) at 100 Hz (main gave -15928.208 / -23508.343)."""
+    df = pd.DataFrame({"icg_der": INT_SERIES["uint16"]()})
+    but = IcgPreprocessingBandpass(method="butterworth").clean(icg=df, sampling_rate_hz=100).icg_clean_
+    ell = IcgPreprocessingBandpass(method="elliptic").clean(icg=df, sampling_rate_hz=100).icg_clean_
+    np.testing.assert_allclose(but["icg_der"].iloc[0], -0.467, atol=1e-3)
+    np.testing.assert_allclose(ell["icg_der"].iloc[0], -2.998, atol=1e-3)
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+@pytest.mark.parametrize("int_dtype", [np.int16])
+def test_icg_small_signed_integers_equal_direct_scipy_on_integers(method, int_dtype):
+    """ICG: small signed integers (no overflow) give the same result as SciPy on the integer array (as before)."""
+    values = np.random.default_rng(0).integers(-50, 50, 200).astype(int_dtype)
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(values), sampling_rate_hz=100).icg_clean_
+    np.testing.assert_array_equal(out["icg_der"].to_numpy(), _reference_filter(method, values))
+
+
+@pytest.mark.parametrize("method", ICG_METHODS)
+def test_icg_nullable_integer_missing(method):
+    series = INT_SERIES["Int16"]()
+    series.iloc[50] = pd.NA
+    out = IcgPreprocessingBandpass(method=method).clean(icg=_icg_frame(series), sampling_rate_hz=100).icg_clean_
+    expected = (
+        IcgPreprocessingBandpass(method=method)
+        .clean(icg=_icg_frame(series.astype(np.float64)), sampling_rate_hz=100)
+        .icg_clean_
+    )
+    pd.testing.assert_frame_equal(out, expected)

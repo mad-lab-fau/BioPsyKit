@@ -1,8 +1,10 @@
 """Module for ECG data analysis and visualization."""
 
 from biopsykit.signals.ecg import (
+    aggregation,
     event_extraction,
     hrv_extraction,
+    outlier_correction,
     plotting,
     preprocessing,
     segmentation,
@@ -15,8 +17,10 @@ __all__ = [
     "EcgDatapoint",
     "EcgProcessingPipeline",
     "EcgProcessor",
+    "aggregation",
     "event_extraction",
     "hrv_extraction",
+    "outlier_correction",
     "plotting",
     "preprocessing",
     "segmentation",

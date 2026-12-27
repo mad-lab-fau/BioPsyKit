@@ -179,30 +179,98 @@ class PSGDataset:
 
         return data
 
-    def load_ground_truth(
-        self,
-        path: path_t,
-    ):
-        """Load ground truth data from a .xlsx file which can be exported from the Software Somnomedics.
+    def load_ground_truth(self, path: path_t) -> pd.DataFrame:
+        """Load ground truth data from an explicit .xlsx file exported from the Somnomedics software.
+
+        The workbook must contain the sheet ``Schlafprofil`` with the column headers in row 8 (``header=7``) and the
+        epoch numbers in the first column, which is used as index.
 
         .. note::
-            Other formats are not supported yet and raise a FileNotFoundError.
+            Other formats are not supported yet. To locate the workbook of a recording in the legacy project layout
+            (``<subject>/edf/<recording>.edf`` and ``<subject>/labels/PSG_analyse.xlsx``), use
+            :meth:`~biopsykit.io.psg.PSGDataset.legacy_ground_truth_path` or
+            :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth_legacy`.
 
+        Parameters
+        ----------
         path : :class:`pathlib.Path` or str
             path to the .xlsx file
-        return: pd.DataFrame
+
+        Returns
+        -------
+        :class:`~pandas.DataFrame`
             ground truth data as pandas DataFrame
 
+        Raises
+        ------
+        FileNotFoundError
+            If ``path`` does not exist. No other file is loaded in its place.
+        IsADirectoryError
+            If ``path`` is an existing directory.
+        ValueError
+            If ``path`` is an existing ``.edf`` file, which is a recording and not a ground truth workbook. Use
+            :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth_legacy` to load the workbook of that recording from
+            the legacy project layout.
+
         """
-        file_path = path.parents[1].joinpath("labels/PSG_analyse.xlsx")
+        file_path = Path(path)
+        if file_path.is_dir():
+            raise IsADirectoryError(f"Ground truth path is a directory, not a .xlsx file: {file_path}")
+        if not file_path.exists():
+            raise FileNotFoundError(f"Ground truth file not found: {file_path}")
+        if file_path.suffix.lower() == ".edf":
+            raise ValueError(
+                f"{file_path} is an EDF recording, not a ground truth workbook. To load the workbook of this recording "
+                "from the legacy project layout, use PSGDataset.load_ground_truth_legacy(path) or pass "
+                "PSGDataset.legacy_ground_truth_path(path) to load_ground_truth."
+            )
+        return pd.read_excel(file_path, sheet_name="Schlafprofil", header=7, index_col=0)
+
+    @staticmethod
+    def legacy_ground_truth_path(path: path_t) -> Path:
+        """Return the ground truth workbook of a recording in the legacy project layout.
+
+        Parameters
+        ----------
+        path : :class:`pathlib.Path` or str
+            path to a file in the ``edf`` folder of a subject (e.g., the .edf file)
+
+        Returns
+        -------
+        :class:`pathlib.Path`
+            path ``<subject>/labels/PSG_analyse.xlsx``, i.e., ``labels/PSG_analyse.xlsx`` next to the parent folder of
+            ``path``. The file is not required to exist.
+
+        """
+        return Path(path).parents[1].joinpath("labels/PSG_analyse.xlsx")
+
+    def load_ground_truth_legacy(self, path: path_t) -> pd.DataFrame:
+        """Load ground truth data from the legacy project layout (``<subject>/labels/PSG_analyse.xlsx``).
+
+        This reproduces the discovery that :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth` performed before it
+        accepted explicit file paths, including the warning and the empty result if the workbook does not exist.
+
+        Parameters
+        ----------
+        path : :class:`pathlib.Path` or str
+            path to a file in the ``edf`` folder of a subject (e.g., the .edf file)
+
+        Returns
+        -------
+        :class:`~pandas.DataFrame`
+            ground truth data, or an empty DataFrame (with a warning) if the workbook does not exist
+
+        Raises
+        ------
+        IsADirectoryError
+            If the derived workbook path is an existing directory.
+
+        """
         try:
-            sleep_phases = pd.read_excel(file_path, sheet_name="Schlafprofil", header=7, index_col=0)
+            return self.load_ground_truth(self.legacy_ground_truth_path(path))
         except FileNotFoundError:
             warnings.warn("No ground truth found")
             return pd.DataFrame()
-
-        return sleep_phases
-        # TODO: Read in excel or txt files with sleep labels
 
     @classmethod
     def load_data_folder(
