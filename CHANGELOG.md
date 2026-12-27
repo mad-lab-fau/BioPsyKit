@@ -703,6 +703,8 @@
   without sample labels. The default (`None`) skips the check (#111).
 
 ### Bugfixes
+- `biopsykit.signals.rsp`: `RspProcessor.rsp_compute_rate` returns NaN instead of raising an `IndexError` or
+  `ValueError` for signals without any detectable respiration cycle, e.g. constant signals (#103).
 - `biopsykit.signals.ecg`: The actions of the statistical RR outlier detectors return `self` again, so calls can be
   chained as for all other tpcp algorithms (#57).
 - `biopsykit.signals.ecg`: `HrvExtraction` no longer overwrites its parameter `hrv_types`, and `hrv_extraction_algo`
