@@ -9,11 +9,11 @@ from biopsykit.utils.array_handling import sanitize_input_dataframe_1d
 from biopsykit.utils.dtypes import (
     CPointDataFrame,
     HeartbeatSegmentationDataFrame,
-    IcgRawDataFrame,
+    IcgDerivativeDataFrame,
     is_b_point_dataframe,
     is_c_point_dataframe,
     is_heartbeat_segmentation_dataframe,
-    is_icg_raw_dataframe,
+    is_icg_derivative_dataframe,
 )
 from biopsykit.utils.exceptions import EventExtractionError
 
@@ -56,7 +56,7 @@ class BPointExtractionDrost2022(BaseBPointExtraction, CanHandleMissingEventsMixi
     def extract(
         self,
         *,
-        icg: IcgRawDataFrame,
+        icg: IcgDerivativeDataFrame,
         heartbeats: HeartbeatSegmentationDataFrame,
         c_points: CPointDataFrame,
         sampling_rate_hz: float,
@@ -71,7 +71,8 @@ class BPointExtractionDrost2022(BaseBPointExtraction, CanHandleMissingEventsMixi
         Parameters
         ----------
         icg : :class:`~pandas.DataFrame`
-            ICG derivative signal
+            ICG derivative signal (column ``icg_der``, :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`).
+            The raw impedance (column ``icg``) raises a ``ValidationError``.
         heartbeats : :class:`~pandas.DataFrame`
             Segmented heartbeats. Each row contains start, end, and R-peak location (in samples
             from beginning of signal) of that heartbeat, index functions as id of heartbeat
@@ -93,9 +94,10 @@ class BPointExtractionDrost2022(BaseBPointExtraction, CanHandleMissingEventsMixi
 
         """
         self._check_valid_missing_handling()
-        is_icg_raw_dataframe(icg)
+        is_icg_derivative_dataframe(icg)
         is_heartbeat_segmentation_dataframe(heartbeats)
         is_c_point_dataframe(c_points)
+        c_points = self._align_c_points(heartbeats, c_points)
         icg = sanitize_input_dataframe_1d(icg, column="icg_der")
         icg = icg.squeeze()
 

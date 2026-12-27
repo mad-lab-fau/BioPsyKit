@@ -1,6 +1,9 @@
 """Internal helpers for dataset validation."""
 
+import math
+import numbers
 from collections.abc import Iterable, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -392,11 +395,17 @@ def _assert_value_range(
     value_range: Sequence[int | float],
     raise_exception: bool | None = True,
 ) -> bool | None:
-    """Check if all values are within the specified range.
+    """Check if all observed values are within the specified range.
+
+    Only observed (non-missing) values are validated. Missing values (``NaN``, ``None``, ``pd.NA``) are ignored and
+    left untouched, so that missing data propagates to the results: a table, a subscale, or a participant without any
+    observed value is valid. Observed values must be finite (infinite values are rejected) and within ``value_range``
+    (inclusive, i.e., ``0`` is valid for a range of ``[0, 3]``). Shape validation (e.g., number of columns) is done by
+    separate functions such as :func:`_assert_num_columns`.
 
     Parameters
     ----------
-    data : :class:`~pandas.DataFrame`
+    data : :class:`~pandas.DataFrame` or :class:`~pandas.Series`
         data to check values
     value_range : tuple of numbers
         value range in the format [min_val, max_val]
@@ -405,17 +414,36 @@ def _assert_value_range(
 
     Returns
     -------
-    ``True`` if all values in ``data`` are within ``value_range``, ``False`` otherwise
+    ``True`` if all observed values in ``data`` are within ``value_range``, ``False`` otherwise
     (if ``raise_exception`` is ``False``)
 
     Raises
     ------
     :exc:`~biopsykit.exceptions.ValueRangeError`
-        if ``raise_exception`` is ``True`` and any value of ``data`` is not within ``value_range``
+        if ``raise_exception`` is ``True`` and any observed value of ``data`` is infinite, not a real number
+        (e.g., strings or complex numbers), or not within ``value_range``
 
     """
-    max_val = np.nanmax(data)
-    min_val = np.nanmin(data)
+    try:
+        extrema = _observed_numeric_values(data)
+    except ValueRangeError:
+        if raise_exception:
+            raise
+        return False
+    if not extrema:
+        # only missing values (or no values at all): nothing to validate, missing data propagates
+        return True
+
+    if not all(v.is_finite() if isinstance(v, Decimal) else math.isfinite(v) for v in extrema):
+        if raise_exception:
+            raise ValueRangeError(
+                "Some of the values are not finite (+/-inf). "
+                "Missing values must be encoded as NaN, not as infinite values."
+            )
+        return False
+
+    min_val = min(extrema)
+    max_val = max(extrema)
     if not (min_val >= value_range[0] and max_val <= value_range[1]):
         if raise_exception:
             raise ValueRangeError(
@@ -427,6 +455,40 @@ def _assert_value_range(
             )
         return False
     return True
+
+
+def _observed_numeric_values(data: pd.DataFrame | pd.Series) -> list[float | Decimal]:
+    """Return the minimum and maximum of all non-missing values of ``data`` (empty list if nothing is observed).
+
+    Missing values (``NaN``, ``None``, ``pd.NA``, ``pd.NaT``) are ignored. Infinite values are kept so that they can be
+    rejected by the caller. Only real numbers are accepted: strings (even numeric ones such as ``"1"``), complex numbers
+    (whose imaginary part would otherwise be dropped) and other objects are never converted. :class:`decimal.Decimal`
+    values are kept exactly (not converted to float) so that comparisons with the bounds are exact. ``data`` itself is
+    never modified.
+
+    Raises
+    ------
+    :exc:`~biopsykit.utils.exceptions.ValueRangeError`
+        if ``data`` contains observed values that are not real numbers
+
+    """
+    extrema: list[float | Decimal] = []
+    for _, column in pd.DataFrame(data).items():
+        if pd.api.types.is_complex_dtype(column.dtype):
+            raise ValueRangeError("The values must be real numbers to be checked against a value range, got complex.")
+        if pd.api.types.is_numeric_dtype(column.dtype):
+            values = column.to_numpy(dtype=float, na_value=np.nan)
+            values = values[~np.isnan(values)]
+            if values.size:
+                extrema.extend([values.min(), values.max()])
+            continue
+        observed = column[~pd.isna(column)].tolist()
+        if not all(isinstance(v, (numbers.Real, np.bool_, Decimal)) for v in observed):
+            raise ValueRangeError("The values must be numeric to be checked against a value range.")
+        if observed:
+            observed = [v if isinstance(v, Decimal) else float(v) for v in observed]
+            extrema.extend([min(observed), max(observed)])
+    return extrema
 
 
 def _assert_num_columns(

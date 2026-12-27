@@ -3,6 +3,7 @@
 import datetime
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import matplotlib.patches as mpatch
@@ -19,11 +20,76 @@ from biopsykit.signals.ecg.plotting import hr_plot
 from biopsykit.utils._types_internal import str_t
 from biopsykit.utils.exceptions import FeatureComputationError
 
-__all__ = ["CFT", "CftFeatureExtraction"]
+__all__ = ["CFT", "CftFeatureExtraction", "heart_rate_to_heartbeats"]
+
+
+@dataclass(frozen=True)
+class _Interval:
+    """Beats of an interval: certain members and beats with a missing time that may belong to it."""
+
+    members: pd.DataFrame
+    unknown: np.ndarray
+    leading_unknown: bool
+    trailing_unknown: bool
+    start_idx: int | None
+
+
+@dataclass(frozen=True)
+class _CftRecording:
+    baseline_hr: float
+    cft_start_idx: float
+    exposure: _Interval | None
+    poly: _Interval | None
+
+
+def _membership(times: pd.Series, start: pd.Timestamp | pd.Timedelta, end: pd.Timestamp | pd.Timedelta | None):
+    """Classify heartbeats for the half-open interval ``[start, end)`` (``end=None``: open end).
+
+    Returns ``1`` (member), ``0`` (not a member) and ``-1`` (unknown) per heartbeat. Heartbeats with an observed time
+    are classified by their time. A heartbeat with a missing time lies strictly between the nearest observed times
+    before and after it (chronological order): it is a member if both neighbours bound it inside the interval, not a
+    member if the neighbours bound it outside, and unknown otherwise. No time is invented for it.
+    """
+    code = ((times >= start) & ((times < end) if end is not None else True)).to_numpy().astype(int)
+    missing = times.isna().to_numpy()
+    if not missing.any():
+        return code
+    before, after = times.ffill(), times.bfill()  # observed neighbours, NaT if there is none
+    inside = (before >= start).to_numpy()
+    outside = (after <= start).to_numpy()
+    if end is not None:
+        inside &= (after <= end).to_numpy()
+        outside |= (before >= end).to_numpy()
+    code[missing] = np.where(inside, 1, np.where(outside, 0, -1))[missing]
+    return code
 
 
 class CftFeatureExtraction(Algorithm):
     """Extract Cold Face Test features from heartbeat-level heart-rate data.
+
+    Input is heartbeat-level data of one or more recordings with the columns ``r_peak_time`` (datetimes or
+    timedeltas) and ``heart_rate_bpm``. Use :func:`~biopsykit.protocols.cft.heart_rate_to_heartbeats` to convert a
+    time-indexed heart rate series. The :class:`~biopsykit.protocols.CFT` protocol methods compute the same features
+    for one recording with the same input format and interval convention.
+
+    **Missing data.** Heartbeats are never dropped silently and no time is invented. A heartbeat with a missing
+    ``r_peak_time`` lies between the nearest observed times before and after it (rows are chronological), which bounds
+    the intervals it can belong to:
+
+    * Baseline membership unknown: ``baseline_hr`` and all features that use it (onset, ``peak_brady_bpm``,
+      ``peak_brady_percent``, ``peak_brady_slope``, mean bradycardia values relative to baseline) are NaN; features
+      that do not use it (e.g., ``mean_hr_bpm``, peak time and latency, polynomial fit) are computed.
+    * Exposure membership unknown before the first certain exposure beat: all exposure features and ``cft_start_idx``
+      are NaN. Unknown beats after the last certain exposure beat: mean, peak, and polynomial fit are NaN, the onset
+      is computed from the certain beats (NaN if there is none).
+    * A beat without time inside the exposure counts with its heart rate. Its own time features (onset time and
+      latency, peak time and latency, slopes) are NaN and so is the polynomial fit.
+    * A missing time of the first heartbeat (the time origin) makes all relative bounds unknown: every feature of
+      that group is NaN, other groups are unaffected.
+
+    Missing *heart rates* are not handled specially (pre-existing behavior): the baseline and exposure means ignore
+    NaN values (a baseline of ``[100, NaN]`` is 100), the minimum ignores them, and the polynomial fit uses only the
+    finite values. Infinite or non-increasing observed times are not validated by this algorithm.
 
     All phase offsets are relative to the first ``r_peak_time`` in each group. The baseline is
     ``[start_baseline_sec, start_baseline_sec + duration_baseline_sec)``. Exposure starts immediately after
@@ -73,6 +139,26 @@ class CftFeatureExtraction(Algorithm):
     error_handling: Parameter[str]
 
     CFT_PARAMETERS: ClassVar[tuple[str, ...]] = ("cft_onset", "peak_bradycardia", "mean_bradycardia", "poly_fit")
+    FEATURE_COLUMNS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "cft_onset": (
+            "onset_time",
+            "onset_latency",
+            "onset_idx",
+            "onset_hr",
+            "onset_hr_percent",
+            "onset_slope",
+        ),
+        "peak_bradycardia": (
+            "peak_brady_time",
+            "peak_brady_latency",
+            "peak_brady_idx",
+            "peak_brady_bpm",
+            "peak_brady_percent",
+            "peak_brady_slope",
+        ),
+        "mean_bradycardia": ("mean_hr_bpm", "mean_brady_bpm", "mean_brady_percent"),
+        "poly_fit": ("poly_fit_a0", "poly_fit_a1", "poly_fit_a2"),
+    }
 
     cft_parameter: Parameter[Sequence[str]]
 
@@ -107,7 +193,10 @@ class CftFeatureExtraction(Algorithm):
         for key, df in data.groupby(group_level):
             out_dict[key] = self._compute_cft_parameter(df)
 
-        out = pd.concat(out_dict, names=group_level)
+        with warnings.catch_warnings():
+            # groups whose features are all NaN (unknown time origin) must not change the dtypes of the other groups
+            warnings.filterwarnings("ignore", message="The behavior of DataFrame concatenation", category=FutureWarning)
+            out = pd.concat(out_dict, names=group_level)
         out = out.droplevel(-1)
 
         self.output_ = out
@@ -126,33 +215,74 @@ class CftFeatureExtraction(Algorithm):
             raise ValueError(f"cft_parameter must be a sequence of feature names from {self.CFT_PARAMETERS}.")
 
     def _compute_cft_parameter(self, data: pd.DataFrame) -> pd.DataFrame:
-        out_dict = {}
-        hr_baseline = self._baseline_hr(data)
-        data_cft = self._extract_cft_interval(data)
-        if data_cft.empty:
-            raise FeatureComputationError("No heartbeats found in the configured CFT interval.")
-
-        out_dict["baseline_hr"] = hr_baseline
-        out_dict["cft_start_idx"] = data.index.get_loc(data_cft.index[0])
-
+        recording = self._prepare_recording(data)
+        out_dict = {"baseline_hr": recording.baseline_hr, "cft_start_idx": recording.cft_start_idx}
         for parameter in self.cft_parameter:
-            feature_data = data_cft
-            if parameter == "poly_fit" and self.duration_recovery_sec > 0:
-                feature_data = self._extract_cft_interval(data, include_recovery=True)
-            out_dict.update(getattr(self, f"_{parameter}")(data=feature_data, hr_baseline=hr_baseline))
+            out_dict.update(self._parameter_features(parameter, recording))
         return pd.DataFrame([out_dict])
 
-    def _extract_cft_interval(self, data: pd.DataFrame, *, include_recovery: bool = False) -> pd.DataFrame:
-        cft_start = data["r_peak_time"].iloc[0] + pd.Timedelta(
-            seconds=self.start_baseline_sec + self.duration_baseline_sec
-        )
+    def _prepare_recording(self, data: pd.DataFrame, hr_baseline: float | None = None) -> "_CftRecording":
+        """Select baseline and exposure of one recording, taking heartbeats with a missing time into account."""
+        if pd.isna(data["r_peak_time"].iloc[0]):
+            # The time origin is unknown, so all relative interval bounds are unknown.
+            return _CftRecording(
+                baseline_hr=np.nan if hr_baseline is None else hr_baseline,
+                cft_start_idx=np.nan,
+                exposure=None,
+                poly=None,
+            )
+        if hr_baseline is None:
+            hr_baseline = self._baseline_hr(data)
+        exposure = self._select_interval(data)
+        if exposure.members.empty and not exposure.unknown.size:
+            raise FeatureComputationError("No heartbeats found in the configured CFT interval.")
+        poly = self._select_interval(data, include_recovery=True) if self.duration_recovery_sec > 0 else exposure
+        cft_start_idx = np.nan if exposure.leading_unknown or exposure.members.empty else exposure.start_idx
+        return _CftRecording(baseline_hr=hr_baseline, cft_start_idx=cft_start_idx, exposure=exposure, poly=poly)
+
+    def _parameter_features(self, parameter: str, recording: "_CftRecording") -> dict[str, Any]:
+        """Compute one feature group; features that depend on an unknown heartbeat time are NaN."""
+        selection = recording.poly if parameter == "poly_fit" else recording.exposure
+        if selection is None or selection.members.empty or selection.leading_unknown:
+            return dict.fromkeys(self.FEATURE_COLUMNS[parameter], np.nan)
+        if selection.trailing_unknown and parameter != "cft_onset":
+            # an exposure beat with unknown time may follow: mean, extremum, and fit could change
+            return dict.fromkeys(self.FEATURE_COLUMNS[parameter], np.nan)
+        if parameter == "poly_fit" and selection.members["time_relative"].isna().any():
+            return dict.fromkeys(self.FEATURE_COLUMNS[parameter], np.nan)
+        return getattr(self, f"_{parameter}")(data=selection.members, hr_baseline=recording.baseline_hr)
+
+    def _select_interval(self, data: pd.DataFrame, *, include_recovery: bool = False) -> "_Interval":
+        times = data["r_peak_time"]
+        cft_start = times.iloc[0] + pd.Timedelta(seconds=self.start_baseline_sec + self.duration_baseline_sec)
         duration = self.duration_cft_sec + (self.duration_recovery_sec if include_recovery else 0)
-        cft_end = cft_start + pd.Timedelta(seconds=duration)
-        interval = data.loc[(data["r_peak_time"] >= cft_start) & (data["r_peak_time"] < cft_end)]
-        return interval.assign(time_relative=interval["r_peak_time"] - cft_start)
+        code = _membership(times, cft_start, cft_start + pd.Timedelta(seconds=duration))
+        members = data.loc[code == 1]
+        members = members.assign(time_relative=members["r_peak_time"] - cft_start)
+        unknown = np.flatnonzero(code == -1)
+        members_pos = np.flatnonzero(code == 1)
+        first = members_pos[0] if members_pos.size else None
+        last = members_pos[-1] if members_pos.size else None
+        # Without a certain member, every unknown beat counts as leading. Unknown beats between certain members
+        # cannot occur for chronological data but are treated like leading ones.
+        leading = bool(unknown.size) and (first is None or unknown[0] < last)
+        trailing = bool(unknown.size) and first is not None and unknown[-1] > last and not leading
+        return _Interval(
+            members=members,
+            unknown=unknown,
+            leading_unknown=leading,
+            trailing_unknown=trailing,
+            start_idx=first,
+        )
+
+    def _extract_cft_interval(self, data: pd.DataFrame, *, include_recovery: bool = False) -> pd.DataFrame:
+        return self._select_interval(data, include_recovery=include_recovery).members
 
     def _baseline_hr(self, data: pd.DataFrame) -> float:
-        bl_start = data["r_peak_time"].iloc[0] + pd.Timedelta(seconds=self.start_baseline_sec)
+        times = data["r_peak_time"]
+        if pd.isna(times.iloc[0]):
+            return np.nan
+        bl_start = times.iloc[0] + pd.Timedelta(seconds=self.start_baseline_sec)
         bl_end = bl_start + pd.Timedelta(seconds=self.duration_baseline_sec)
         if self.duration_baseline_sec == 0:
             warning_msg = (
@@ -162,13 +292,21 @@ class CftFeatureExtraction(Algorithm):
                 warnings.warn(warning_msg)
             elif self.error_handling == "raise":
                 raise FeatureComputationError(warning_msg)
-            baseline = data.loc[data["r_peak_time"] >= bl_start, "heart_rate_bpm"].iloc[:1]
-        elif bl_end > data["r_peak_time"].iloc[-1]:
+            code = _membership(times, bl_start, None)
+            first = np.flatnonzero(code != 0)[:1]
+            if first.size and code[first[0]] == -1:
+                return np.nan
+            baseline = data["heart_rate_bpm"].iloc[first]
+        elif pd.notna(times.iloc[-1]) and bl_end > times.iloc[-1]:
             raise FeatureComputationError(
                 "Error computing Baseline heart rate! The provided data is shorter than the expected Baseline interval."
             )
         else:
-            baseline = data.loc[(data["r_peak_time"] >= bl_start) & (data["r_peak_time"] < bl_end), "heart_rate_bpm"]
+            code = _membership(times, bl_start, bl_end)
+            if (code == -1).any():
+                # a heartbeat with unknown time may or may not belong to the baseline
+                return np.nan
+            baseline = data.loc[code == 1, "heart_rate_bpm"]
 
         if baseline.empty:
             raise FeatureComputationError("No heartbeats found in the configured Baseline interval.")
@@ -337,8 +475,161 @@ class CftFeatureExtraction(Algorithm):
         return {f"poly_fit_a{i}": p for i, p in enumerate(reversed(poly))}
 
 
+def heart_rate_to_heartbeats(data: pd.DataFrame) -> pd.DataFrame:
+    """Convert a time-indexed heart rate series to heartbeat-level data.
+
+    :class:`~biopsykit.protocols.CftFeatureExtraction` and the :class:`~biopsykit.protocols.CFT` protocol methods use
+    heartbeat-level data with the columns ``r_peak_time`` and ``heart_rate_bpm`` (one row per heartbeat in
+    chronological order). Heart rate series with the heart rate in ``heart_rate_bpm`` and the time of each heartbeat in
+    the index (e.g., the heart rate dataframes of :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) are converted
+    by moving the index to the column ``r_peak_time``:
+
+    * a :class:`~pandas.DatetimeIndex` is used unchanged (time zones are kept),
+    * a :class:`~pandas.TimedeltaIndex` is used unchanged,
+    * a numeric index is interpreted as *seconds* and converted to :class:`~pandas.Timedelta` (``0`` s is
+      ``Timedelta(0)``, the numeric origin is the first heartbeat, like for datetimes).
+
+    Data that already contain the column ``r_peak_time`` are validated and returned (with other columns unchanged).
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        either heartbeat-level data with the columns ``r_peak_time`` and ``heart_rate_bpm``, or a heart rate series
+        with a datetime, timedelta, or numeric (seconds) index and the column ``heart_rate_bpm``. A dataframe with a
+        single column and another column name is accepted as heart rate series.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        heartbeat-level data of one recording with the columns ``r_peak_time`` and ``heart_rate_bpm`` and the
+        index ``heartbeat_id`` (``0, 1, 2, ...``). Use :func:`pandas.concat` with ``keys`` to combine recordings
+        and pass the key level as ``group_level`` to :class:`~biopsykit.protocols.CftFeatureExtraction`.
+
+    Raises
+    ------
+    ValueError
+        if the input has no usable heart rate or time information, if times are infinite, or if the observed times
+        are not strictly increasing. Missing times (``NaT``, ``NaN``) are kept: the CFT features that depend on them are
+        ``NaN``, see :class:`~biopsykit.protocols.CftFeatureExtraction`.
+
+    Examples
+    --------
+    >>> hr = pd.DataFrame(
+    ...     {"heart_rate_bpm": [60.0, 62.0]}, index=pd.to_datetime(["2026-01-01 12:00:00", "2026-01-01 12:00:01"])
+    ... )
+    >>> heart_rate_to_heartbeats(hr)  # doctest: +SKIP
+                  r_peak_time  heart_rate_bpm
+    heartbeat_id
+    0     2026-01-01 12:00:00            60.0
+    1     2026-01-01 12:00:01            62.0
+
+    """
+    return _prepare_heartbeats(data)[0]
+
+
+def _prepare_heartbeats(data: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+    """Validate input and return heartbeat-level data (positional ``RangeIndex``) and the kind of its times."""
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("CFT data must be a dataframe with heartbeat-level data or a time-indexed heart rate series.")
+    if data.empty:
+        raise FeatureComputationError("No heartbeat data were provided.")
+
+    if "r_peak_time" in data.columns:
+        if "heart_rate_bpm" not in data.columns:
+            raise ValueError("Heartbeat-level data need the columns 'r_peak_time' and 'heart_rate_bpm'.")
+        heartbeats = data.reset_index(drop=True)
+        times = heartbeats["r_peak_time"]
+        if not (pd.api.types.is_datetime64_any_dtype(times) or pd.api.types.is_timedelta64_dtype(times)):
+            raise ValueError(
+                "'r_peak_time' must contain datetimes or timedeltas. Convert numeric seconds with "
+                "`heart_rate_to_heartbeats` (index in seconds) or `pandas.to_timedelta`."
+            )
+        time_kind = "datetime" if pd.api.types.is_datetime64_any_dtype(times) else "timedelta"
+    else:
+        heartbeats, time_kind = _time_indexed_to_heartbeats(data)
+
+    # Missing times are kept: affected features are NaN (see `CftFeatureExtraction`). The observed times must increase.
+    observed = heartbeats["r_peak_time"].dropna()
+    if not observed.is_monotonic_increasing or observed.duplicated().any():
+        raise ValueError("Heartbeat times must be strictly increasing (chronological, without duplicates).")
+    heartbeats.index.name = "heartbeat_id"
+    return heartbeats, time_kind
+
+
+def _positions(mask: pd.Series, limit: int = 5) -> list[int]:
+    positions = np.flatnonzero(mask.to_numpy())
+    return positions[:limit].tolist()
+
+
+def _time_indexed_to_heartbeats(data: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+    index = data.index
+    if isinstance(index, pd.MultiIndex):
+        raise ValueError(  # noqa: TRY004
+            "A heart rate series for the CFT must have a single time index (one recording)."
+        )
+    if "heart_rate_bpm" in data.columns:
+        hr = data["heart_rate_bpm"]
+    elif data.shape[1] == 1:
+        hr = data.iloc[:, 0]
+    else:
+        raise ValueError("Heart rate data need the column 'heart_rate_bpm' (or 'r_peak_time' and 'heart_rate_bpm').")
+
+    if isinstance(index, pd.DatetimeIndex):
+        times, time_kind = pd.Series(index), "datetime"
+    elif isinstance(index, pd.TimedeltaIndex):
+        times, time_kind = pd.Series(index), "timedelta"
+    elif pd.api.types.is_numeric_dtype(index) and not pd.api.types.is_bool_dtype(index):
+        seconds = np.asarray(index, dtype=float)
+        if np.isinf(seconds).any():
+            invalid = _positions(pd.Series(np.isinf(seconds)))
+            raise ValueError(f"Heartbeat times must not be infinite (infinite at positions {invalid}).")
+        times, time_kind = pd.Series(pd.to_timedelta(seconds, unit="s")), "seconds"
+    else:
+        raise ValueError(
+            "The index of a heart rate series must be a DatetimeIndex, TimedeltaIndex, or numeric (seconds), "
+            f"not {index.dtype}."
+        )
+    heartbeats = pd.DataFrame({"r_peak_time": times, "heart_rate_bpm": hr.to_numpy()})
+    return heartbeats, time_kind
+
+
+def _time_to_input_domain(value: Any, time_kind: str) -> Any:
+    """Express a heartbeat time in the time domain of the input (seconds are returned as float)."""
+    if time_kind == "seconds" and not pd.isna(value):
+        return value.total_seconds()
+    return value
+
+
 class CFT(BaseProtocol):
-    """Class representing the Cold Face Test (CFT) and data collected while conducting the CFT."""
+    """Class representing the Cold Face Test (CFT) and data collected while conducting the CFT.
+
+    The CFT methods compute the same features as :class:`~biopsykit.protocols.CftFeatureExtraction` (they use the same
+    code) and use the same input format and interval convention:
+
+    * **Input**: *one* recording as heartbeat-level data (columns ``r_peak_time`` and ``heart_rate_bpm``, one row per
+      heartbeat, chronological order) or as a time-indexed heart rate series (column ``heart_rate_bpm`` and a
+      :class:`~pandas.DatetimeIndex`, :class:`~pandas.TimedeltaIndex`, or a numeric index in seconds). A heart rate
+      series is converted by :func:`~biopsykit.protocols.cft.heart_rate_to_heartbeats`. The observed times must be
+      strictly increasing and finite, otherwise a ``ValueError`` is raised. Missing times are allowed, see below.
+    * **Time origin**: the first heartbeat. The Baseline is ``[0, cft_start)`` and the CFT Interval is
+      ``[cft_start, cft_start + cft_duration)`` in seconds from the origin. Both include their start and exclude their
+      end (half-open ``[start, end)``), so a heartbeat exactly at ``cft_start`` belongs to the CFT Interval and a
+      heartbeat exactly at the end of the CFT Interval is excluded. This is the convention of
+      :class:`~biopsykit.protocols.CftFeatureExtraction` and of the subphase splitting in
+      :mod:`biopsykit.utils.data_processing`.
+    * **Selection**: by absolute time, i.e., recordings crossing midnight or spanning several days select
+      the correct heartbeats.
+    * **Missing times** (``NaT``/``NaN``) are never replaced by an invented time and never dropped. A heartbeat
+      without time lies between its observed neighbours (chronological order), which bounds the intervals it can
+      belong to. Features that depend on a heartbeat whose membership is therefore unknown are ``NaN``, all others
+      are unchanged; see :class:`~biopsykit.protocols.CftFeatureExtraction`. ``extract_cft_interval`` and
+      ``cft_plot`` cannot return or draw such heartbeats and raise a ``ValueError`` that names their positions.
+    * **Time features** (latencies and the time zero of the polynomial) are relative to ``cft_start``, not to the first
+      heartbeat of the CFT Interval.
+
+    Use :class:`~biopsykit.protocols.CftFeatureExtraction` to process many recordings at once (grouped by
+    ``group_level``).
+    """
 
     def __init__(
         self,
@@ -442,11 +733,15 @@ class CFT(BaseProtocol):
         * Mean Bradycardia (see :meth:`~biopsykit.protocols.CFT.mean_bradycardia` for further information)
         * Polynomial Fit on CFT Reaction (see :meth:`~biopsykit.protocols.CFT.poly_fit` for further information)
 
+        The features are computed by the same code as :class:`~biopsykit.protocols.CftFeatureExtraction` and are
+        identical to its output for the same recording and phase durations (``onset`` and ``peak_brady`` are named
+        ``onset_time`` and ``peak_brady_time`` there).
 
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
         index : str, optional
             index value of resulting dataframe. Not needed if dictionary should be returned.
         return_dict : bool, optional
@@ -462,23 +757,9 @@ class CFT(BaseProtocol):
         if isinstance(index, str):
             index = [index]
 
-        dict_cft = {}
-        cft_parameter = ["onset", "peak_bradycardia", "mean_bradycardia", "poly_fit"]
-
-        df_cft = self.extract_cft_interval(data)
-
-        hr_baseline = self.baseline_hr(data)
-        dict_cft["baseline_hr"] = hr_baseline
-        dict_cft["cft_start_idx"] = data.index.get_loc(df_cft.index[0])
-        for parameter in cft_parameter:
-            dict_cft.update(
-                getattr(self, parameter)(
-                    data=df_cft,
-                    is_cft_interval=True,
-                    compute_baseline=False,
-                    hr_baseline=hr_baseline,
-                )
-            )
+        heartbeats, time_kind = _prepare_heartbeats(data)
+        features = self._extractor()._compute_cft_parameter(heartbeats).iloc[0].to_dict()
+        dict_cft = self._to_protocol_keys(features, time_kind)
 
         if return_dict:
             return dict_cft
@@ -487,7 +768,9 @@ class CFT(BaseProtocol):
     def baseline_hr(self, data: pd.DataFrame) -> float:
         """Compute mean heart rate during Baseline Interval.
 
-        The Baseline Interval is data in the interval [``0``, ``cft_start``].
+        The Baseline Interval is the half-open interval ``[0, cft_start)`` in seconds from the first heartbeat of
+        ``data``: a heartbeat exactly at ``cft_start`` belongs to the CFT Interval and not to the Baseline.
+        The Baseline heart rate is the arithmetic mean of the ``heart_rate_bpm`` values of the Baseline heartbeats.
 
         .. warning::
             If ``cft_start`` is 0, it is assumed that no Baseline is present and the first heart rate value
@@ -497,7 +780,8 @@ class CFT(BaseProtocol):
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
 
 
         Returns
@@ -512,56 +796,44 @@ class CFT(BaseProtocol):
             if data is shorter than the expected duration of the Baseline interval
 
         """
-        # start of baseline = start of recording
-        bl_start = data.index[0]
-        if self.cft_start == 0:
-            warnings.warn(
-                "cft_start is 0, no baseline can be extracted! "
-                "Using the first heart rate value in the dataframe as baseline."
-            )
-        # end of baseline = start of CFT
-        if isinstance(data.index, pd.DatetimeIndex):
-            bl_end = bl_start + pd.Timedelta(seconds=self.cft_start)
-            if bl_end > data.index[-1]:
-                raise FeatureComputationError(
-                    "Error computing Baseline heart rate! "
-                    "The provided data is shorter than the expected Baseline interval."
-                )
-            # heart rate during Baseline
-            hr_baseline = data.between_time(bl_start.time(), bl_end.time())
-        else:
-            bl_end = bl_start + self.cft_start
-            if bl_end > data.index[-1]:
-                raise FeatureComputationError(
-                    "Error computing Baseline heart rate! The provided data is shorter than the Baseline interval."
-                )
-            hr_baseline = data.loc[bl_start:bl_end]
-        return float(hr_baseline.mean().iloc[0])
+        heartbeats, _ = _prepare_heartbeats(data)
+        return self._extractor()._baseline_hr(heartbeats)
 
     def extract_cft_interval(self, data: pd.DataFrame) -> pd.DataFrame:
         """Extract interval during which CFT was applied.
 
         This function extracts only the part of the data during the "actual" Cold Face Test, i.e.,
-        the time during which the cold face stimulus was applied.
+        the time during which the cold face stimulus was applied. The CFT Interval is the half-open interval
+        ``[cft_start, cft_start + cft_duration)`` in seconds from the first heartbeat of ``data``. It is selected by
+        absolute time, so recordings that cross midnight or span several days select exactly this interval.
 
 
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
 
 
         Returns
         -------
         :class:`~pandas.DataFrame`
-            data during application of cold face stimulus
+            rows of ``data`` (same format and index as the input) during application of cold face stimulus
 
         """
-        if isinstance(data.index, pd.DatetimeIndex):
-            cft_start = data.index[0] + pd.Timedelta(seconds=self.cft_start)
-            cft_end = data.index[0] + pd.Timedelta(seconds=self.cft_start + self.cft_duration)
-            return data.between_time(cft_start.time(), cft_end.time())
-        return data.loc[self.cft_start : self.cft_start + self.cft_duration]
+        heartbeats, _ = _prepare_heartbeats(data)
+        times = heartbeats["r_peak_time"]
+        if pd.isna(times.iloc[0]):
+            raise ValueError(
+                "The CFT Interval is unknown because the time of the first heartbeat (position 0) is missing."
+            )
+        interval = self._extractor()._select_interval(heartbeats)
+        if interval.unknown.size:
+            raise ValueError(
+                "Cannot determine whether the heartbeats at positions "
+                f"{interval.unknown.tolist()} (missing time) belong to the CFT Interval."
+            )
+        return data.iloc[interval.members.index.to_numpy()]
 
     def onset(
         self,
@@ -577,25 +849,30 @@ class CFT(BaseProtocol):
 
         This function computes the following CFT onset parameter:
 
-        * ``onset``: location of CFT onset. This value is the same datatype as the index of ``data``
-          (i.e., either a absolute datetime timestamp or a relative timestamp in time since recording).
+        * ``onset``: time of CFT onset (``onset_time`` in :class:`~biopsykit.protocols.CftFeatureExtraction`).
+          This value is in the time domain of ``data``: a timestamp for datetime data, a
+          :class:`~pandas.Timedelta` for ``r_peak_time`` timedeltas, and seconds for a numeric index.
         * ``onset_latency``: CFT onset latency, i.e., the duration between beginning of the CFT Interval and
           CFT onset in seconds.
-        * ``onset_idx``: location of CFT onset as array index
+        * ``onset_idx``: location of CFT onset as array index within the CFT Interval
         * ``onset_hr``: heart rate at CFT onset in bpm
-        * ``onset_hr_brady_percent``: bradycardia at CFT onset, i.e., relative change of CFT onset heart rate compared
+        * ``onset_hr_percent``: bradycardia at CFT onset, i.e., relative change of CFT onset heart rate compared
           to Baseline heart rate in percent.
         * ``onset_slope``: Slope between Baseline heart rate and CFT onset heart rate, computed as:
           `onset_slope = (onset_hr - baseline_hr) / onset_latency`
+
+        If there are no three consecutive heartbeats below the Baseline, all onset parameter are NaN.
 
 
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
         is_cft_interval : bool, optional
             ``True`` if the heart rate data passed via ``data`` contains only the CFT Interval,
-            ``False`` if it contains the data during the whole CFT procedure. Default: ``False``
+            ``False`` if it contains the data during the whole CFT procedure. For data that contains only the CFT
+            Interval, latencies are relative to its first heartbeat. Default: ``False``
         compute_baseline : bool, optional
             ``True`` if Baseline Interval is included in data passed via ``data`` and Baseline heart rate
             should be computed or ``False`` if Baseline heart rate is passed separately via ``hr_baseline``.
@@ -611,30 +888,9 @@ class CFT(BaseProtocol):
             dictionary with CFT onset parameter
 
         """
-        df_hr_cft, hr_baseline = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
-
-        # bradycardia mask (True where heart rate is below baseline, False otherwise)
-        hr_brady = df_hr_cft < hr_baseline
-        # bradycardia borders (1 where we have a change between lower and higher heart rate)
-        brady_border = np.abs(np.ediff1d(hr_brady.astype(int), to_begin=0))
-        # filter out the phases where we have at least 3 heart rate values lower than baseline
-        brady_phases = hr_brady.groupby([np.cumsum(brady_border)]).filter(lambda df: df.sum() >= 3)
-        # CFT onset is the third beat
-        onset = brady_phases.index[2]
-        # TODO check index handling again...
-        onset_latency = (onset - df_hr_cft.index[0]).total_seconds()
-        onset_idx = df_hr_cft.index.get_loc(onset)
-
-        # heart rate at onset point
-        hr_onset = np.squeeze(df_hr_cft.loc[onset])
-        return {
-            "onset": onset,
-            "onset_latency": onset_latency,
-            "onset_idx": onset_idx,
-            "onset_hr": hr_onset,
-            "onset_hr_percent": (1 - hr_onset / hr_baseline) * 100,
-            "onset_slope": (hr_onset - hr_baseline) / onset_latency,
-        }
+        recording, time_kind = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
+        features = self._extractor()._parameter_features("cft_onset", recording)
+        return self._to_protocol_keys(features, time_kind)
 
     def peak_bradycardia(
         self,
@@ -650,25 +906,28 @@ class CFT(BaseProtocol):
 
         This function computes the following CFT peak bradycardia parameter:
 
-        * ``peak_brady``: location of CFT peak bradycardia. This value is the same datatype as the index of ``data``
-          (i.e., either a absolute datetime timestamp or a relative timestamp in time since recording).
+        * ``peak_brady``: time of CFT peak bradycardia (``peak_brady_time`` in
+          :class:`~biopsykit.protocols.CftFeatureExtraction`). This value is in the time domain of ``data``
+          (see :meth:`~biopsykit.protocols.CFT.onset`).
         * ``peak_brady_latency``: CFT peak bradycardia latency, i.e., the duration between beginning of the
           CFT Interval and CFT peak bradycardia in seconds.
-        * ``peak_brady_idx``: location of CFT peak bradycardia as array index
+        * ``peak_brady_idx``: location of CFT peak bradycardia as array index within the CFT Interval
         * ``peak_brady_bpm``: CFT peak bradycardia in bpm
         * ``peak_brady_percent``: Relative change of CFT peak bradycardia heart rate compared to Baseline
           heart rate in percent.
         * ``peak_brady_slope``: Slope between Baseline heart rate and CFT peak bradycardia heart rate, computed as:
-          ``peak_brady_slope = (peak_brady_bpm - baseline_hr) / peak_brady_latency``
+          ``peak_brady_slope = (peak_brady_bpm - baseline_hr) / peak_brady_latency``. It is NaN if the latency is 0.
 
 
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
         is_cft_interval : bool, optional
             ``True`` if the heart rate data passed via ``data`` contains only the CFT Interval,
-            ``False`` if it contains the data during the whole CFT procedure. Default: ``False``
+            ``False`` if it contains the data during the whole CFT procedure. For data that contains only the CFT
+            Interval, latencies are relative to its first heartbeat. Default: ``False``
         compute_baseline : bool, optional
             ``True`` if Baseline Interval is included in data passed via ``data`` and Baseline heart rate
             should be computed or ``False`` if Baseline heart rate is passed separately via ``hr_baseline``.
@@ -684,20 +943,9 @@ class CFT(BaseProtocol):
             dictionary with CFT peak bradycardia parameter
 
         """
-        df_hr_cft, hr_baseline = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
-
-        peak_brady = np.squeeze(df_hr_cft.idxmin())
-        peak_brady_latency = (peak_brady - df_hr_cft.index[0]).total_seconds()
-        peak_brady_idx = df_hr_cft.index.get_loc(peak_brady)
-        hr_brady = np.squeeze(df_hr_cft.loc[peak_brady])
-        return {
-            "peak_brady": peak_brady,
-            "peak_brady_latency": peak_brady_latency,
-            "peak_brady_idx": peak_brady_idx,
-            "peak_brady_bpm": hr_brady - hr_baseline,
-            "peak_brady_percent": (hr_brady / hr_baseline - 1) * 100,
-            "peak_brady_slope": (hr_brady - hr_baseline) / peak_brady_latency,
-        }
+        recording, time_kind = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
+        features = self._extractor()._parameter_features("peak_bradycardia", recording)
+        return self._to_protocol_keys(features, time_kind)
 
     def mean_bradycardia(
         self,
@@ -723,7 +971,8 @@ class CFT(BaseProtocol):
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
         is_cft_interval : bool, optional
             ``True`` if the heart rate data passed via ``data`` contains only the CFT Interval,
             ``False`` if it contains the data during the whole CFT procedure. Default: ``False``
@@ -742,15 +991,8 @@ class CFT(BaseProtocol):
             dictionary with CFT mean bradycardia parameter
 
         """
-        df_hr_cft, hr_baseline = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
-
-        hr_mean = np.squeeze(df_hr_cft.mean())
-
-        return {
-            "mean_hr_bpm": hr_mean,
-            "mean_brady_bpm": hr_mean - hr_baseline,
-            "mean_brady_percent": (hr_mean / hr_baseline - 1) * 100,
-        }
+        recording, _ = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
+        return self._extractor()._parameter_features("mean_bradycardia", recording)
 
     def poly_fit(
         self,
@@ -763,7 +1005,7 @@ class CFT(BaseProtocol):
 
         The CFT polynomial fit is computed by applying a 2nd order least-squares polynomial fit to the heart rate
         during the CFT Interval because the CFT-induced bradycardia and the following recovery is assumed to follow
-        a polynomial function.
+        a polynomial function. Time zero is the start of the CFT Interval (``cft_start``).
 
         This function computes the following CFT polynomial fit parameter:
 
@@ -773,10 +1015,12 @@ class CFT(BaseProtocol):
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
         is_cft_interval : bool, optional
             ``True`` if the heart rate data passed via ``data`` contains only the CFT Interval,
-            ``False`` if it contains the data during the whole CFT procedure. Default: ``False``
+            ``False`` if it contains the data during the whole CFT procedure. For data that contains only the CFT
+            Interval, time zero is its first heartbeat. Default: ``False``
         compute_baseline : bool, optional
             ``True`` if Baseline Interval is included in data passed via ``data`` and Baseline heart rate
             should be computed or ``False`` if Baseline heart rate is passed separately via ``hr_baseline``.
@@ -791,17 +1035,36 @@ class CFT(BaseProtocol):
         dict
             dictionary with CFT polynomial fit parameter
 
+        Raises
+        ------
+        :ex:`~biopsykit.utils.exceptions.FeatureComputationError`
+            if the CFT Interval has fewer than three distinct valid heartbeat times
+
         """
-        df_hr_cft, hr_baseline = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
+        recording, _ = self._sanitize_cft_input(data, is_cft_interval, compute_baseline, hr_baseline)
+        return self._extractor()._parameter_features("poly_fit", recording)
 
-        # get time points in seconds
-        # TODO check index type
-        idx_s = df_hr_cft.index.view(np.int64) / 1e9
-        idx_s = idx_s - idx_s[0]
+    def _extractor(self) -> CftFeatureExtraction:
+        """Create the algorithm with the phase durations of this protocol (used for its per-recording helpers)."""
+        return CftFeatureExtraction(
+            start_baseline_sec=0,
+            duration_baseline_sec=self.cft_start,
+            duration_cft_sec=self.cft_duration,
+            duration_recovery_sec=0,
+            group_level="recording",
+            error_handling="warn",
+        )
 
-        # apply a 2nd degree polynomial fit
-        poly = np.polyfit(idx_s, np.squeeze(df_hr_cft.values), deg=2)
-        return {f"poly_fit_a{i}": p for i, p in enumerate(reversed(poly))}
+    @staticmethod
+    def _to_protocol_keys(features: dict[str, Any], time_kind: str) -> dict[str, Any]:
+        """Rename the time features of the algorithm and express them in the time domain of the input data."""
+        out = {}
+        for key, value in features.items():
+            if key in ("onset_time", "peak_brady_time"):
+                key = key.removesuffix("_time")  # noqa: PLW2901
+                value = _time_to_input_domain(value, time_kind)  # noqa: PLW2901
+            out[key] = value
+        return out
 
     def _sanitize_cft_input(
         self,
@@ -809,7 +1072,7 @@ class CFT(BaseProtocol):
         is_cft_interval: bool | None = False,
         compute_baseline: bool | None = True,
         hr_baseline: float | None = None,
-    ) -> tuple[pd.DataFrame, float]:
+    ) -> tuple["_CftRecording", str]:
         """Sanitize CFT input.
 
         Most functions for computing CFT parameter expect multiple possible combinations of input parameter:
@@ -822,8 +1085,9 @@ class CFT(BaseProtocol):
           Then, the Baseline heart rate muse be explicitly provided via ``hr_baseline`` parameter and
           ``compute_baseline`` must be set to ``False``
 
-        This function sanitizes the input and, independent from the input, always returns a tuple with the data cut
-        to the CFT Interval and the mean heart rate during the Baseline Interval.
+        This function sanitizes the input and, independent from the input, always returns a tuple with the
+        selected CFT Interval (including the column ``time_relative`` with the time since the start of the
+        interval), the mean heart rate during the Baseline Interval, and the kind of the input times.
 
         Parameters
         ----------
@@ -842,24 +1106,28 @@ class CFT(BaseProtocol):
 
         Returns
         -------
-        data_cft : :class:`~pandas.DataFrame`
-            heart rate data during CFT Interval
+        recording : _CftRecording
+            baseline heart rate and CFT Interval
+        time_kind : str
+            kind of the input times
 
         """
-        # extract CFT interval if whole data is passed
-        data_cft = data if is_cft_interval else self.extract_cft_interval(data)
-
         if compute_baseline:
             if is_cft_interval:
                 raise ValueError(
                     "`compute_baseline` must be set to False and `baseline_hr` be supplied "
                     "when only CFT data is passed (`is_cft_interval` is `True`)"
                 )
-            hr_baseline = self.baseline_hr(data)
         elif hr_baseline is None:
             raise ValueError("`baseline_hr` must be supplied as parameter when `compute_baseline` is set to False!")
 
-        return data_cft, hr_baseline
+        heartbeats, time_kind = _prepare_heartbeats(data)
+        extractor = self._extractor()
+        if is_cft_interval:
+            members = heartbeats.assign(time_relative=heartbeats["r_peak_time"] - heartbeats["r_peak_time"].iloc[0])
+            exposure = _Interval(members, np.array([], dtype=int), False, False, 0)
+            return _CftRecording(float(hr_baseline), 0, exposure, exposure), time_kind
+        return extractor._prepare_recording(heartbeats, None if compute_baseline else float(hr_baseline)), time_kind
 
     def cft_plot(
         self,
@@ -871,7 +1139,8 @@ class CFT(BaseProtocol):
         Parameters
         ----------
         data : :class:`~pandas.DataFrame`
-            input data
+            input data of *one* recording, either as heartbeat-level data or as a time-indexed heart rate series.
+            See :class:`~biopsykit.protocols.CFT` for the input format and the interval convention.
         **kwargs: dict, optional
             optional parameters to be passed to the plot, such as:
 
@@ -880,7 +1149,8 @@ class CFT(BaseProtocol):
             * ``time_recovery`` : duration of Recovery Interval to include in plot or ``None`` to include the
               whole Recovery Interval in the plot.
             * ``plot_datetime_index`` : ``True`` to plot x axis with absolute time (:class:`~pandas.DatetimeIndex`),
-              or ``False`` to plot data with relative time (starting from second 0). Default: ``False``
+              or ``False`` to plot data with relative time (starting from second 0). Absolute time is only available for
+              datetime data, otherwise relative time is plotted. Default: ``False``
             * ``ax``: pre-existing axes for the plot. Otherwise, a new figure and axes object is created and
               returned.
             * ``figsize``: tuple specifying figure dimensions
@@ -911,11 +1181,18 @@ class CFT(BaseProtocol):
         time_baseline = kwargs.get("time_baseline", self.structure.get("Baseline", 0))
         time_recovery = kwargs.get("time_recovery", self.structure.get("Recovery", 0))
 
-        data = data.copy()
+        heartbeats, _ = _prepare_heartbeats(data)
+        if heartbeats["r_peak_time"].isna().any():
+            raise ValueError(
+                "Cannot plot heartbeats without time. The time is missing at positions "
+                f"{_positions(heartbeats['r_peak_time'].isna())}; remove or complete them before plotting."
+            )
         cft_params = self.compute_cft_parameter(data, return_dict=True)
 
-        if not kwargs.get("plot_datetime_index", False):
-            data.index = (data.index - data.index[0]).view(np.int64) / 1e9
+        # time-indexed heart rate: absolute datetimes or seconds since the first heartbeat
+        data = heartbeats.set_index("r_peak_time")[["heart_rate_bpm"]]
+        if not (kwargs.get("plot_datetime_index", False) and isinstance(data.index, pd.DatetimeIndex)):
+            data.index = pd.Index((data.index - data.index[0]).total_seconds().to_numpy(), name="time")
 
         times_dict = self._cft_plot_get_cft_times(data, time_baseline, time_recovery)
         df_plot = self._cft_plot_extract_plot_interval(data, times_dict)
@@ -979,12 +1256,9 @@ class CFT(BaseProtocol):
     ) -> pd.DataFrame:
         plot_start = times_dict["plot_start"]
         plot_end = times_dict["plot_end"]
-        if isinstance(data.index, pd.DatetimeIndex):
-            df_plot = data.between_time(plot_start.time(), plot_end.time())
-        else:
-            df_plot = data.loc[plot_start:plot_end]
-
-        return df_plot
+        # absolute (label-based) selection of the displayed range, including both ends so that the lines reach the
+        # borders of the plot. The features use the half-open intervals of the CFT, see `extract_cft_interval`.
+        return data.loc[plot_start:plot_end]
 
     def _cft_plot_add_phase_annotations(self, ax: plt.Axes, times_dict: dict[str, int | datetime.datetime], **kwargs):
         times = list(zip(list(times_dict.values()), list(times_dict.values())[1:], strict=False))
@@ -1036,7 +1310,7 @@ class CFT(BaseProtocol):
         if kwargs.get("plot_peak_brady", True):
             self._cft_plot_add_peak_bradycardia(data, cft_params, times_dict, ax, bbox)
         if kwargs.get("plot_poly_fit", True):
-            self._cft_plot_add_poly_fit(data, cft_params, ax)
+            self._cft_plot_add_poly_fit(data, cft_params, times_dict, ax)
 
     def _cft_plot_add_peak_bradycardia(
         self,
@@ -1224,6 +1498,10 @@ class CFT(BaseProtocol):
         color_key = "med"
         color = getattr(colors_all, color_key)
 
+        if pd.isna(cft_params["onset_idx"]):
+            # no onset (fewer than three consecutive beats below baseline): nothing to annotate
+            return
+
         if isinstance(data.index, pd.DatetimeIndex):
             onset_idx = cft_params["onset"]
             onset_x = onset_idx
@@ -1274,16 +1552,14 @@ class CFT(BaseProtocol):
         self,
         data: pd.DataFrame,
         cft_params: dict,
+        times_dict: dict,
         ax: plt.Axes,
     ) -> None:
         color_key = "phil"
         df_cft = self.extract_cft_interval(data)
-        if isinstance(df_cft.index, pd.DatetimeIndex):
-            x_poly = df_cft.index.view(np.int64) / 1e9
-        else:
-            x_poly = df_cft.index
-
-        x_poly = x_poly - x_poly[0]
+        # time zero of the polynomial is the start of the CFT Interval
+        x_poly = df_cft.index - times_dict["cft_start"]
+        x_poly = np.asarray(x_poly.total_seconds() if isinstance(df_cft.index, pd.DatetimeIndex) else x_poly)
         y_poly = cft_params["poly_fit_a2"] * x_poly**2 + cft_params["poly_fit_a1"] * x_poly + cft_params["poly_fit_a0"]
 
         ax.plot(

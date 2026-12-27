@@ -18,6 +18,7 @@ from biopsykit.utils._datatype_validation_helper import (
 from biopsykit.utils.exceptions import ValidationError
 
 __all__ = [
+    "ECG_PROCESSED_DATAFRAME_COLUMNS",
     "ECG_RESULT_DATAFRAME_COLUMNS",
     "HEART_RATE_DATAFRAME_COLUMNS",
     "LEGACY_HEART_RATE_COLUMN",
@@ -28,6 +29,7 @@ __all__ = [
     "BiomarkerRawDataFrame",
     "CPointDataFrame",
     "CodebookDataFrame",
+    "EcgProcessedDataFrame",
     "EcgRawDataFrame",
     "EcgResultDataFrame",
     "Gyr1dDataFrame",
@@ -37,6 +39,7 @@ __all__ = [
     "HeartRateStudyDataDict",
     "HeartRateSubjectDataDict",
     "HeartbeatSegmentationDataFrame",
+    "IcgDerivativeDataFrame",
     "IcgRawDataFrame",
     "ImuDataFrame",
     "MeanSeDataFrame",
@@ -62,6 +65,7 @@ __all__ = [
     "is_biomarker_raw_dataframe",
     "is_c_point_dataframe",
     "is_codebook_dataframe",
+    "is_ecg_processed_dataframe",
     "is_ecg_raw_dataframe",
     "is_ecg_result_dataframe",
     "is_gyr1d_dataframe",
@@ -70,6 +74,7 @@ __all__ = [
     "is_heartbeat_segmentation_dataframe",
     "is_hr_phase_dict",
     "is_hr_subject_data_dict",
+    "is_icg_derivative_dataframe",
     "is_icg_raw_dataframe",
     "is_imu_dataframe",
     "is_mean_se_dataframe",
@@ -91,6 +96,7 @@ __all__ = [
     "is_subject_data_dict",
 ]
 
+ECG_PROCESSED_DATAFRAME_COLUMNS = ["ecg", "r_peak_indicator", "ecg_quality", "r_peak_outlier", "heart_rate_bpm"]
 ECG_RESULT_DATAFRAME_COLUMNS = ["ECG_Raw", "ECG_Clean", "ECG_Quality", "ECG_R_Peaks", "R_Peak_Outlier"]
 HEART_RATE_DATAFRAME_COLUMNS = ["heart_rate_bpm"]
 LEGACY_HEART_RATE_COLUMN = "Heart_Rate"
@@ -144,11 +150,19 @@ class _IcgRawDataFrame(pd.DataFrame):
     pass
 
 
+class _IcgDerivativeDataFrame(pd.DataFrame):
+    pass
+
+
 class _EcgRawDataFrame(pd.DataFrame):
     pass
 
 
 class _EcgResultDataFrame(pd.DataFrame):
+    pass
+
+
+class _EcgProcessedDataFrame(pd.DataFrame):
     pass
 
 
@@ -378,12 +392,34 @@ The following columns are further possible:
 """
 
 IcgRawDataFrame = _IcgRawDataFrame | pd.DataFrame
-""":class:`~pandas.DataFrame` containing raw ICG data of `one` subject.
+""":class:`~pandas.DataFrame` containing the raw ICG signal (thoracic impedance) of `one` subject.
 
-The dataframe is expected to have one of the following columns:
+The dataframe is expected to have the following column:
 
-* ``icg``: Raw ICG signal
-* ``icg_der``: Derivative of the ICG signal
+* ``icg``: Raw ICG signal, i.e., the thoracic impedance :math:`Z(t)` (usually in :math:`\\Omega`)
+
+This is **not** the derivative of the impedance. The event extraction and preprocessing algorithms of
+:mod:`biopsykit.signals.icg` require the derivative (see :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`);
+BioPsyKit does not differentiate implicitly.
+
+"""
+
+IcgDerivativeDataFrame = _IcgDerivativeDataFrame | pd.DataFrame
+""":class:`~pandas.DataFrame` containing the ICG derivative signal of `one` subject.
+
+The dataframe is expected to have the following column:
+
+* ``icg_der``: First time derivative of the thoracic impedance, usually in :math:`\\Omega/s`, in the sign convention
+  in which the C-point is the positive maximum of each heartbeat (i.e., :math:`-dZ/dt`, as exported by common ICG
+  hardware)
+
+The C-point and B-point algorithms of :mod:`biopsykit.signals.icg` and
+:class:`~biopsykit.signals.icg.preprocessing.IcgPreprocessingBandpass` require this schema. Neither the units nor the
+sign can be checked from the data; the column label is the only distinction from the raw impedance (``icg``, see
+:obj:`~biopsykit.utils.dtypes.IcgRawDataFrame`). Some algorithm parameters depend on the units (e.g., the peak
+prominence of ``CPointExtractionScipyFindPeaks`` is 1 in units of the signal, i.e., :math:`\\Omega/s`).
+If you only have the raw impedance, compute the derivative yourself (e.g., ``numpy.gradient(z, 1 / fs)`` and
+negate it for the :math:`-dZ/dt` convention) and store it in a column named ``icg_der``.
 
 """
 
@@ -409,6 +445,43 @@ The dataframe is expected to have the following columns:
 * ``R_Peak_Outlier``: 1.0 when a detected R peak was classified as outlier, 0.0 else
 * ``Heart_Rate``: Computed Heart rate interpolated to signal length (legacy ``EcgProcessor`` output)
 
+This is the *legacy* format of the deprecated :class:`~biopsykit.signals.ecg.EcgProcessor`. The output of the
+current ECG algorithms (e.g., ``ecg_processed_`` of :class:`~biopsykit.signals.ecg.EcgProcessingPipeline`) is an
+:obj:`~biopsykit.utils.dtypes.EcgProcessedDataFrame`.
+
+"""
+
+EcgProcessedDataFrame = _EcgProcessedDataFrame | pd.DataFrame
+""":class:`~pandas.DataFrame` containing processed ECG data of `one` recording as produced by the ECG pipeline
+algorithms.
+
+This is the format of ``ecg_processed_`` of :class:`~biopsykit.signals.ecg.event_extraction.RPeakExtractionNeurokit`,
+of :class:`~biopsykit.signals.ecg.outlier_correction.RPeakOutlierCorrection`, and of
+:attr:`~biopsykit.signals.ecg.EcgProcessingPipeline.ecg_processed_`. It replaces the legacy
+:obj:`~biopsykit.utils.dtypes.EcgResultDataFrame`. The index is the time index of the ECG signal.
+
+The dataframe is expected to have all of the following five columns.
+:func:`~biopsykit.utils.dtypes.is_ecg_processed_dataframe` requires all of them by default; the four annotation
+columns can be relaxed with ``require_annotations=False`` (then only ``ecg`` is required, e.g., for a pipeline with a
+custom extractor without ``ecg_processed_``).
+
+* ``ecg``: ECG signal (in the unit of the input signal, it is not converted)
+
+Annotations of the R-peak extraction and outlier correction:
+
+* ``r_peak_indicator``: 1 where an R-peak was detected, 0 else (originally detected R-peaks, not changed by the
+  outlier correction)
+* ``ecg_quality``: ECG signal quality indicator in the range of [0, 1]
+* ``r_peak_outlier``: 1 where a detected R-peak was classified as outlier, 0 else
+* ``heart_rate_bpm``: Heart rate in beats per minute, interpolated to the signal length
+
+Missing values are NaN (or ``<NA>`` in nullable dtypes).
+
+.. note::
+    Mapping of the legacy columns: ``ECG_Raw`` -> ``ecg``, ``ECG_Quality`` -> ``ecg_quality``, ``ECG_R_Peaks`` ->
+    ``r_peak_indicator``, ``R_Peak_Outlier`` -> ``r_peak_outlier``, ``Heart_Rate`` -> ``heart_rate_bpm``. The legacy
+    ``ECG_Clean`` has no counterpart: the cleaned signal is ``ecg_clean_`` of the pipeline (column ``ecg``).
+
 """
 
 HeartRateDataFrame = _HeartRateDataFrame | pd.DataFrame
@@ -427,7 +500,12 @@ The index is a :class:`pandas.DatetimeIndex` with the heart rate sample timestam
 """
 
 RPeakDataFrame = _RPeakDataFrame | pd.DataFrame
-""":class:`~pandas.DataFrame` containing R-peak locations of `one` subject extracted from ECG data.
+""":class:`~pandas.DataFrame` containing R-peak locations of `one` subject extracted from ECG data (*legacy* format).
+
+This is the format of the deprecated :class:`~biopsykit.signals.ecg.EcgProcessor`. The current format is
+:obj:`~biopsykit.utils.dtypes.RPeakResultDataFrame`; legacy data can be converted with
+:func:`~biopsykit.utils.legacy_helper.legacy_convert_rpeak_data` (``RR_Interval`` in seconds becomes
+``rr_interval_ms`` in milliseconds).
 
 The dataframe is expected to have the following columns:
 
@@ -1418,6 +1496,9 @@ def is_sleep_endpoint_dict(data: SleepEndpointDict, raise_exception: bool | None
 def is_icg_raw_dataframe(data: IcgRawDataFrame, raise_exception: bool | None = True) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.IcgRawDataFrame`.
 
+    A ``IcgRawDataFrame`` has the column ``icg`` (raw impedance). A dataframe with only the column ``icg_der`` is a
+    :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame` and is *not* accepted (before, both were accepted).
+
     Parameters
     ----------
     data : :class:`~pandas.DataFrame`
@@ -1439,15 +1520,66 @@ def is_icg_raw_dataframe(data: IcgRawDataFrame, raise_exception: bool | None = T
     --------
     :obj:`~biopsykit.utils.dtypes.IcgRawDataFrame`
         dataframe format
+    :func:`~biopsykit.utils.dtypes.is_icg_derivative_dataframe`
+        check for the ICG derivative
 
     """
     try:
         _assert_is_dtype(data, pd.DataFrame)
-        _assert_has_columns(data, column_sets=[["icg_der"], ["icg"]])
+        _assert_has_columns(data, column_sets=[["icg"]])
     except ValidationError as e:
         if raise_exception is True:
             raise ValidationError(
                 "The passed object does not seem to be a IcgRawDataFrame. "
+                f"The validation failed with the following error:\n\n{e!s}"
+            ) from e
+        return False
+    return True
+
+
+def is_icg_derivative_dataframe(data: IcgDerivativeDataFrame, raise_exception: bool | None = True) -> bool | None:
+    """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        data to check if it is a ``IcgDerivativeDataFrame``
+    raise_exception : bool, optional
+        whether to raise an exception or return a bool value
+
+    Returns
+    -------
+    ``True`` if ``data`` is a ``IcgDerivativeDataFrame``
+    ``False`` otherwise (if ``raise_exception`` is ``False``)
+
+    Raises
+    ------
+    ValidationError
+        if ``raise_exception`` is ``True`` and ``data`` is not a ``IcgDerivativeDataFrame``.
+        If ``data`` has the column ``icg`` (raw impedance) but not ``icg_der``, the error message says so: the raw
+        signal is never differentiated implicitly.
+
+    See Also
+    --------
+    :obj:`~biopsykit.utils.dtypes.IcgDerivativeDataFrame`
+        dataframe format
+    :func:`~biopsykit.utils.dtypes.is_icg_raw_dataframe`
+        check for the raw ICG (impedance)
+
+    """
+    try:
+        _assert_is_dtype(data, pd.DataFrame)
+        if "icg_der" not in data.columns and "icg" in data.columns:
+            raise ValidationError(
+                "The dataframe has the column 'icg' (raw impedance), but the ICG derivative (column 'icg_der', "
+                "usually in Ohm/s, C-point as positive maximum) is required. Raw ICG is not differentiated "
+                "implicitly. Compute the derivative first and pass it in a column named 'icg_der'."
+            )
+        _assert_has_columns(data, column_sets=[["icg_der"]])
+    except ValidationError as e:
+        if raise_exception is True:
+            raise ValidationError(
+                "The passed object does not seem to be a IcgDerivativeDataFrame. "
                 f"The validation failed with the following error:\n\n{e!s}"
             ) from e
         return False
@@ -1532,6 +1664,78 @@ def is_ecg_result_dataframe(data: EcgRawDataFrame, raise_exception: bool | None 
         if raise_exception is True:
             raise ValidationError(
                 "The passed object does not seem to be a EcgResultDataFrame. "
+                f"The validation failed with the following error:\n\n{e!s}"
+            ) from e
+        return False
+    return True
+
+
+def is_ecg_processed_dataframe(
+    data: EcgProcessedDataFrame, require_annotations: bool = True, raise_exception: bool | None = True
+) -> bool | None:
+    """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.EcgProcessedDataFrame`.
+
+    Only the structure is validated (simple columns, unique column names, real-valued numeric dtypes of the known
+    columns). Values (e.g., infinite samples) are checked by the consumers. The row index is not restricted.
+    A dataframe in the legacy format (:obj:`~biopsykit.utils.dtypes.EcgResultDataFrame`) is rejected.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        data to check if it is a ``EcgProcessedDataFrame``
+    require_annotations : bool, optional
+        ``True`` to require all annotation columns (``r_peak_indicator``, ``ecg_quality``, ``r_peak_outlier``,
+        ``heart_rate_bpm``), which every built-in producer returns. This distinguishes processed from raw ECG.
+        Use ``False`` to require only ``ecg`` (e.g., for ``ecg_processed_`` of an
+        :class:`~biopsykit.signals.ecg.EcgProcessingPipeline` with a custom extractor that does not provide
+        ``ecg_processed_``: the pipeline falls back to the cleaned ECG and only adds ``r_peak_outlier`` and
+        ``heart_rate_bpm``); the known columns that are present are still validated. Default: ``True``
+    raise_exception : bool, optional
+        whether to raise an exception or return a bool value
+
+    Returns
+    -------
+    ``True`` if ``data`` is a ``EcgProcessedDataFrame``
+    ``False`` otherwise (if ``raise_exception`` is ``False``)
+
+    Raises
+    ------
+    ValidationError
+        if ``raise_exception`` is ``True`` and ``data`` is not a ``EcgProcessedDataFrame``
+
+    See Also
+    --------
+    :obj:`~biopsykit.utils.dtypes.EcgProcessedDataFrame`
+        dataframe format
+
+    """
+    try:
+        _assert_is_dtype(data, pd.DataFrame)
+        _assert_has_column_multiindex(data, expected=False)
+        if "ECG_Raw" in data.columns and "ecg" not in data.columns:
+            raise ValidationError(
+                "Found the legacy ECG result column 'ECG_Raw'. Convert the legacy columns to 'ecg', 'ecg_quality', "
+                "'r_peak_indicator', 'r_peak_outlier' and 'heart_rate_bpm' or use the output of "
+                "RPeakExtractionNeurokit / EcgProcessingPipeline."
+            )
+        columns = ECG_PROCESSED_DATAFRAME_COLUMNS if require_annotations else ECG_PROCESSED_DATAFRAME_COLUMNS[:1]
+        _assert_has_columns(data, column_sets=[columns])
+        for col in ECG_PROCESSED_DATAFRAME_COLUMNS:
+            if col not in data.columns:
+                continue
+            if list(data.columns).count(col) > 1:
+                raise ValidationError(f"Column '{col}' is duplicated!")
+            dtype = data[col].dtype
+            if (
+                not pd.api.types.is_numeric_dtype(dtype)
+                or pd.api.types.is_bool_dtype(dtype)
+                or pd.api.types.is_complex_dtype(dtype)
+            ):
+                raise ValidationError(f"Column '{col}' is not real-valued numeric!")
+    except ValidationError as e:
+        if raise_exception is True:
+            raise ValidationError(
+                "The passed object does not seem to be a EcgProcessedDataFrame. "
                 f"The validation failed with the following error:\n\n{e!s}"
             ) from e
         return False
