@@ -1,6 +1,10 @@
 """Name of the index level with participant IDs: ``participant`` (default), any other name, or ``subject`` (legacy)."""
 
+import os
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -110,6 +114,26 @@ class TestSaliva:
         with pytest.warns(DeprecationWarning, match=DEPRECATED) as record:
             max_value(_saliva("subject"))
         assert {w.filename for w in record if DEPRECATED in str(w.message)} == {__file__}
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links require additional permissions on Windows")
+    def test_warning_points_to_user_code_symlink(self, tmp_path):
+        # package imported via a symbolic link
+        link = tmp_path / "link"
+        link.symlink_to(Path(bp.__file__).parents[1], target_is_directory=True)
+        script = tmp_path / "script.py"
+        script.write_text(
+            "import warnings\n"
+            "import pandas as pd\n"
+            "from biopsykit.utils.data_processing import mean_se_per_phase\n"
+            "index = pd.MultiIndex.from_product([['Vp01', 'Vp02'], ['A']], names=['subject', 'phase'])\n"
+            "with warnings.catch_warnings(record=True) as record:\n"
+            "    warnings.simplefilter('always')\n"
+            "    mean_se_per_phase(pd.DataFrame({'data': [1.0, 2.0]}, index=index))\n"
+            "print([w.filename for w in record if 'participant IDs' in str(w.message)] == [__file__])\n"
+        )
+        env = {**os.environ, "PYTHONPATH": str(link)}
+        result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, check=True)
+        assert result.stdout.split()[-1] == "True"
 
     def test_plot(self):
         for data, kwargs in [(_saliva("participant"), {}), (_saliva("vp"), {"participant_level": "vp"})]:

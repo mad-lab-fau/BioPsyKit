@@ -1,5 +1,6 @@
 """Internal helpers to determine the name of the index level (or column) that contains the participant IDs."""
 
+import os
 import sys
 import warnings
 from collections.abc import Iterable
@@ -16,7 +17,8 @@ DEFAULT_PARTICIPANT_LEVEL = "participant"
 LEGACY_PARTICIPANT_LEVEL = "subject"
 """Former name of the index level with participant IDs, still recognized (deprecated)."""
 
-_PACKAGE_DIR = str(Path(__file__).resolve().parents[1])
+# not resolved, because the file names of the stack frames also contain symbolic links
+_PACKAGE_DIR = str(Path(__file__).parents[1]) + os.sep
 
 
 def _resolve_participant_level(names: Iterable[_Hashable], participant_level: str | None = None) -> str:
