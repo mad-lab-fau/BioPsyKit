@@ -14,6 +14,7 @@ from biopsykit.utils._datatype_validation_helper import (
     _assert_has_multiindex,
     _assert_is_dtype,
 )
+from biopsykit.utils._participant_level import DEFAULT_PARTICIPANT_LEVEL, _resolve_participant_level
 from biopsykit.utils.array_handling import sanitize_input_1d
 from biopsykit.utils.dtypes import (
     MeanSeDataFrame,
@@ -121,7 +122,7 @@ def split_data(
 
 
 def exclude_subjects(
-    excluded_subjects: Sequence[str] | Sequence[int], index_name: str | None = "subject", **kwargs
+    excluded_subjects: Sequence[str] | Sequence[int], index_name: str | None = None, **kwargs
 ) -> pd.DataFrame | dict[str, pd.DataFrame]:
     """Exclude subjects from dataframes.
 
@@ -140,7 +141,8 @@ def exclude_subjects(
     excluded_subjects : list of str or int
         list with subjects IDs to be excluded
     index_name : str, optional
-        name of dataframe index level with subject IDs. Default: "subject"
+        name of dataframe index level with participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     **kwargs :
         data to be cleaned as key-value pairs
 
@@ -155,17 +157,18 @@ def exclude_subjects(
 
     for key, data in kwargs.items():
         _assert_is_dtype(data, pd.DataFrame)
-        if index_name in data.index.names:
-            level_values = data.index.get_level_values(index_name)
+        level_name = _resolve_participant_level(data.index.names, index_name)
+        if level_name in data.index.names:
+            level_values = data.index.get_level_values(level_name)
             is_str_level = pd.api.types.is_object_dtype(level_values) or pd.api.types.is_string_dtype(level_values)
             if (is_str_level and all(isinstance(s, str) for s in excluded_subjects)) or (
                 level_values.dtype == int and all(isinstance(s, int) for s in excluded_subjects)
             ):
-                cleaned_data[key] = _exclude_single_subject(data, excluded_subjects, index_name, key)
+                cleaned_data[key] = _exclude_single_subject(data, excluded_subjects, level_name, key)
             else:
                 raise ValueError(f"{key}: dtypes of index and subject ids to be excluded do not match!")
         else:
-            raise ValueError(f"No '{index_name}' level in index!")
+            raise ValueError(f"No '{level_name}' level in index!")
     if len(cleaned_data) == 1:
         cleaned_data = next(iter(cleaned_data.values()))
     return cleaned_data
@@ -437,7 +440,7 @@ def merge_study_data_dict(
         ``StudyDataDict``, i.e. a dictionary with data from multiple phases, each phase containing data from
         different subjects.
     dict_levels : list of str
-        list with names of dictionary levels.
+        list with names of dictionary levels or ``None`` to use the default names ``["phase", "participant"]``.
 
 
     Returns
@@ -449,7 +452,7 @@ def merge_study_data_dict(
     is_study_data_dict(study_data_dict)
 
     if dict_levels is None:
-        dict_levels = ["phase", "subject"]
+        dict_levels = ["phase", DEFAULT_PARTICIPANT_LEVEL]
 
     dict_merged = {}
     for phase, dict_phase in study_data_dict.items():
@@ -772,7 +775,9 @@ def get_subphase_durations(
 
 
 def add_subject_conditions(
-    data: pd.DataFrame, condition_list: SubjectConditionDict | SubjectConditionDataFrame
+    data: pd.DataFrame,
+    condition_list: SubjectConditionDict | SubjectConditionDataFrame,
+    participant_level: str | None = None,
 ) -> pd.DataFrame:
     """Add subject conditions to dataframe.
 
@@ -788,6 +793,10 @@ def add_subject_conditions(
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDict` or
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDataFrame` with information on which subject belongs to
         which condition
+    participant_level : str, optional
+        name of the index level containing participant IDs in ``condition_list`` or ``None`` to use
+        the default name ``participant`` (the former default name ``subject`` is still recognized, but
+        deprecated). Default: ``None``
 
 
     Returns
@@ -796,14 +805,16 @@ def add_subject_conditions(
         dataframe with new index level ``condition`` indicating which subject belongs to which condition
 
     """
-    if is_subject_condition_dataframe(condition_list, raise_exception=False):
+    if is_subject_condition_dataframe(condition_list, raise_exception=False, participant_level=participant_level):
         condition_list = condition_list.groupby("condition").groups
     is_subject_condition_dict(condition_list)
     return pd.concat({cond: data.loc[subjects] for cond, subjects in condition_list.items()}, names=["condition"])
 
 
 def split_subject_conditions(
-    data_dict: dict[str, Any], condition_list: SubjectConditionDict | SubjectConditionDataFrame
+    data_dict: dict[str, Any],
+    condition_list: SubjectConditionDict | SubjectConditionDataFrame,
+    participant_level: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Split dictionary with data based on conditions subjects were assigned to.
 
@@ -820,6 +831,10 @@ def split_subject_conditions(
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDict` or
         :obj:`~biopsykit.utils.dtypes.SubjectConditionDataFrame` with information on which subject belongs to
         which condition
+    participant_level : str, optional
+        name of the index level containing participant IDs in ``condition_list`` or ``None`` to use
+        the default name ``participant`` (the former default name ``subject`` is still recognized, but
+        deprecated). Default: ``None``
 
 
     Returns
@@ -828,7 +843,7 @@ def split_subject_conditions(
         dictionary with additional outer level indicating which subject belongs to which condition
 
     """
-    if is_subject_condition_dataframe(condition_list, raise_exception=False):
+    if is_subject_condition_dataframe(condition_list, raise_exception=False, participant_level=participant_level):
         condition_list = condition_list.groupby("condition").groups
     is_subject_condition_dict(condition_list)
     return {cond: _splits_subject_conditions(data_dict, subjects) for cond, subjects in condition_list.items()}
@@ -841,7 +856,12 @@ def _splits_subject_conditions(data_dict: dict[str, Any], subject_list: Sequence
     return {key: _splits_subject_conditions(value, subject_list) for key, value in data_dict.items()}
 
 
-def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], param_name: str) -> pd.DataFrame:
+def mean_per_subject_dict(
+    data: dict[str, Any],
+    dict_levels: Sequence[str],
+    param_name: str,
+    participant_level: str = DEFAULT_PARTICIPANT_LEVEL,
+) -> pd.DataFrame:
     """Compute mean values of time-series data from a nested dictionary.
 
     This function computes the mean value of time-series data in a nested dictionary per subject and combines it into
@@ -860,6 +880,9 @@ def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], para
     param_name : str
         type of data of which mean values will be computed from.
         This will also be the column name in the resulting dataframe.
+    participant_level : str, optional
+        name of the index level with participant IDs if the dataframes in ``data`` have one column per participant
+        (see :obj:`~biopsykit.utils.dtypes.MergedStudyDataDict`). Default: ``participant``
 
 
     Returns
@@ -878,10 +901,10 @@ def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], para
                 raise ValueError("Invalid number of 'dict_levels' specified!")
             # nested dictionary
             key_len = 1 if isinstance(key, str | int) else len(key)
-            result_data[key] = mean_per_subject_dict(value, dict_levels[key_len:], param_name)
+            result_data[key] = mean_per_subject_dict(value, dict_levels[key_len:], param_name, participant_level)
         else:
             # do not modify the input (its column index may be shared with previously returned frames)
-            value_subject = value.rename_axis(columns="subject")
+            value_subject = value.rename_axis(columns=participant_level)
             if len(value.columns) == 1:
                 one_col_df = True
             df = pd.DataFrame(value_subject.mean(axis=0), columns=[param_name])
@@ -900,17 +923,20 @@ def mean_per_subject_dict(data: dict[str, Any], dict_levels: Sequence[str], para
     return ret
 
 
-def mean_se_per_phase(data: pd.DataFrame) -> MeanSeDataFrame:
+def mean_se_per_phase(data: pd.DataFrame, participant_level: str | None = None) -> MeanSeDataFrame:
     """Compute mean and standard error over all subjects in a dataframe.
 
     .. note::
         The dataframe in ``data`` is expected to have a :class:`~pandas.MultiIndex` with at least two levels,
-        one of the levels being the level "subject"!
+        one of the levels being the level with participant IDs!
 
     Parameters
     ----------
     data : :class:`~pandas.DataFrame`
         dataframe with :class:`~pandas.MultiIndex` from which to compute mean and standard error
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Returns
     -------
@@ -918,13 +944,14 @@ def mean_se_per_phase(data: pd.DataFrame) -> MeanSeDataFrame:
         dataframe with mean and standard error over all subjects
 
     """
-    # expect dataframe to have at least 2 levels, one of it being "subject"
+    # expect dataframe to have at least 2 levels, one of it being the participant level
     _assert_has_multiindex(data, expected=True, nlevels=2, nlevels_atleast=True)
-    _assert_has_index_levels(data, ["subject"], match_atleast=True)
+    participant_level = _resolve_participant_level(data.index.names, participant_level)
+    _assert_has_index_levels(data, [participant_level], match_atleast=True)
 
-    # group by all columns except the "subject" column
+    # group by all columns except the participant column
     group_cols = list(data.index.names)
-    group_cols.remove("subject")
+    group_cols.remove(participant_level)
 
     data = data.groupby(group_cols, sort=False).agg(["mean", se])
     is_mean_se_dataframe(data)

@@ -445,11 +445,11 @@ def wide_to_long(
     >>>         "MDBF_GoodBad_pre", "MDBF_AwakeTired_pre", "MDBF_CalmNervous_pre",
     >>>         "MDBF_GoodBad_post", "MDBF_AwakeTired_post",  "MDBF_CalmNervous_post"
     >>>     ],
-    >>>     index=pd.Index(range(0, 5), name="subject")
+    >>>     index=pd.Index(range(0, 5), name="participant")
     >>> )
     >>> data_long = wide_to_long(data, stubname="MDBF", levels=["subscale", "time"], sep="_")
     >>> print(data_long.index.names)
-    ['subject', 'subscale', 'time']
+    ['participant', 'subscale', 'time']
     >>> print(data_long.index)
     MultiIndex([(0,  'AwakeTired', 'post'),
             (0,  'AwakeTired',  'pre'),

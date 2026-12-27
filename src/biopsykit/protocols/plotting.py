@@ -873,6 +873,7 @@ def saliva_plot(  # pylint:disable=too-many-branches
     *,
     order: str | Sequence | dict[str, Sequence] | None = None,
     remove_first: bool = False,
+    participant_level: str | None = None,
     **kwargs,
 ) -> tuple[plt.Figure, plt.Axes] | None:
     r"""Plot saliva data during psychological protocol as mean ± standard error.
@@ -915,6 +916,9 @@ def saliva_plot(  # pylint:disable=too-many-branches
         Remove the first sample in sample order.
     order : str or list-like, optional
         Sample order as in :func:`~biopsykit.saliva.auc`.
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     **kwargs
         additional parameters to be passed to the plot.
 
@@ -999,6 +1003,7 @@ def saliva_plot(  # pylint:disable=too-many-branches
             sample_times=st,
             test_times=test_times,
             sample_times_absolute=sample_times_absolute,
+            participant_level=participant_level,
             **kwargs_copy,
         )
 
@@ -1069,6 +1074,7 @@ def _saliva_plot(
     sample_times: Sequence[int] | dict[str, Sequence[int]] | None = None,
     test_times: Sequence[int] | None = None,
     sample_times_absolute: bool | None = False,
+    participant_level: str | None = None,
     **kwargs,
 ):
     ax: plt.Axes = kwargs.get("ax")
@@ -1081,7 +1087,7 @@ def _saliva_plot(
 
     data, ylabel = _saliva_plot_sanitize_dicts(data, ylabel, saliva_type)
 
-    _assert_saliva_data_input(data, saliva_type)
+    _assert_saliva_data_input(data, saliva_type, participant_level)
 
     data = data.copy()
     sample_order = kwargs.pop("sample_order")
@@ -1135,8 +1141,8 @@ def _saliva_times_from_data(data: pd.DataFrame, order: Sequence) -> list:
     return times.first().reindex(order).to_list()
 
 
-def _assert_saliva_data_input(data: pd.DataFrame, saliva_type: str):
-    ret = is_saliva_raw_dataframe(data, saliva_type, raise_exception=False)
+def _assert_saliva_data_input(data: pd.DataFrame, saliva_type: str, participant_level: str | None = None):
+    ret = is_saliva_raw_dataframe(data, saliva_type, raise_exception=False, participant_level=participant_level)
     ret = ret or is_saliva_mean_se_dataframe(data, raise_exception=False)
     if not ret:
         raise ValidationError("'data' is expected to be either a SalivaRawDataFrame or a SalivaMeanSeDataFrame!")
@@ -1225,6 +1231,7 @@ def saliva_feature_boxplot(
     hue: str | None = None,
     feature: str | None = None,
     stats_kwargs: dict[str, Any] | None = None,
+    participant_level: str | None = None,
     **kwargs,
 ) -> tuple[plt.Figure, plt.Axes]:
     """Draw a boxplot with significance brackets, specifically designed for saliva features.
@@ -1250,6 +1257,9 @@ def saliva_feature_boxplot(
         name of feature to plot or ``None``
     stats_kwargs : dict, optional
         dictionary with arguments for significance brackets
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     **kwargs
         additional arguments that are passed to :func:`~biopsykit.plotting.feature_boxplot` and :func:`~seaborn.boxplot`
 
@@ -1270,7 +1280,7 @@ def saliva_feature_boxplot(
         class to create statistical analysis pipelines and get parameter for plotting significance brackets
 
     """
-    is_saliva_feature_dataframe(data, saliva_type)
+    is_saliva_feature_dataframe(data, saliva_type, participant_level=participant_level)
 
     if feature is not None:
         if isinstance(feature, str):

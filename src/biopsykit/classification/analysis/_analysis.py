@@ -140,7 +140,7 @@ def predict_proba_from_estimator(
     data: pd.DataFrame,
     pipeline: tuple[str],
     label_col: str | None = "label",
-    subject_col: str | None = "subject",
+    subject_col: str | None = None,
     column_names: dict[str, str] | None = None,
     include_outer_fold: bool | None = None,
 ) -> pd.DataFrame:
@@ -160,7 +160,8 @@ def predict_proba_from_estimator(
     label_col : str, optional
         name of the label column in the input dataframe. Default: ``"label"``
     subject_col : str, optional
-        name of the subject column in the input dataframe. Default: ``"subject"``
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
     column_names : dict, optional
         mapping of column names to rename columns in the output dataframe or ``None`` to keep original column names.
         Default: ``None``

@@ -37,6 +37,13 @@
 
   Other recordings can show further differences, e.g., in `HRV_TINN`, see the
   [NeuroKit2 changelog](https://github.com/neuropsychology/NeuroKit/blob/master/NEWS.rst).
+- `biopsykit.io`, `biopsykit.io.biomarker`, `biopsykit.io.ecg`: **Breaking** Excel writers
+  (`write_pandas_dict_excel`, `write_result_dict`, `save_saliva`, and `write_hr_phase_dict`) now require `.xlsx`
+  for Excel output and raise `FileExtensionError` for `.xls` paths before opening files (#110). Previously, `.xls`
+  paths passed extension validation and wrote `xlsxwriter` XLSX output under a `.xls` filename. Excel readers
+  (`is_excel_file`, `load_pandas_dict_excel`, and other loaders) still accept both `.xls` and `.xlsx`. The `.xlsx`
+  writers now use a temporary-file context manager that removes partial output on write errors, preserves existing
+  target files when an overwrite fails, and applies POSIX umask or existing target file permissions.
 - `biopsykit.protocols.cft`: The `CFT` protocol methods (`baseline_hr`, `extract_cft_interval`, `onset`,
   `peak_bradycardia`, `mean_bradycardia`, `poly_fit`, `compute_cft_parameter`, `cft_plot`) and `CftFeatureExtraction`
   now use the same input format, interval convention, and code (#137). Both accept heartbeat-level data of one
@@ -131,9 +138,45 @@
   `Series` or an array that is not 2-D with three columns, and `RestPeriods.predict` for a DataFrame without
   the columns `acc_x`, `acc_y`, `acc_z` (before, a `KeyError`). A `Series` was accepted by `WearDetection` before
   and treated as a single axis (#101).
+- `biopsykit.signals.pep`, `biopsykit.signals.icg`: `PepExtraction.extract`, the B-point extractors, and the B-point
+  outlier correctors `OutlierCorrectionLinearInterpolation` and `OutlierCorrectionForouzanfar2018` raise a
+  `ValidationError` if the heartbeat IDs of the input tables differ (#97, #153). Before, `PepExtraction` accepted a
+  subset of heartbeats (e.g., one phase) together with the full Q-peak and B-point tables, and missing Q- or B-points
+  gave NaN. Migration: select the same heartbeats in all tables, e.g., `q_peaks.loc[heartbeats.index]`. Results for
+  tables with identical IDs in the same order are unchanged. Details: see Bugfixes.
+- `biopsykit.plotting`: `feature_boxplot` and `multi_feature_boxplot` raise a `ValueError` for some inputs that were
+  accepted before (#115, #157): NaN, `None`, or out-of-range p-values of annotated box pairs, `test` or
+  `perform_stat_test=True` together with box pairs, and, for `multi_feature_boxplot`, a number of `axs` that differs
+  from the number of features. Migration: remove box pairs without a defined p-value, pass only `pairs` and `pvalues`
+  (e.g., from `StatsPipeline.sig_brackets`), and pass one axes per feature. Details: see Bugfixes.
+
+- The participant index level is called `participant` instead of `subject` by default, and no function requires a level
+  called `subject` anymore. **Breaking** for code that accesses the level by name (e.g.,
+  `.xs("Vp01", level="subject")`, `groupby("subject")`, `reset_index()["subject"]`) in the output of:
+  - the loaders `load_time_log`, `load_subject_condition_list`, `load_questionnaire_data`, `load_saliva_plate`,
+    `load_saliva_wide_format`, `load_biomarker_results`, and all example data loaders in `biopsykit.example_data`. The
+    column given by `subject_col` (e.g., `ID`) is renamed to `participant`. Only a column that is already called
+    `subject` in the file keeps its name (deprecated, see below) unless `participant_level` is given.
+  - `mean_per_subject_dict` and `merge_study_data_dict` with default level names, and the results of the protocol
+    classes (`compute_hr_results`, `compute_hrv_results`, ...).
+  - `biopsykit.io.write_result_dict`, whose default is now `index_name="participant"`: the first column of the exported
+    file has a different name.
+
+  The HRV warnings of the protocols name the `participant` instead of the `subject`. Numerical results do not change.
+  Migration: use `participant` in your code, or keep the old name with `participant_level="subject"`. Function,
+  type, and parameter names (`subject_col`, `exclude_subjects`, `SubjectDataDict`, ...) are unchanged.
+- **Deprecated:** Data with an index level (or column) `subject` are still accepted if there is no level
+  `participant`, and the results keep the name `subject`, but a `DeprecationWarning` is emitted. Rename the level to
+  `participant` or pass its name explicitly.
 
 ### New Features
 
+- The name of the participant index level is configurable via the new parameter `participant_level` (default `None`:
+  `participant`, or the deprecated `subject`) in the validators `is_subject_condition_dataframe`,
+  `is_biomarker_raw_dataframe`, `is_saliva_raw_dataframe`, `is_saliva_feature_dataframe`, in `biopsykit.saliva`
+  (`max_value`, `initial_value`, `max_increase`, `auc`, `slope`, `standard_features`, `mean_se`), the data loaders of
+  `biopsykit.io`, `save_saliva`, `mean_per_subject_dict`, `mean_se_per_phase`, `add_subject_conditions`,
+  `split_subject_conditions`, `saliva_plot`, `saliva_feature_boxplot`, and `BaseProtocol`.
 - `biopsykit.utils.dtypes`: New `EcgProcessedDataFrame`, `ECG_PROCESSED_DATAFRAME_COLUMNS` and
   `is_ecg_processed_dataframe(data, require_annotations=True, raise_exception=True)` validate the current processed
   ECG schema (`ecg_processed_` of `RPeakExtractionNeurokit`, `RPeakOutlierCorrection` and `EcgProcessingPipeline`:
@@ -306,6 +349,9 @@
 - `biopsykit.signals.rsp`: `RspProcessor.rsp_compute_rate` returns NaN if fewer than two valid respiration cycles are
   detected (e.g., constant or empty signals, or a single breath). Before, it raised an `IndexError` or `ValueError`.
   Results for signals with two or more valid cycles are unchanged (#103).
+- `biopsykit.saliva`: Feature extraction and column-pattern utilities support non-string analyte sequences,
+  including tuples, consistently with lists. Column patterns are paired one-to-one with analytes, and mismatched
+  lengths raise `ValueError`. A single regex string is accepted for exactly one analyte (#113).
 - `biopsykit`: Results do not depend on the pandas version. Among others, pandas 3 would have silently shifted the time
   axis of `load_csv_nilspod` to 1970, ignored `replace_missing_data`, and computed the standard deviation of
   `HeartRateAggregation` with `ddof=0` instead of `ddof=1`.

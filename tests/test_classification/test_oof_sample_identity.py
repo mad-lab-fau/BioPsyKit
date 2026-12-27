@@ -20,7 +20,7 @@ UNVERIFIED = "cannot be verified"
 def make_data(n=12):
     rng = np.random.default_rng(0)
     labels = np.tile([0, 1], n // 2)
-    index = pd.MultiIndex.from_arrays([[f"s{i:02d}" for i in range(n)], labels], names=["subject", "label"])
+    index = pd.MultiIndex.from_arrays([[f"s{i:02d}" for i in range(n)], labels], names=["participant", "label"])
     features = rng.normal(size=(n, 2)) + labels[:, None]
     return pd.DataFrame(features, index=index, columns=["f1", "f2"])
 
@@ -77,7 +77,7 @@ def test_dataframe_fit_gives_same_scores_and_correctly_ordered_exports_as_arrays
         pd.testing.assert_frame_equal(predictions, predictions_as_df(fitted_array, data, KEY))
     with pytest.warns(UserWarning, match=UNVERIFIED):
         pd.testing.assert_frame_equal(proba, predict_proba_from_estimator(fitted_array, data, KEY))
-    assert predictions.index.tolist() == data.index.get_level_values("subject").tolist()
+    assert predictions.index.tolist() == data.index.get_level_values("participant").tolist()
     assert predictions["true_labels"].tolist() == labels(data).tolist()
     pd.testing.assert_index_equal(proba.index, data.index)
 
@@ -106,8 +106,8 @@ def test_reordered_data_without_stored_labels_is_detected_where_possible(data, f
     [
         (lambda d: pd.concat([d, d.iloc[[0]]]), "duplicated labels"),
         (lambda d: d.iloc[1:], "labels missing in `data`"),
-        (lambda d: d.rename(index={"s03": "s99"}, level="subject"), r"labels missing in `data`: \[\('s03', 1\)\]"),
-        (lambda d: d.droplevel("label"), r"level\(s\) \['subject'\], but .* level\(s\) \['subject', 'label'\]"),
+        (lambda d: d.rename(index={"s03": "s99"}, level="participant"), r"labels missing in `data`: \[\('s03', 1\)\]"),
+        (lambda d: d.droplevel("label"), r"level\(s\) \['participant'\], but .* level\(s\) \['participant', 'label'\]"),
         (lambda d: d.set_axis(pd.RangeIndex(12)), r"level\(s\) \['unnamed level'\]"),
     ],
 )
@@ -120,7 +120,7 @@ def test_mismatching_sample_labels_raise(data, fitted_df, modify, match, func):
 @pytest.mark.parametrize("func", [predictions_as_df, predict_proba_from_estimator])
 def test_additional_samples_in_data_are_ignored(data, fitted_df, func):
     expected = func(fitted_df, data, KEY)
-    extra = make_data(4).rename(index=lambda s: s.replace("s", "x"), level="subject")
+    extra = make_data(4).rename(index=lambda s: s.replace("s", "x"), level="participant")
     superset = pd.concat([extra.iloc[:2], data.iloc[::-1], extra.iloc[2:]])
     result = func(fitted_df, superset, KEY)
     pd.testing.assert_frame_equal(result, expected.iloc[::-1])
@@ -182,10 +182,10 @@ def test_repeated_cv_exports_identify_the_outer_fold(data):
 
 def test_outer_fold_level_can_be_requested_without_repetition(data, fitted_df):
     predictions = predictions_as_df(fitted_df, data, KEY, include_outer_fold=True)
-    assert predictions.index.names == ["subject", "outer_fold"]
+    assert predictions.index.names == ["participant", "outer_fold"]
     assert predictions.index.get_level_values("outer_fold").tolist() == np.repeat([0, 1, 2], 4).tolist()
     proba = predict_proba_from_estimator(fitted_df, data, KEY, include_outer_fold=True)
-    assert proba.index.names == ["subject", "label", "outer_fold"]
+    assert proba.index.names == ["participant", "label", "outer_fold"]
     pd.testing.assert_frame_equal(proba.droplevel("outer_fold"), predict_proba_from_estimator(fitted_df, data, KEY))
 
 

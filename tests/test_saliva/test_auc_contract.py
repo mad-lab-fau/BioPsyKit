@@ -8,7 +8,7 @@ from biopsykit.saliva import auc, slope
 
 
 def saliva_data():
-    index = pd.MultiIndex.from_product([["subject"], ["S1", "S2", "S3"]], names=["subject", "sample"])
+    index = pd.MultiIndex.from_product([["participant"], ["S1", "S2", "S3"]], names=["participant", "sample"])
     return pd.DataFrame({"cortisol": [1.0, 3.0, 5.0], "amylase": [2.0, 6.0, 10.0]}, index=index)
 
 
@@ -35,7 +35,7 @@ def test_multianalyte_auc_post_equals_individual_calls():
 
 def multi_subject_data(cortisol, time=None):
     index = pd.MultiIndex.from_product(
-        [["s1", "s2", "s3"][: len(cortisol) // 3], ["S1", "S2", "S3"]], names=["subject", "sample"]
+        [["s1", "s2", "s3"][: len(cortisol) // 3], ["S1", "S2", "S3"]], names=["participant", "sample"]
     )
     data = pd.DataFrame({"cortisol": cortisol}, index=index)
     if time is not None:
@@ -116,14 +116,14 @@ def test_shared_time_column_with_nan_matches_sample_times_argument():
 
 
 def test_remove_s0_with_missing_s0_time():
-    index = pd.MultiIndex.from_product([["s1"], ["S0", "S1", "S2", "S3"]], names=["subject", "sample"])
+    index = pd.MultiIndex.from_product([["s1"], ["S0", "S1", "S2", "S3"]], names=["participant", "sample"])
     data = pd.DataFrame({"cortisol": [1.0, 3.0, 5.0, 7.0]}, index=index)
     result = auc(data, sample_times=[np.nan, -10, 0, 10], remove_s0=True, compute_auc_post=True)
     assert result.iloc[0].to_dict() == {"cortisol_auc_g": 100.0, "cortisol_auc_i": 40.0, "cortisol_auc_i_post": 10.0}
 
 
 def test_missing_time_inside_post_window_gives_nan_auc_i_post():
-    index = pd.MultiIndex.from_product([["s1"], ["S1", "S2", "S3", "S4"]], names=["subject", "sample"])
+    index = pd.MultiIndex.from_product([["s1"], ["S1", "S2", "S3", "S4"]], names=["participant", "sample"])
     data = pd.DataFrame({"cortisol": [1.0, 3.0, 5.0, 7.0]}, index=index)
     result = auc(data, sample_times=[-10, 0, np.nan, 20], compute_auc_post=True)
     assert np.isnan(result["cortisol_auc_i_post"].iloc[0])

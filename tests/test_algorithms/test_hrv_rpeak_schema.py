@@ -98,7 +98,7 @@ def test_compute_hrv_results_no_legacy_calls_and_new_defaults(protocol):
         warnings.simplefilter("error", FutureWarning)
         protocol.compute_hrv_results("hrv", sampling_rate_hz=FS)
     result = protocol.hrv_results["hrv"]
-    assert list(result.index.names) == ["subject", "phase"]
+    assert list(result.index.names) == ["participant", "phase"]
     assert result.shape == (8, 36)
     assert "HRV_MeanHR" in result.columns
     assert "HRV_HF" in result.columns  # frequency domain is part of the new default
@@ -310,7 +310,7 @@ def test_too_few_rpeaks_give_nan_row_and_warning_for_that_phase_only(protocol, r
     data = {s: {p: df.copy() for p, df in phases.items()} for s, phases in rpeak_data.items()}
     data["Vp01"]["Baseline"] = data["Vp01"]["Baseline"].iloc[:3]
     protocol.rpeak_data["Study"] = data
-    with pytest.warns(UserWarning, match="subject 'Vp01', phase 'Baseline'"):
+    with pytest.warns(UserWarning, match="participant 'Vp01', phase 'Baseline'"):
         protocol.compute_hrv_results("x", sampling_rate_hz=FS)
     ref, res = protocol.hrv_results["ref"], protocol.hrv_results["x"]
     assert res.loc[("Vp01", "Baseline")].isna().all()
@@ -389,7 +389,7 @@ def test_subphase_hrv_values_match_reference_slices():
         correction, extraction = resolve_hrv_algos("default", TIME_ONLY)
         expected = compute_hrv_from_rpeaks(ref, 250, correction, extraction).iloc[0]
         np.testing.assert_allclose(result.loc[("S1", "P", name)].to_numpy(float), expected.to_numpy(float), rtol=1e-12)
-    assert list(result.index.names) == ["subject", "phase", "subphase"]
+    assert list(result.index.names) == ["participant", "phase", "subphase"]
 
 
 def test_split_without_duplicate_removal_of_last_duration_zero():
