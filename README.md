@@ -201,7 +201,7 @@ data = get_stats_example()
 # t-tests (within-variable: time) on each questionnaire subscale separately (grouping data by subscale).
 pipeline = StatsPipeline(
     steps=[("prep", "normality"), ("test", "pairwise_ttests")],
-    params={"dv": "PANAS", "groupby": "subscale", "subject": "subject", "within": "time"},
+    params={"dv": "PANAS", "groupby": "subscale", "subject": "participant", "within": "time"},
 )
 
 # apply statistics pipeline on data

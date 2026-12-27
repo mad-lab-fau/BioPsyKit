@@ -16,6 +16,7 @@ from biopsykit.utils._datatype_validation_helper import (
     _assert_is_dtype,
     _assert_sample_columns_int,
 )
+from biopsykit.utils._participant_level import _resolve_participant_level
 from biopsykit.utils.exceptions import ValidationError
 
 __all__ = [
@@ -230,8 +231,8 @@ class _PepResultDataFrame(pd.DataFrame):
 SubjectConditionDataFrame = _SubjectConditionDataFrame | pd.DataFrame
 """:class:`~pandas.DataFrame` containing subject IDs and condition assignment in a standardized format.
 
-A ``SubjectConditionDataFrame`` has an index with subject IDs named ``subject`` and a column with the condition
-assignment named ``condition``.
+A ``SubjectConditionDataFrame`` has an index with participant IDs named ``participant`` (default, configurable via
+``participant_level``) and a column with the condition assignment named ``condition``.
 """
 
 SubjectConditionDict = dict[str, np.ndarray]
@@ -261,7 +262,7 @@ BiomarkerRawDataFrame = _BiomarkerRawDataFrame | pd.DataFrame
 
 Data needs to be in long-format and **must** have a :class:`pandas.MultiIndex` with index level names:
 
-* ``subject``: subject ID; can be number or string
+* ``participant``: participant ID (default name, configurable via ``participant_level``); can be number or string
 * ``sample``: saliva sample ID; can be number or string
 
 Additionally, the following index levels can be added to identify saliva values, such as:
@@ -278,7 +279,7 @@ SalivaRawDataFrame = _BiomarkerRawDataFrame | pd.DataFrame
 
 Data needs to be in long-format and **must** have a :class:`pandas.MultiIndex` with index level names:
 
-* ``subject``: subject ID; can be number or string
+* ``participant``: participant ID (default name, configurable via ``participant_level``); can be number or string
 * ``sample``: saliva sample ID; can be number or string
 
 Additionally, the following index levels can be added to identify saliva values, such as:
@@ -293,8 +294,9 @@ Additionally, the following index levels can be added to identify saliva values,
 SalivaFeatureDataFrame = _SalivaFeatureDataFrame | pd.DataFrame
 """:class:`~pandas.DataFrame` containing feature computed from saliva data in a standardized format.
 
-The resulting dataframe must at least have a ``subject`` index level and all column names need to begin with
-the saliva marker type (e.g. "cortisol"), followed by the feature name, separated by underscore '_'
+The resulting dataframe must at least have a ``participant`` index level (default name, configurable via
+``participant_level``) and all column names need to begin with the saliva marker type (e.g. "cortisol"), followed by
+the feature name, separated by underscore '_'.
 Additionally, the name of the column index needs to be `saliva_feature`.
 """
 
@@ -814,11 +816,13 @@ Each ``merged_dataframe`` is a :class:`~pandas.DataFrame` with the following for
 
 * Index: time. Name of index level: ``time``
 * Columns: time series data per subject, each subject has its own column.
-  Name of the column index level: ``subject``
+  Name of the column index level: ``participant``
 """
 
 
-def is_subject_condition_dataframe(data: SubjectConditionDataFrame, raise_exception: bool | None = True) -> bool | None:
+def is_subject_condition_dataframe(
+    data: SubjectConditionDataFrame, raise_exception: bool | None = True, participant_level: str | None = None
+) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.SubjectConditionDataFrame`.
 
     Parameters
@@ -827,6 +831,9 @@ def is_subject_condition_dataframe(data: SubjectConditionDataFrame, raise_except
         data to check if it is a ``SubjectConditionDataFrame``
     raise_exception : bool, optional
         whether to raise an exception or return a bool value
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Returns
     -------
@@ -847,7 +854,8 @@ def is_subject_condition_dataframe(data: SubjectConditionDataFrame, raise_except
     try:
         _assert_is_dtype(data, pd.DataFrame)
         _assert_has_multiindex(data, expected=False)
-        _assert_has_index_levels(data, index_levels=["subject"], match_atleast=False, match_order=True)
+        participant_level = _resolve_participant_level(data.index.names, participant_level)
+        _assert_has_index_levels(data, index_levels=[participant_level], match_atleast=False, match_order=True)
         _assert_has_columns(data, [["condition"]])
     except ValidationError as e:
         if raise_exception is True:
@@ -1244,7 +1252,10 @@ def is_merged_study_data_dict(data: MergedStudyDataDict, raise_exception: bool |
 
 
 def is_biomarker_raw_dataframe(
-    data: BiomarkerRawDataFrame, biomarker_type: str | Sequence[str], raise_exception: bool | None = True
+    data: BiomarkerRawDataFrame,
+    biomarker_type: str | Sequence[str],
+    raise_exception: bool | None = True,
+    participant_level: str | None = None,
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`.
 
@@ -1256,6 +1267,9 @@ def is_biomarker_raw_dataframe(
         type of saliva data (or sequence of saliva types) in the dataframe, e.g., "cortisol" or "amylase"
     raise_exception : bool, optional
         whether to raise an exception or return a bool value
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Returns
     -------
@@ -1280,7 +1294,10 @@ def is_biomarker_raw_dataframe(
             biomarker_type = [biomarker_type]
         _assert_is_dtype(data, pd.DataFrame)
         _assert_has_multiindex(data, nlevels=2, nlevels_atleast=True)
-        _assert_has_index_levels(data, index_levels=["subject", "sample"], match_atleast=True, match_order=False)
+        participant_level = _resolve_participant_level(data.index.names, participant_level)
+        _assert_has_index_levels(
+            data, index_levels=[participant_level, "sample"], match_atleast=True, match_order=False
+        )
         _assert_has_columns(data, [biomarker_type, [*biomarker_type, "time"]])
     except ValidationError as e:
         if raise_exception is True:
@@ -1293,7 +1310,10 @@ def is_biomarker_raw_dataframe(
 
 
 def is_saliva_raw_dataframe(
-    data: SalivaRawDataFrame, saliva_type: str | Sequence[str], raise_exception: bool | None = True
+    data: SalivaRawDataFrame,
+    saliva_type: str | Sequence[str],
+    raise_exception: bool | None = True,
+    participant_level: str | None = None,
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.SalivaRawDataFrame`.
 
@@ -1305,6 +1325,9 @@ def is_saliva_raw_dataframe(
         type of saliva data (or sequence of saliva types) in the dataframe, e.g., "cortisol" or "amylase"
     raise_exception : bool, optional
         whether to raise an exception or return a bool value
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Returns
     -------
@@ -1322,11 +1345,14 @@ def is_saliva_raw_dataframe(
         dataframe format
 
     """
-    return is_biomarker_raw_dataframe(data, saliva_type, raise_exception)
+    return is_biomarker_raw_dataframe(data, saliva_type, raise_exception, participant_level)
 
 
 def is_saliva_feature_dataframe(
-    data: SalivaFeatureDataFrame, saliva_type: str, raise_exception: bool | None = True
+    data: SalivaFeatureDataFrame,
+    saliva_type: str,
+    raise_exception: bool | None = True,
+    participant_level: str | None = None,
 ) -> bool | None:
     """Check whether dataframe is a :obj:`~biopsykit.utils.dtypes.SalivaFeatureDataFrame`.
 
@@ -1338,6 +1364,9 @@ def is_saliva_feature_dataframe(
         type of saliva data in the dataframe, e.g., "cortisol" or "amylase"
     raise_exception : bool, optional
         whether to raise an exception or return a bool value
+    participant_level : str, optional
+        name of the index level containing participant IDs or ``None`` to use the default name ``participant`` (the
+        former default name ``subject`` is still recognized, but deprecated). Default: ``None``
 
     Returns
     -------
@@ -1359,7 +1388,8 @@ def is_saliva_feature_dataframe(
         if saliva_type is None:
             raise ValidationError("`saliva_type` is None!")
         _assert_is_dtype(data, pd.DataFrame)
-        _assert_has_index_levels(data, index_levels="subject", match_atleast=True, match_order=False)
+        participant_level = _resolve_participant_level(data.index.names, participant_level)
+        _assert_has_index_levels(data, index_levels=participant_level, match_atleast=True, match_order=False)
         # _assert_has_column_levels(data, column_levels="saliva_feature", match_atleast=True, match_order=False)
         _assert_has_column_prefix(data.columns, prefix=saliva_type)
     except ValidationError as e:

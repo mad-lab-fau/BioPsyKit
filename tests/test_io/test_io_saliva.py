@@ -561,7 +561,7 @@ class TestIoSaliva:
             sample_times=sample_times,
             condition_list=condition_list,
         )
-        assert_frame_equal(data_out, expected)
+        assert_frame_equal(data_out, expected.rename_axis(index={"subject": "participant"}))
 
     @pytest.mark.parametrize(
         ("file_path", "expected"),
@@ -697,7 +697,14 @@ class TestIoSaliva:
             ("cortisol_wide_samples.csv", None, None, None, None, saliva_data_samples()),
             ("cortisol_wide_samples.csv", "subject", None, None, None, saliva_data_samples()),
             ("cortisol_wide_samples.csv", "subject", None, [0, 10, 20, 30], None, saliva_data_samples_time()),
-            ("cortisol_wide_samples_other_names.csv", "ID", None, None, None, saliva_data_samples()),
+            (
+                "cortisol_wide_samples_other_names.csv",
+                "ID",
+                None,
+                None,
+                None,
+                saliva_data_samples().rename_axis(index={"subject": "participant"}),
+            ),
             ("cortisol_wide_samples_condition.csv", None, None, None, None, saliva_data_samples_condition()),
             ("cortisol_wide_samples_condition.csv", None, "condition", None, None, saliva_data_samples_condition()),
             (
@@ -742,7 +749,7 @@ class TestIoPlateSampleIds:
         data_out = load_saliva_plate(file_path, saliva_type="cortisol")
 
         expected_index = pd.MultiIndex.from_product(
-            [["Vp01", "Vp02"], [f"S{sample}" for sample in range(12)]], names=["subject", "sample"]
+            [["Vp01", "Vp02"], [f"S{sample}" for sample in range(12)]], names=["participant", "sample"]
         )
         assert_index_equal(data_out.index, expected_index)
         # "Vp01 S10" and "Vp01 S1" are distinct samples with their own values
@@ -757,7 +764,7 @@ class TestIoPlateSampleIds:
         data_out = load_saliva_plate(file_path, saliva_type="cortisol", regex_str=r"(Vp\d+) (T\d+) (S\d+)")
 
         expected_index = pd.MultiIndex.from_product(
-            [["Vp01"], ["T1", "T10"], ["S1", "S10"]], names=["subject", "day", "sample"]
+            [["Vp01"], ["T1", "T10"], ["S1", "S10"]], names=["participant", "day", "sample"]
         )
         assert_index_equal(data_out.index, expected_index)
         assert data_out["cortisol"].tolist() == [0.0, 1.0, 2.0, 3.0]
@@ -789,7 +796,7 @@ class TestIoPlateSampleIds:
         data_out = load_biomarker_results(file_path, biomarker_type="cortisol")
 
         expected_index = pd.MultiIndex.from_product(
-            [["VP01"], ["T1", "T10"], ["B1", "B10"]], names=["subject", "day", "sample"]
+            [["VP01"], ["T1", "T10"], ["B1", "B10"]], names=["participant", "day", "sample"]
         )
         assert_index_equal(data_out.index, expected_index)
 

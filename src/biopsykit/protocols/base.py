@@ -19,6 +19,7 @@ from biopsykit.signals.ecg._rpeak_validation import _validate_sampling_rate_hz
 from biopsykit.signals.ecg.hrv_extraction import HrvExtraction
 from biopsykit.signals.ecg.outlier_correction import RPeakOutlierCorrectionHrvLipponen2019
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dtype
+from biopsykit.utils._participant_level import DEFAULT_PARTICIPANT_LEVEL, _get_participant_level
 from biopsykit.utils._types_internal import T, path_t
 from biopsykit.utils.data_processing import (
     add_subject_conditions,
@@ -37,6 +38,8 @@ from biopsykit.utils.dtypes import (
     HeartRateSubjectDataDict,
     SalivaFeatureDataFrame,
     SalivaRawDataFrame,
+    SubjectConditionDataFrame,
+    SubjectConditionDict,
     SubjectDataDict,
     is_hr_subject_data_dict,
     is_saliva_mean_se_dataframe,
@@ -54,6 +57,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         name: str,
         structure: dict[str, Any] | None = None,
         test_times: Sequence[int] | None = None,
+        participant_level: str | None = None,
         **kwargs,
     ):
         """Class representing a base class for psychological protocols and data collected within a study.
@@ -95,6 +99,10 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         test_times : list, optional
             start and end time of psychological test (in minutes) or ``None`` if the protocol has no particular test.
             ``test_times`` is then internally set to [0, 0]. Default: ``None``
+        participant_level : str, optional
+            name of the index level with participant IDs in the added data and in the computed results or
+            ``None`` to use the default name ``participant`` (the former default name ``subject`` is still recognized in
+            the added data, but deprecated). Default: ``None``
         **kwargs
             additional parameters to be passed to ``BaseProtocol``, such as:
 
@@ -151,6 +159,9 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         If protocol is not divided into different parts ``protocol_structure`` is set to ``None``.
         """
+
+        self.participant_level: str | None = participant_level
+        """Name of the index level with participant IDs or ``None`` to use the default name ``participant``."""
 
         self.saliva_types: Sequence[str] = []
         """List of saliva data types present in the study."""
@@ -414,11 +425,12 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             for key, value in data.items():
                 saliva_data[key] = self._add_saliva_data(value, key, sample_times[key])
             return saliva_data
-        is_raw = is_saliva_raw_dataframe(data, saliva_type, raise_exception=False)
+        participant_level = _get_participant_level(data, self.participant_level)
+        is_raw = is_saliva_raw_dataframe(data, saliva_type, raise_exception=False, participant_level=participant_level)
         is_mse = is_saliva_mean_se_dataframe(data, raise_exception=False)
         if not any([is_mse, is_raw]):
             try:
-                is_saliva_raw_dataframe(data, saliva_type)
+                is_saliva_raw_dataframe(data, saliva_type, participant_level=participant_level)
                 is_saliva_mean_se_dataframe(data)
             except ValidationError as e:
                 raise ValidationError(
@@ -512,7 +524,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             ``True`` to compute the mean heart rate per phase (and subphase, if present) for each subject and
             combine results into one dataframe. The resulting index level names of the dataframe can be provided as list
             in the ``params`` dictionary (key: ``mean_per_subject``). By default, the index level names are
-            ["subject", "phase"].
+            ["participant", "phase"] (see ``participant_level`` of the protocol).
             Default: ``True``
         add_conditions : bool, optional
             ``True`` to add subject conditions to dataframe data. Information on which subject belongs to which
@@ -552,21 +564,36 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             data_dict = split_dict_into_subphases(data_dict, param)
 
         if mean_per_subject:
+            dict_levels = [self._result_participant_level, "phase"]
             if split_into_subphases:
-                param = params.get("mean_per_subject", ["subject", "phase", "subphase"])
-            else:
-                param = params.get("mean_per_subject", ["subject", "phase"])
+                dict_levels.append("subphase")
+            param = params.get("mean_per_subject", dict_levels)
             data_dict = mean_per_subject_dict(data_dict, param, "heart_rate_bpm")
 
         if add_conditions:
             param = params.get("add_conditions")
-            data_dict = add_subject_conditions(data_dict, param)
+            data_dict = add_subject_conditions(data_dict, param, self._condition_list_level(param))
 
         if reindex:
             param = params.get("reindex")
             data_dict = BaseProtocol._reindex_df(data_dict, param)
 
         self.hr_results[result_id] = data_dict
+
+    @property
+    def _result_participant_level(self) -> str:
+        """Name of the participant level in computed results."""
+        return self.participant_level or DEFAULT_PARTICIPANT_LEVEL
+
+    def _available_participant_level(self, data: pd.DataFrame) -> str | None:
+        """Return the configured participant level if ``data`` has it, otherwise ``None`` (default names)."""
+        return self.participant_level if self.participant_level in data.index.names else None
+
+    def _condition_list_level(self, condition_list: SubjectConditionDataFrame | SubjectConditionDict) -> str | None:
+        """Return the participant level of a condition list (``None`` for the default names)."""
+        if isinstance(condition_list, pd.DataFrame):
+            return self._available_participant_level(condition_list)
+        return None
 
     @staticmethod
     def _reindex_df(data: pd.DataFrame, param: dict[str, Any]) -> pd.DataFrame:
@@ -635,8 +662,8 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             Default: ``False``
         dict_levels : list, optional
             list with names of dictionary levels which will also be the index level names of the resulting dataframe
-            or ``None`` to use default level names: ["subject", "phase"] (if ``split_into_subphases`` is ``False``)
-            or ["subject", "phase", "subphase"] (if ``split_into_subphases`` is ``True``).
+            or ``None`` to use default level names: ["participant", "phase"] (if ``split_into_subphases`` is ``False``)
+            or ["participant", "phase", "subphase"] (if ``split_into_subphases`` is ``True``).
         sampling_rate_hz : float
             sampling rate of the ECG signal the R-peaks were extracted from in Hz (keyword-only, required).
         hrv_r_peak_correction_algo : RPeakOutlierCorrectionHrvLipponen2019 or None or "default", optional
@@ -671,7 +698,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         if study_part is None:
             study_part = "Study"
         if dict_levels is None:
-            dict_levels = ["subject", "phase"]
+            dict_levels = [self._result_participant_level, "phase"]
             if split_into_subphases:
                 dict_levels.append("subphase")
 
@@ -696,7 +723,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         if add_conditions:
             param = params.get("add_conditions")
-            hrv_result = add_subject_conditions(hrv_result, param)
+            hrv_result = add_subject_conditions(hrv_result, param, self._condition_list_level(param))
         self.hrv_results[result_id] = hrv_result
 
     def _compute_hrv_dict(
@@ -711,7 +738,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         result_dict = {}
         for key, value in tqdm(list(rpeak_dict.items()), desc=dict_levels[0]):
             _assert_is_dtype(value, (dict, pd.DataFrame))
-            # names the subject, phase, ... in warnings, e.g., "subject 'Vp01', phase 'Baseline'"
+            # names the subject, phase, ... in warnings, e.g., "participant 'Vp01', phase 'Baseline'"
             key_labels = [*labels, f"{dict_levels[0]} '{key}'"]
             if isinstance(value, dict):
                 # nested dictionary
@@ -819,11 +846,12 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         if merge_dict:
             param = params.get("merge_dict")
+            param = param or ["phase", self._result_participant_level]
             data_dict = merge_study_data_dict(data_dict, param)
 
         if add_conditions:
             param = params.get("add_conditions")
-            data_dict = split_subject_conditions(data_dict, param)
+            data_dict = split_subject_conditions(data_dict, param, self._condition_list_level(param))
 
         self.hr_ensemble[ensemble_id] = data_dict
 
@@ -895,10 +923,11 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         data_dict = BaseProtocol._compute_hr_above_baseline(data_dict)
 
-        result_data = pd.concat(data_dict, names=["subject"]).unstack()
+        result_data = pd.concat(data_dict, names=[self._result_participant_level]).unstack()
 
         if add_conditions:
             param = params.get("add_conditions")
+            param = param.rename_axis(index=self._result_participant_level)
             result_data = result_data.join(param.set_index("condition", append=True))
             index_levels = result_data.index.names
             result_data = result_data.reorder_levels([index_levels[-1], *index_levels[:-1]])
@@ -973,10 +1002,11 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         data_dict = BaseProtocol._compute_hrv_above_baseline(data_dict, data_dict_baseline, hrv_columns)
 
-        result_data = pd.concat(data_dict, names=["subject"]).unstack()
+        result_data = pd.concat(data_dict, names=[self._result_participant_level]).unstack()
 
         if add_conditions:
             param = params.get("add_conditions")
+            param = param.rename_axis(index=self._result_participant_level)
             result_data = result_data.join(param.set_index("condition", append=True))
             index_levels = result_data.index.names
             result_data = result_data.reorder_levels([index_levels[-1], *index_levels[:-1]])
@@ -1276,6 +1306,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             sample_times=sample_times,
             test_times=self.test_times,
             sample_times_absolute=True,
+            participant_level=self.participant_level,
             **kwargs,
         )
 
@@ -1348,7 +1379,13 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
         """
         # TODO: add support for computing saliva features
         return plot.saliva_feature_boxplot(
-            self.saliva_data[saliva_type], x, saliva_type, feature, stats_kwargs, **kwargs
+            self.saliva_data[saliva_type],
+            x,
+            saliva_type,
+            feature,
+            stats_kwargs,
+            participant_level=self.participant_level,
+            **kwargs,
         )
 
     @staticmethod
@@ -1535,6 +1572,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
             Plot generic data as lineplot with mean and standard error
 
         """
-        data = mean_se_per_phase(self.hr_results[result_id])
+        data = self.hr_results[result_id]
+        data = mean_se_per_phase(data, self._available_participant_level(data))
         kwargs.update(self.hr_mean_plot_params)
         return plot.hr_mean_plot(data=data, **kwargs)

@@ -859,8 +859,8 @@ def _get_group_cols(
     group_cols : str or list of str
         list of index levels and column names to group by
     group_type : str
-        which index level should be grouped by: 'subject' (for computing features per subject, along 'sample' axis)
-        or 'sample' (for computing values per sample, along 'subject' axis)
+        index level that is aggregated and therefore removed from the default group columns: 'sample' (for computing
+        features per participant) or the name of the participant level (for computing values per sample)
     function_name : str
         function name for error message: 'standard_features' or 'mean_se'
 

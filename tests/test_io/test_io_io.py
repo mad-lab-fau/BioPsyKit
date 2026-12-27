@@ -62,6 +62,11 @@ def time_log_not_continuous_correct():
     return df
 
 
+def _participant_index(data):
+    """Rename the legacy level ``subject`` (kept only if the file column has this name) to the default name."""
+    return data.rename_axis(index={"subject": "participant"})
+
+
 def subject_condition_list_correct():
     return pd.DataFrame(
         ["Intervention", "Control", "Control", "Intervention"],
@@ -242,7 +247,7 @@ class TestIoIo:
                 None,
                 None,
                 True,
-                time_log_correct(),
+                _participant_index(time_log_correct()),
             ),
             (
                 "time_log_not_continuous_other_index_names.csv",
@@ -251,7 +256,7 @@ class TestIoIo:
                 None,
                 None,
                 False,
-                time_log_not_continuous_correct(),
+                _participant_index(time_log_not_continuous_correct()),
             ),
             (
                 "time_log.csv",
@@ -350,7 +355,12 @@ class TestIoIo:
     @pytest.mark.parametrize(
         ("file_path", "subject_col", "condition_col", "expected"),
         [
-            ("condition_list_other_column_names.csv", "ID", "Group", subject_condition_list_correct()),
+            (
+                "condition_list_other_column_names.csv",
+                "ID",
+                "Group",
+                _participant_index(subject_condition_list_correct()),
+            ),
         ],
     )
     def test_load_subject_condition_list_other_columns(self, file_path, subject_col, condition_col, expected):
@@ -468,7 +478,7 @@ class TestIoIo:
         file_path = tmp_path.joinpath("results.xlsx")
         write_result_dict(data, file_path)
         loaded = pd.read_excel(file_path, index_col=[0, 1])
-        expected = pd.concat(data, names=["subject"])
+        expected = pd.concat(data, names=["participant"])
         assert_frame_equal(loaded, expected)
 
     def test_write_result_dict_cleans_up_on_failed_write(self, tmp_path, monkeypatch):

@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 from sklearn.pipeline import Pipeline
 
+from biopsykit.utils._participant_level import _resolve_participant_level
+
 __all__ = ["factorize_subject_id", "prepare_df_sklearn", "split_train_test", "strip_df", "strip_labels"]
 
 
@@ -80,7 +82,8 @@ def factorize_subject_id(
     data : :class:`~pandas.DataFrame` or :class:`~pandas.Series`
         input data
     subject_col : str, optional
-        name of index level containing subject IDs or ``None`` to use default column name ("subject").
+        name of index level containing participant IDs or ``None`` to use the default name ``participant`` (the former
+        default name ``subject`` is still recognized, but deprecated).
         Default: ``None``
 
     Returns
@@ -91,10 +94,8 @@ def factorize_subject_id(
         The unique subject ID values.
 
     """
-    if subject_col is None:
-        subject_col = "subject"
-
     if isinstance(data, pd.DataFrame):
+        subject_col = _resolve_participant_level(data.index.names, subject_col)
         data = data.index.get_level_values(subject_col)
     groups, keys = pd.factorize(data)
     return groups, keys
@@ -125,7 +126,8 @@ def prepare_df_sklearn(
         name of index level containing class labels or ``None`` to use default column name ("label").
         Default: ``None``
     subject_col : str, optional
-        name of index level containing subject IDs or ``None`` to use default column name ("subject").
+        name of index level containing participant IDs or ``None`` to use the default name ``participant`` (the former
+        default name ``subject`` is still recognized, but deprecated).
         Default: ``None``
     print_summary : bool, optional
         ``True`` to print a summary of the shape of the data and label arrays, the number of groups and the class

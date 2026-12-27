@@ -59,7 +59,7 @@ class CAR(BaseProtocol):
 
         """
         data = self.saliva_data[saliva_type]
-        is_saliva_raw_dataframe(data, saliva_type)
+        is_saliva_raw_dataframe(data, saliva_type, participant_level=self.participant_level)
 
         stored_order = getattr(self, "_saliva_sample_order", {}).get(saliva_type)
         requested_order = kwargs.pop("order", stored_order)

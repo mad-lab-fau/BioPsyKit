@@ -142,7 +142,10 @@ def get_condition_list_example() -> SubjectConditionDataFrame:
 
     """
     return load_subject_condition_list(
-        _get_data("condition_list.csv"), subject_col="subject", condition_col="condition"
+        _get_data("condition_list.csv"),
+        subject_col="subject",
+        condition_col="condition",
+        participant_level="participant",
     )
 
 
@@ -164,7 +167,8 @@ def get_saliva_example_plate_format(
         column name of the Excel sheet containing saliva data to be analyzed.
         Default: Select default column name based on ``biomarker_type``, e.g. ``cortisol`` => ``cortisol (nmol/l)``
     id_col_names: list of str, optional
-        names of the extracted ID column names. ``None`` to use the default column names (['subject', 'day', 'sample'])
+        names of the extracted ID column names. ``None`` to use the default column names
+        (['participant', 'day', 'sample'])
     regex_str: str, optional
         regular expression to extract subject ID, day ID and sample ID from the sample identifier.
         ``None`` to use default regex string (``r"(Vp\d+) (S\d+)"``)
@@ -215,6 +219,7 @@ def get_saliva_example(sample_times: Sequence[int] | None = None) -> SalivaRawDa
         saliva_type="cortisol",
         condition_col="condition",
         sample_times=sample_times,
+        participant_level="participant",
     )
 
 
@@ -293,7 +298,7 @@ def get_hr_result_sample() -> pd.DataFrame:
         dataframe with heart rate results example data
 
     """
-    return load_long_format_csv(_get_data("hr_result_sample.csv"))
+    return load_long_format_csv(_get_data("hr_result_sample.csv")).rename_axis(index={"subject": "participant"})
 
 
 def get_hr_ensemble_sample() -> dict[str, pd.DataFrame]:
@@ -527,7 +532,7 @@ def get_time_log_example() -> pd.DataFrame:
         functions :func:`~biopsykit.example_data.get_ecg_example` and :func:`~biopsykit.example_data.get_ecg_example_02`
 
     """
-    return load_time_log(_get_data("ecg_time_log.xlsx"))
+    return load_time_log(_get_data("ecg_time_log.xlsx"), participant_level="participant")
 
 
 def get_questionnaire_example_wrong_range() -> pd.DataFrame:
@@ -546,7 +551,7 @@ def get_questionnaire_example_wrong_range() -> pd.DataFrame:
         dataframe with questionnaire example data where the items of the PSS questionnaire are coded in the wrong range
 
     """
-    return load_questionnaire_data(_get_data("questionnaire_sample_wrong_range.csv"))
+    return load_questionnaire_data(_get_data("questionnaire_sample_wrong_range.csv"), participant_level="participant")
 
 
 def get_questionnaire_example() -> pd.DataFrame:
@@ -558,7 +563,7 @@ def get_questionnaire_example() -> pd.DataFrame:
         dataframe with questionnaire example data
 
     """
-    return load_questionnaire_data(_get_data("questionnaire_sample.csv"))
+    return load_questionnaire_data(_get_data("questionnaire_sample.csv"), participant_level="participant")
 
 
 def get_stats_example() -> pd.DataFrame:
@@ -570,4 +575,4 @@ def get_stats_example() -> pd.DataFrame:
         dataframe with example data that can be used for statistical analysis
 
     """
-    return load_long_format_csv(_get_data("stats_sample.csv"))
+    return load_long_format_csv(_get_data("stats_sample.csv")).rename_axis(index={"subject": "participant"})

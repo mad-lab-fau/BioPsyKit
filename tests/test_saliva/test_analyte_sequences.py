@@ -27,7 +27,7 @@ def raw_data():
             "condition": ["b"] * 4 + ["a"] * 4,
         },
         index=pd.MultiIndex.from_product(
-            [["s1", "s2"], ["pre", "during", "post", "followup"]], names=["subject", "sample"]
+            [["s1", "s2"], ["pre", "during", "post", "followup"]], names=["participant", "sample"]
         ),
     )
 
