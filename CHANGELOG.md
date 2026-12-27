@@ -2,11 +2,6 @@
 
 ## Unreleased
 
-### New Features
-
-- `biopsykit.questionnaires.utils.zero_pad_columns`: Add a `subset` argument to pad item numbers in selected
-  columns. The selected columns determine the padding width.
-
 ### Breaking changes
 
 - `biopsykit.protocols.cft`: The `CFT` protocol methods (`baseline_hr`, `extract_cft_interval`, `onset`,
@@ -129,6 +124,9 @@
   timestamps (`NaT`) give NaN power and `NaT` coordinates only for the windows that contain them. Gaps inside a window
   and a `sampling_rate_hz` that differs from the index spacing are not detected (the caller is responsible for the
   sampling rate). Without `mne`, `extract` raises an `ImportError` (`biopsykit[mne]` extra) (#119).
+- `biopsykit.questionnaires.utils`: `zero_pad_columns` has a new keyword argument `subset` to zero-pad only the selected
+  columns; the padding width is determined from these columns only. An empty `subset` leaves all labels unchanged and
+  unknown labels raise a `KeyError` before the dataframe is changed. The default (`None`) still pads all columns (#41).
 
 ### Bugfixes
 
@@ -264,6 +262,17 @@
   `WearDetection.cut_to_wear_block(data, None)` returns empty data, and `predict_pipeline_acceleration` returns an empty
   dict for such input (as for other inputs without a usable result) instead of raising. Results for data with at least
   one wear block are unchanged; code that calls `get_major_wear_block` itself must check for `None`.
+- `biopsykit.stats.multicoll`: `remove_multicollinearity_correlation` also removes features with an absolute
+  correlation of exactly 1 with a preceding feature (e.g., duplicated or rescaled columns); the first of these columns
+  is kept. Before, all of them were kept, so the selected features change for data with perfectly correlated columns.
+  Example: for `a = [1, 2, 3, 4, 5]`, `b = 2 * a`, `c = [2, 1, 5, 3, 4]` and the default threshold, the result has the
+  columns `a`, `c` instead of `a`, `b`, `c` (#164).
+- `biopsykit.utils.data_processing`: `exclude_subjects` removes all listed subjects that exist in a dataframe even if
+  some of the passed IDs do not exist in it (it still warns). Before, no subject was removed from that dataframe, so
+  results computed after such an exclusion can change (#165).
+- `biopsykit.signals.rsp`: `RspProcessor.rsp_compute_rate` returns NaN if fewer than two valid respiration cycles are
+  detected (e.g., constant or empty signals, or a single breath). Before, it raised an `IndexError` or `ValueError`.
+  Results for signals with two or more valid cycles are unchanged (#103).
 
 ## Version 0.15.0 - December 25, 2026
 
@@ -708,14 +717,10 @@
   without sample labels. The default (`None`) skips the check (#111).
 
 ### Bugfixes
-- `biopsykit.signals.rsp`: `RspProcessor.rsp_compute_rate` returns NaN instead of raising an `IndexError` or
-  `ValueError` for signals without any detectable respiration cycle, e.g. constant signals (#103).
 - `biopsykit.signals.ecg`: The actions of the statistical RR outlier detectors return `self` again, so calls can be
   chained as for all other tpcp algorithms (#57).
 - `biopsykit.signals.ecg`: `HrvExtraction` no longer overwrites its parameter `hrv_types`, and `hrv_extraction_algo`
   stays unchanged after `extract` (#58).
-- `biopsykit.stats.multicoll`: `remove_multicollinearity_correlation` now removes features with an absolute
-  correlation of exactly 1 (e.g., duplicated or rescaled columns). Before, these were kept.
 - `biopsykit.io.saliva`, `biopsykit.io.biomarker`: The default `regex_str` of `load_saliva_plate` (and
   `biopsykit.example_data.get_saliva_example_plate_format`) is now `r"(Vp\d+) (S\d+)"` instead of `r"(Vp\d+) (S\d)"`,
   and the default of `load_biomarker_results` is `r"(VP\d+)-(T\w+)-(B\w+)"` instead of `r"(VP\d+)-(T\w)-(B\w)"`.
@@ -729,8 +734,6 @@
 - `biopsykit.saliva`: `standard_features` accepts data columns in `group_cols` for single and multiple
   analytes. With `keep_index=True`, aggregated rows are matched to original participant IDs by grouping keys
   (#136). Removing the first saliva sample retains participants with no remaining samples as NaN.
-- `biopsykit.utils.data_processing`: `exclude_subjects` removes all subjects that exist in a dataframe even if
-  some of the passed IDs do not exist in it (it still warns). Before, no subject was removed from that dataframe.
 - `biopsykit.signals.icg`: `IcgPreprocessingBandpass.clean` casts integer input to float64 before filtering to
   prevent overflow in the reflected edge padding of `sosfiltfilt` (Butterworth and elliptic). Integers above
   2**53 in magnitude may lose precision. For example, with `np.arange(200, dtype=np.uint16)` at 100 Hz, the first
