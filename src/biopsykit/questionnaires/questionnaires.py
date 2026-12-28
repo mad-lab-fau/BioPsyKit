@@ -91,6 +91,9 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
       >= 65 and < 75 = 2, < 65 = 3
     * Sleep latency (minutes, before adding Question 5a): <= 15 = 0, > 15 and <= 30 = 1, > 30 and <= 60 = 2, > 60 = 3
 
+    If an answer to Questions 1 - 9 is missing, all components computed from it and the total index are missing (NaN).
+    The only exception is Question 5j ("other reasons"), which counts as 0 if it is missing.
+
 
     References
     ----------
@@ -149,7 +152,11 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     # Sleep Disturbances: Use all questions from 5, except 05a and 05j_text
     sdist = data.filter(regex="05").iloc[:, :]
     # 05j_text does not need to be dropped since it was already excluded previously
-    sdist = sdist.drop(columns=sdist.filter(regex="05a")).sum(axis=1, min_count=1)
+    sdist = sdist.drop(columns=sdist.filter(regex="05a"))
+    # a missing 05j ("other reasons") counts as 0, any other missing item gives a missing component
+    other_reasons = sdist.filter(regex="05j").columns
+    sdist[other_reasons] = sdist[other_reasons].fillna(0)
+    sdist = sdist.sum(axis=1, skipna=False)
     # Bin scale: 0 = 0, 1-9 = 1, 10-18 = 2, 19-27 = 3
     sdist = bin_scale(sdist, bins=[-1, 0, 9, 18, 27])
 
@@ -157,7 +164,7 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     sm = data.filter(regex="07").iloc[:, 0]
 
     # Daytime Dysfunction: Sum questions 8 and 9
-    dd = data.filter(regex="0[89]").sum(axis=1, min_count=1)
+    dd = data.filter(regex="0[89]").sum(axis=1, skipna=False)
     # Bin scale: 0 = 0, 1-2 = 1, 3-4 = 2, 5-6 = 3
     dd = bin_scale(dd, bins=[-1, 0, 2, 4], inplace=False, last_max=True)
 
@@ -186,7 +193,8 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     }
 
     data = pd.DataFrame(psqi_data, index=data.index)
-    data[score_name + "_TotalIndex"] = data.sum(axis=1, min_count=1)
+    # the total index is missing if any component is missing
+    data[score_name + "_TotalIndex"] = data.sum(axis=1, skipna=False)
     return data
 
 

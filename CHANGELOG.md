@@ -183,6 +183,10 @@
     higher.
   - A sleep latency of 0 min and a sleep duration of 0 h are scored. Before, the affected components were missing and
     the total index was the sum of the others. Non-integer latencies are accepted, too.
+  - Missing (NaN) answers to questions 1-9 are no longer ignored: `SleepDisturbances` (questions 5b-5i),
+    `DaytimeDysfunction` (questions 8 and 9), and `TotalIndex` are missing if any value they are computed from is
+    missing. Before, the available values were summed, so these scores could be too low. Only a missing question 5j
+    still counts as 0.
   - A missing (NaN) sleep duration, bedtime, or getting up time gives missing components for this participant only.
     Before, a missing duration raised an error and a missing time gave a score computed from an invalid time in bed.
   - Negative or infinite latencies and durations raise a `ValueRangeError`. Before, a negative value could shift the

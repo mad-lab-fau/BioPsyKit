@@ -4487,7 +4487,17 @@ class TestQuestionnaires:
 
     @pytest.mark.parametrize(
         ("missing_items", "score"),
-        [("05[b-j]", "SleepDisturbances"), ("0[89]", "DaytimeDysfunction")],
+        [
+            ("05[b-j]", "SleepDisturbances"),
+            ("05b", "SleepDisturbances"),
+            ("05i", "SleepDisturbances"),
+            ("05a", "SleepLatency"),
+            ("06", "SubjectiveSleepQuality"),
+            ("07", "UseSleepMedication"),
+            ("0[89]", "DaytimeDysfunction"),
+            ("08", "DaytimeDysfunction"),
+            ("09", "DaytimeDysfunction"),
+        ],
     )
     def test_psqi_missing_sum_items(self, missing_items, score):
         data = pd.DataFrame({f"PSQI_05{item}": [0.0] for item in "abcdefghij"})
@@ -4503,7 +4513,16 @@ class TestQuestionnaires:
         )
         data.loc[:, data.filter(regex=missing_items).columns] = np.nan
         data_out = psqi(data)
-        assert pd.isna(data_out.loc[0, f"PSQI_{score}"]), f"All-missing PSQI {score} must be NaN"
+        assert pd.isna(data_out.loc[0, f"PSQI_{score}"]), f"PSQI {score} must be NaN if an item is missing"
+        assert pd.isna(data_out.loc[0, "PSQI_TotalIndex"]), "PSQI total index must be NaN if a component is missing"
+        assert data_out.loc[0].isna().sum() == 2, "all other components must be unchanged"
+
+    def test_psqi_missing_other_reasons(self):
+        # question 5j counts as 0 if it is missing
+        data = self._psqi_data(PSQI_05b=[1, 1, 0], PSQI_05j=[0, np.nan, np.nan])
+        data_out = psqi(data)
+        assert data_out["PSQI_SleepDisturbances"].tolist() == [1, 1, 0]
+        assert data_out["PSQI_TotalIndex"].tolist() == [1, 1, 0]
 
     @staticmethod
     def _psqi_data(**kwargs):
@@ -4574,7 +4593,7 @@ class TestQuestionnaires:
         data_out = psqi(data)
         pd.testing.assert_series_equal(data_out.loc[0], expected)
         assert data_out.columns[data_out.loc[1].isna()].tolist() == [
-            col for col in data_out.columns if col.removeprefix("PSQI_") in missing
+            col for col in data_out.columns if col.removeprefix("PSQI_") in [*missing, "TotalIndex"]
         ]
 
     @pytest.mark.parametrize("column", ["PSQI_02", "PSQI_04"])
