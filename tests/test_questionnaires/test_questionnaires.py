@@ -4504,3 +4504,85 @@ class TestQuestionnaires:
         data.loc[:, data.filter(regex=missing_items).columns] = np.nan
         data_out = psqi(data)
         assert pd.isna(data_out.loc[0, f"PSQI_{score}"]), f"All-missing PSQI {score} must be NaN"
+
+    @staticmethod
+    def _psqi_data(**kwargs):
+        data = {f"PSQI_05{item}": 0 for item in "abcdefghij"}
+        data.update(PSQI_01="23:00:00", PSQI_02=10, PSQI_03="07:00:00", PSQI_04=8)
+        data.update(PSQI_06=0, PSQI_07=0, PSQI_08=0, PSQI_09=0)
+        data.update(kwargs)
+        return pd.DataFrame(data, index=range(max(len(v) if isinstance(v, list) else 1 for v in data.values())))
+
+    def test_psqi_sleep_duration_limits(self):
+        data_out = psqi(self._psqi_data(PSQI_04=[0, 4.95, 5, 5.99, 6, 6.5, 6.99, 7, 7.5, 8]))
+        assert data_out["PSQI_SleepDuration"].tolist() == [3, 3, 2, 2, 1, 1, 1, 0, 0, 0]
+
+    @pytest.mark.parametrize(
+        ("bed_time", "wake_time", "duration", "expected"),
+        [
+            ("23:00:00", "07:00:00", 6.8, 0),  # 85 %
+            ("22:55:00", "06:00:00", 6, 1),  # 84.7 %
+            ("23:00:00", "07:00:00", 6, 1),  # 75 %
+            ("22:58:00", "07:00:00", 6, 2),  # 74.7 %
+            ("23:00:00", "07:00:00", 5.2, 2),  # 65 %
+            ("22:58:00", "06:42:00", 5, 3),  # 64.7 %
+            ("23:00:00", "07:00:00", 0, 3),  # 0 %
+            ("23:00:00", "07:00:00", 9, 0),  # more than 100 %
+            ("00:30:00", "07:30:00", 7, 0),  # bedtime after midnight
+        ],
+    )
+    def test_psqi_sleep_efficiency_limits(self, bed_time, wake_time, duration, expected):
+        data_out = psqi(self._psqi_data(PSQI_01=bed_time, PSQI_03=wake_time, PSQI_04=duration))
+        assert data_out.loc[0, "PSQI_HabitualSleepEfficiency"] == expected
+
+    @pytest.mark.parametrize(("percent", "expected"), [(65, 2), (75, 1), (85, 0)])
+    def test_psqi_sleep_efficiency_floating_point(self, percent, expected):
+        # efficiency is exactly on the limit for every time in bed, regardless of floating point noise
+        minutes = np.arange(1, 24 * 60)
+        data = self._psqi_data(PSQI_04=(minutes / 60 * percent / 100).tolist())
+        data["PSQI_01"] = pd.Timedelta(0)
+        data["PSQI_03"] = pd.to_timedelta(minutes, unit="min")
+        assert (psqi(data)["PSQI_HabitualSleepEfficiency"] == expected).all()
+
+    def test_psqi_sleep_latency_limits(self):
+        # the results for question 5a = 0 and 5a = 1 together distinguish all four latency classes
+        latency = [0, 15, 15.5, 30, 30.5, 60, 60.5, 90]
+        data_out = psqi(self._psqi_data(PSQI_02=latency))
+        assert data_out["PSQI_SleepLatency"].tolist() == [0, 0, 1, 1, 1, 1, 2, 2]
+        data_out = psqi(self._psqi_data(PSQI_02=latency, PSQI_05a=1))
+        assert data_out["PSQI_SleepLatency"].tolist() == [1, 1, 1, 1, 2, 2, 2, 2]
+
+    def test_psqi_zero_values_total(self):
+        data_out = psqi(self._psqi_data(PSQI_02=[0, 10], PSQI_04=[8, 0], PSQI_05a=[2, 0]))
+        assert data_out.notna().all(axis=None)
+        assert data_out["PSQI_TotalIndex"].tolist() == [1, 6]
+
+    @pytest.mark.parametrize(
+        ("column", "missing"),
+        [
+            ("PSQI_01", ["HabitualSleepEfficiency"]),
+            ("PSQI_02", ["SleepLatency"]),
+            ("PSQI_03", ["HabitualSleepEfficiency"]),
+            ("PSQI_04", ["SleepDuration", "HabitualSleepEfficiency"]),
+        ],
+    )
+    def test_psqi_missing_sleep_items(self, column, missing):
+        data = self._psqi_data(PSQI_06=[1, 1])
+        expected = psqi(data).loc[0]
+        data[column] = data[column].astype(object)
+        data.loc[1, column] = np.nan
+        data_out = psqi(data)
+        pd.testing.assert_series_equal(data_out.loc[0], expected)
+        assert data_out.columns[data_out.loc[1].isna()].tolist() == [
+            col for col in data_out.columns if col.removeprefix("PSQI_") in missing
+        ]
+
+    @pytest.mark.parametrize("column", ["PSQI_02", "PSQI_04"])
+    @pytest.mark.parametrize("value", [-1, np.inf])
+    def test_psqi_invalid_sleep_items(self, column, value):
+        with pytest.raises(ValueRangeError):
+            psqi(self._psqi_data(**{column: value}))
+
+    def test_psqi_identical_bed_times(self):
+        with pytest.raises(ValueError, match="identical"):
+            psqi(self._psqi_data(PSQI_03="23:00:00"))
