@@ -1,6 +1,5 @@
 """Module for importing data recorded by the Biopac system."""
 
-import datetime
 from collections.abc import Sequence
 from typing import ClassVar
 
@@ -14,16 +13,17 @@ except ImportError as e:
 
 import pandas as pd
 
+from biopsykit.io._recording import _SecondsRecording
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
 from biopsykit.utils._deprecation import _renamed_attribute_getter
-from biopsykit.utils._types_internal import path_t, str_t
+from biopsykit.utils._types_internal import path_t
 
 __all__ = ["BiopacRecording"]
 
 __getattr__ = _renamed_attribute_getter(__name__, {"BiopacDataset": "BiopacRecording"})
 
 
-class BiopacRecording:
+class BiopacRecording(_SecondsRecording):
     """Class for loading and processing Biopac data."""
 
     _CHANNEL_NAME_MAPPING: ClassVar[dict[str, str]] = {
@@ -36,11 +36,7 @@ class BiopacRecording:
         "SYNC": "sync",
     }
 
-    _start_time_unix: pd.Timestamp
-    _tz: str
     _event_markers: Sequence[bioread.reader.EventMarker] | None = None
-    _data: ClassVar[dict[str, pd.DataFrame]] = {}
-    _sampling_rate: ClassVar[dict[str, int]] = {}
 
     def __init__(
         self,
@@ -50,7 +46,11 @@ class BiopacRecording:
         event_markers: Sequence[bioread.reader.EventMarker] | None = None,
         tz: str | None = None,
     ):
-        """Get new recording instance.
+        """Initialize a recording with elapsed seconds as the stream indices.
+
+        Use ``data_as_df(datastreams=None, index=None, start_time=None)`` to select streams,
+        choose a time representation or override the start. See :class:`~biopsykit.io.Recording`
+        for the shared export options and :class:`~biopsykit.io.RecordingMetadata` for metadata.
 
         .. note::
             Usually you shouldn't use this init directly.
@@ -72,16 +72,10 @@ class BiopacRecording:
             Timezone of the recording, if present or ``None`` if no timezone is available.
 
         """
-        self._data = data_dict
-        for name, data in data_dict.items():
-            setattr(self, name, data)
-        for name, sampling_rate in sampling_rate_dict.items():
-            setattr(self, f"sampling_rate_hz_{name}", sampling_rate)
-        setattr(self, "channels", list(self._data.keys()))
-        self._sampling_rate = sampling_rate_dict
+        super().__init__(data_dict, sampling_rate_dict, tz=tz)
+        self._set_channel_attributes()
         self._start_time_unix = start_time
         self._event_markers = event_markers
-        self._tz = tz
 
     @classmethod
     def from_acq_file(
@@ -128,58 +122,9 @@ class BiopacRecording:
         )
 
     @property
-    def start_time_unix(self) -> pd.Timestamp | None:
-        """Start time of the recording in UTC time."""
-        return self._start_time_unix
-
-    @property
-    def timezone(self) -> str:
-        """Timezone of the recording."""
-        return self._tz
-
-    @property
     def event_markers(self):
         """Event markers set in the AcqKnowledge software during the recording."""
         return self._event_markers
-
-    def data_as_df(
-        self,
-        datastreams: str_t | None = None,
-        index: str | None = None,
-        start_time: str | datetime.datetime | pd.Timestamp | None = None,
-    ) -> pd.DataFrame:
-        """Return all data as one combined :class:`pandas.DataFrame`.
-
-        Parameters
-        ----------
-        datastreams : str, optional
-            name(s) of datastream to return in dataframe. If ``None``, all datastreams are returned.
-        index : str, optional
-            Specify which index should be used for the recording. The options are:
-            * "time": For the time in seconds since the first sample
-            * "utc": For the utc time stamp of each sample
-            * "utc_datetime": for a pandas DateTime index in UTC time
-            * "local_datetime": for a pandas DateTime index in the timezone set for the session
-            * None: For a simple index (0...N)
-        start_time : str, :class:`datetime.datetime`, :class:`pandas.Timestamp`, optional
-            Start time of the recording. Can be used to provide a custom start time if no start time can be inferred
-            from the recording or to overwrite the start time extracted from the recording.
-
-        """
-        # sanitize datastreams input
-        datastreams = self._sanitize_datastreams_input(datastreams)
-
-        # assert that all datastreams have the same sampling rate
-        sampling_rates = {self._sampling_rate[datastream] for datastream in datastreams}
-        if len(sampling_rates) > 1:
-            raise ValueError("All datastreams must have the same sampling rate for combining it into one DataFrame!")
-
-        # get datastreams from dict
-        data = [self._data[datastream] for datastream in datastreams]
-        data = pd.concat(data, axis=1)
-
-        data = self._add_index(data, index, start_time=start_time)
-        return data
 
     @classmethod
     def _extract_channel_information(
@@ -208,59 +153,3 @@ class BiopacRecording:
                     break
 
         return dict_channel_data, dict_sampling_rate
-
-    def _add_index(self, data: pd.DataFrame, index: str, start_time: pd.Timestamp | None = None) -> pd.DataFrame:
-        index_names = {
-            None: "n_samples",
-            "time": "t",
-            "utc": "utc",
-            "utc_datetime": "date",
-            "local_datetime": f"date ({self.timezone})",
-        }
-        if index and index not in index_names:
-            raise ValueError(f"Supplied value for index ({index}) is not allowed. Allowed values: {index_names.keys()}")
-        index_name = index_names[index]
-        data.index.name = index_name
-
-        if index == "time":
-            return data
-        if index is None:
-            data = data.reset_index(drop=True)
-            data.index.name = index_name
-            return data
-
-        if start_time is None:
-            start_time = self.start_time_unix
-
-        if start_time is None:
-            raise ValueError(
-                "No start time available - can't convert to datetime index! "
-                "Use a different index representation or provide a custom start time using the 'start_time' parameter."
-            )
-
-        if index == "utc":
-            # convert counter to utc timestamps
-            data.index += start_time.timestamp()
-            return data
-
-        # convert counter to pandas datetime index
-        data.index = pd.to_timedelta(data.index, unit="s")
-        data.index += start_time
-
-        if index == "local_datetime":
-            data.index = data.index.tz_convert(self.timezone)
-
-        return data
-
-    def _sanitize_datastreams_input(self, datastreams) -> Sequence[str]:
-        if datastreams is None:
-            datastreams = list(self._data.keys())
-        if isinstance(datastreams, str):
-            # ensure list
-            datastreams = [datastreams]
-        # assert that all datastreams are available
-        for datastream in datastreams:
-            if datastream not in self._data:
-                raise ValueError(f"Datastream '{datastream}' is not available in the recording!")
-
-        return datastreams

@@ -138,6 +138,14 @@
 
 ### New Features
 
+- `biopsykit.io`: `RecordingMetadata` describes `start_time` (pandas timestamp or `None`), `timezone`,
+  `sampling_rates_hz` (per datastream) and `sampling_rate_hz` (common rate or `None`). The `Recording` protocol adds
+  `data_as_df(index=..., datastreams=...)`. Device authors can reuse `BaseRecording` for DataFrame export (#174).
+  Biopac, Fibion, Muse and PSG support both keywords and keep their original positional calls. Select exact stream
+  names from `sampling_rates_hz` to combine only streams with the same rate. For example, on a mixed-rate PSG recording,
+  `recording.data_as_df(index="time", datastreams="ECG")` uses the ECG rate. Combining different rates raises
+  `ValueError` without resampling. TFM implements only the metadata interface and keeps its dictionary export.
+  Unknown MAT rates are `None`.
 - The name of the participant index level is configurable via the new parameter `participant_level` (default `None`:
   `participant`, or the deprecated `subject`) in the validators `is_subject_condition_dataframe`,
   `is_biomarker_raw_dataframe`, `is_saliva_raw_dataframe`, `is_saliva_feature_dataframe`, in `biopsykit.saliva`
@@ -322,6 +330,11 @@
 
 ### Changes
 
+- `biopsykit.io`: **Deprecated** `start_time_unix` (Biopac, Fibion, PSG), `PSGRecording.start_time_datetime` and
+  `PSGRecording.sampling_rate` now emit `FutureWarning` and will be removed in version 1.0 (#174). Use `start_time`
+  and `sampling_rate_hz`. For PSG Unix seconds use `recording.start_time.timestamp()` when the start is known.
+  The old getters preserve their return types. Per-stream attributes such as `sampling_rate_hz_ecg` remain available
+  without warnings.
 - `biopsykit.io`: The classes that hold a single recording of a device were renamed from `*Dataset` to `*Recording`, so
   that they are not confused with `tpcp.Dataset`, which is an index over many datapoints:
   - `biopsykit.io.biopac`: `BiopacDataset` -> `BiopacRecording`

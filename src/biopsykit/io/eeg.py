@@ -1,9 +1,11 @@
 """I/O functions for files related to EEG processing."""
 
 import warnings
+from collections.abc import Sequence
 
 import pandas as pd
 
+from biopsykit.io._recording import BaseRecording
 from biopsykit.utils._datatype_validation_helper import _assert_has_columns
 from biopsykit.utils._deprecation import _renamed_attribute_getter
 from biopsykit.utils._types_internal import path_t
@@ -13,14 +15,10 @@ __all__ = ["MuseRecording", "load_eeg_raw_muse"]
 __getattr__ = _renamed_attribute_getter(__name__, {"MuseDataset": "MuseRecording"})
 
 
-class MuseRecording:
+class MuseRecording(BaseRecording):
     """Class for loading and processing EEG data from the Muse EEG wearable headband."""
 
     SAMPLING_RATE_HZ = 250.0
-    _start_time_unix: pd.Timestamp
-    _tz: str
-    _data: pd.DataFrame
-    _sampling_rate: int
 
     def __init__(self, data: pd.DataFrame, tz: str | None = None):
         """Get new recording instance.
@@ -39,6 +37,7 @@ class MuseRecording:
         """
         self._data = data
         self._tz = tz
+        self.channels = list(self.sampling_rates_hz)
 
     @classmethod
     def from_csv_file(cls, file_path: path_t, tz: str | None = None):
@@ -64,69 +63,50 @@ class MuseRecording:
         return cls(data, tz=tz)
 
     @property
-    def sampling_rate_hz(self):
+    def sampling_rates_hz(self) -> dict[str, float | None]:
+        """Sampling rates of signal columns, excluding the timestamp column."""
+        return {name: self.SAMPLING_RATE_HZ for name in self._data.columns if name != "timestamps"}
+
+    @property
+    def sampling_rate_hz(self) -> float:
         """Return the sampling rate of the EEG data in Hz."""
         return self.SAMPLING_RATE_HZ
 
     @property
-    def timezone(self) -> str:
-        """Return the timezone of the recording."""
-        return self._tz
+    def start_time(self) -> pd.Timestamp | None:
+        """First sample timestamp in UTC, or None when missing."""
+        if self._data.empty or "timestamps" not in self._data:
+            return None
+        first = self._data["timestamps"].iloc[0]
+        return None if pd.isna(first) else pd.to_datetime(first, unit="s", utc=True)
 
-    def data_as_df(self, index: str | None = None) -> pd.DataFrame:
-        """Return all data as one combined :class:`pandas.DataFrame`.
+    def data_as_df(self, index: str | None = None, *, datastreams: str | Sequence[str] | None = None) -> pd.DataFrame:
+        """Return selected Muse signals as one DataFrame.
 
         Parameters
         ----------
         index : str, optional
-            Specify which index should be used for the recording. The options are:
-            * "time": For the time in seconds since the first sample
-            * "utc": For the utc time stamp of each sample
-            * "utc_datetime": for a pandas DateTime index in UTC time
-            * "local_datetime": for a pandas DateTime index in the timezone set for the session
-            * None: For a simple index (0...N)
-
-        Returns
-        -------
-        :class:`pandas.DataFrame`
-            DataFrame containing the raw EEG data.
+            Sample numbers (None), elapsed seconds ("time"), Unix seconds ("utc"),
+            UTC timestamps ("utc_datetime") or local timestamps ("local_datetime").
+        datastreams : str or sequence of str, optional
+            Exact signal column names in output order. Defaults to all signals.
 
         """
-        data = self._add_index(self._data, index)
-        return data
+        return super().data_as_df(index=index, datastreams=datastreams)
 
-    def _add_index(self, data: pd.DataFrame, index: str) -> pd.DataFrame:
-        index_names = {
-            None: "n_samples",
-            "time": "t",
-            "utc": "utc",
-            "utc_datetime": "date",
-            "local_datetime": f"date ({self.timezone})",
-        }
-        if index and index not in index_names:
-            raise ValueError(f"Supplied value for index ({index}) is not allowed. Allowed values: {index_names.keys()}")
-        data = data.set_index("timestamps")
+    def _get_frame(self, names):
+        return self._data.set_index("timestamps").loc[:, names]
 
-        index_name = index_names[index]
-        data.index.name = index_name
+    @property
+    def _local_timezone(self):
+        return self.timezone
 
-        if index == "utc":
-            return data
+    def _coordinates(self, raw, index, _rate, _start_time, /):
+        if index == "utc" or (raw.empty and index == "time"):
+            return raw
         if index == "time":
-            data.index -= data.index[0]
-            return data
-        if index is None:
-            data = data.reset_index(drop=True)
-            data.index.name = index_name
-            return data
-
-        # convert counter to pandas datetime index
-        data.index = pd.to_datetime(data.index, unit="s").tz_localize("UTC")
-
-        if index == "local_datetime":
-            data.index = data.index.tz_convert(self.timezone)
-
-        return data
+            return raw - raw[0]
+        return pd.to_datetime(raw, unit="s", utc=True)
 
 
 def load_eeg_raw_muse(file_path: path_t, tz: str | None = "Europe/Berlin") -> tuple[pd.DataFrame, float]:
