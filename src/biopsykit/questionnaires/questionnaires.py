@@ -152,7 +152,7 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     # Sleep Disturbances: Use all questions from 5, except 05a and 05j_text
     sdist = data.filter(regex="05").iloc[:, :]
     # 05j_text does not need to be dropped since it was already excluded previously
-    sdist = sdist.drop(columns=sdist.filter(regex="05a"))
+    sdist = sdist.drop(columns=sdist.filter(regex="05a")).astype("Float64")
     # a missing 05j ("other reasons") counts as 0, any other missing item gives a missing component
     other_reasons = sdist.filter(regex="05j").columns
     sdist[other_reasons] = sdist[other_reasons].fillna(0)

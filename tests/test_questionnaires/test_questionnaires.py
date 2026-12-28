@@ -4517,9 +4517,11 @@ class TestQuestionnaires:
         assert pd.isna(data_out.loc[0, "PSQI_TotalIndex"]), "PSQI total index must be NaN if a component is missing"
         assert data_out.loc[0].isna().sum() == 2, "all other components must be unchanged"
 
-    def test_psqi_missing_other_reasons(self):
+    @pytest.mark.filterwarnings("error::FutureWarning")
+    @pytest.mark.parametrize("dtype", ["float64", "Int64", "object"])
+    def test_psqi_missing_other_reasons(self, dtype):
         # question 5j counts as 0 if it is missing
-        data = self._psqi_data(PSQI_05b=[1, 1, 0], PSQI_05j=[0, np.nan, np.nan])
+        data = self._psqi_data(PSQI_05b=[1, 1, 0], PSQI_05j=[0, np.nan, np.nan]).astype({"PSQI_05j": dtype})
         data_out = psqi(data)
         assert data_out["PSQI_SleepDisturbances"].tolist() == [1, 1, 0]
         assert data_out["PSQI_TotalIndex"].tolist() == [1, 1, 0]
