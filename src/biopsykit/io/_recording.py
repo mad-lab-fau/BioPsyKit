@@ -78,42 +78,12 @@ def _warn_alias(old: str, new: str) -> None:
     )
 
 
-class _ChannelMetadata:
-    """Common metadata and legacy per-channel attributes for device loaders."""
+class BaseRecording:
+    """Reusable implementation for recordings stored as one DataFrame per stream."""
 
     _tz: str | None
     _data: dict[str, pd.DataFrame] | pd.DataFrame
     _sampling_rate: Mapping[str, float]
-
-    @property
-    def timezone(self) -> str | None:
-        """Recording timezone, or None if unspecified."""
-        return self._tz
-
-    @property
-    def sampling_rates_hz(self) -> dict[str, float | None]:
-        """Return a fresh mapping from stream names to sampling rates in Hz."""
-        rates = {}
-        for name in self._data:
-            rate = self._sampling_rate.get(name)
-            rates[name] = None if pd.isna(rate) else rate
-        return rates
-
-    @property
-    def sampling_rate_hz(self) -> float | None:
-        """Common sampling rate in Hz, or None for mixed or missing rates."""
-        return _common_rate(self.sampling_rates_hz)
-
-    def _set_channel_attributes(self):
-        for name, data in self._data.items():
-            if name not in vars(self) and not hasattr(type(self), name):
-                setattr(self, name, data)
-        for name, rate in self._sampling_rate.items():
-            setattr(self, f"sampling_rate_hz_{name}", rate)
-
-
-class BaseRecording(_ChannelMetadata):
-    """Reusable implementation for recordings stored as one DataFrame per stream."""
 
     def __init__(
         self,
@@ -158,6 +128,32 @@ class BaseRecording(_ChannelMetadata):
             start = start.tz_localize(tz or "UTC") if start.tzinfo is None else start
             start = start.tz_convert("UTC")
         self._start_time_datetime = start
+
+    @property
+    def timezone(self) -> str | None:
+        """Recording timezone, or None if unspecified."""
+        return self._tz
+
+    @property
+    def sampling_rates_hz(self) -> dict[str, float | None]:
+        """Return a fresh mapping from stream names to sampling rates in Hz."""
+        rates = {}
+        for name in self._data:
+            rate = self._sampling_rate.get(name)
+            rates[name] = None if pd.isna(rate) else rate
+        return rates
+
+    @property
+    def sampling_rate_hz(self) -> float | None:
+        """Common sampling rate in Hz, or None for mixed or missing rates."""
+        return _common_rate(self.sampling_rates_hz)
+
+    def _set_channel_attributes(self):
+        for name, data in self._data.items():
+            if name not in vars(self) and not hasattr(type(self), name):
+                setattr(self, name, data)
+        for name, rate in self._sampling_rate.items():
+            setattr(self, f"sampling_rate_hz_{name}", rate)
 
     @property
     def start_time(self) -> pd.Timestamp | None:

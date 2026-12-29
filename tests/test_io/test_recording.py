@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from scipy.io import savemat
 
-from biopsykit.io import BaseRecording, Recording, RecordingMetadata
+from biopsykit.io import BaseRecording, Recording
 from biopsykit.io.biopac import BiopacRecording
 from biopsykit.io.eeg import MuseRecording
 from biopsykit.io.fibion import FibionRecording
@@ -146,29 +146,96 @@ def test_muse_missing_timestamp_does_not_shift_origin():
     assert MuseRecording(data.iloc[:0]).start_time is None
 
 
-def _check_unknown_metadata(recording: RecordingMetadata):
-    assert recording.sampling_rates_hz == {"ecg_1": None, "ecg_2": None, "icg_der": None}
+def _cells(arrays):
+    cells = np.empty(len(arrays), dtype=object)
+    cells[:] = [np.asarray(array, dtype=float) for array in arrays]
+    return cells
+
+
+def _write_tfm(path, clock, names=("Start", "Ruhe", "Ruhe", "Ende"), n_ecg=(5, 4, 2)):
+    """Write phases with 1000 Hz ECG and 500 Hz ICG. Like in real files, the first phase has one extra sample."""
+    ecg = np.split(np.arange(sum(n_ecg), dtype=float), np.cumsum(n_ecg)[:-1])
+    icg = [phase[::2] + 100 for phase in ecg]
+    ecg[1][1] = np.nan
+    raw = {"rawECG1": _cells(ecg), "rawECG2": _cells([-phase for phase in ecg]), "rawICG": _cells(icg)}
+    interval = {"Name": np.array(names, dtype=object), "AbsTime": np.array(clock, dtype=object)}
+    savemat(path, {"RAW_SIGNALS": raw, "IV": interval})
+    return ecg, icg
+
+
+# 4 ms after the start, then a pause until 1 s after the start
+TFM_CLOCKS = [
+    ("09:53:55.170", "09:53:55.174", "09:53:56.170", "09:53:56.172"),
+    ("23:59:59.500", "23:59:59.504", "00:00:00.500", "00:00:00.502"),
+]
+
+
+@pytest.mark.parametrize("clock", TFM_CLOCKS)
+def test_tfm_mat_joins_phases_on_one_time_axis(tmp_path, clock):
+    path = tmp_path / "signals.mat"
+    ecg, icg = _write_tfm(path, clock)
+    recording: Recording = TFMRecording.from_mat_file(path)
+    assert recording.sampling_rates_hz == {"ecg_1": 1000, "ecg_2": 1000, "icg_der": 500}
     assert recording.sampling_rate_hz is None
     assert recording.start_time is None
     assert recording.timezone == TZ
+    assert recording.phases == ["Start", "Ruhe", "Ruhe"]
+
+    # the extra sample of the first phase (4 ms) is kept, the pause stays visible
+    time = pd.Index([0, 0.001, 0.002, 0.003, 0.004, 0.004, 0.005, 0.006, 0.007, 1.0, 1.001], name="t")
+    values = np.concatenate(ecg)
+    expected = pd.DataFrame({"ecg_2": -values, "ecg_1": values}, index=time)
+    result = recording.data_as_df(index="time", datastreams=["ecg_2", "ecg_1"])
+    pd.testing.assert_frame_equal(result, expected)
+    result = recording.data_as_df("time", datastreams="icg_der")
+    time = pd.Index([0, 0.002, 0.004, 0.004, 0.006, 1.0], name="t")
+    pd.testing.assert_frame_equal(result, pd.DataFrame({"icg_der": np.concatenate(icg)}, index=time))
+    pd.testing.assert_index_equal(
+        recording.data_as_df(datastreams="ecg_1").index, pd.RangeIndex(len(values), name="n_samples")
+    )
+
+    with pytest.raises(ValueError, match="sampling rate"):
+        recording.data_as_df()
+    with pytest.raises(ValueError, match="start time"):
+        recording.data_as_df(index="utc", datastreams="ecg_1")
 
 
-def test_tfm_mat_preserves_raw_signals_without_inventing_metadata(tmp_path):
+def test_tfm_phase_selection(tmp_path):
     path = tmp_path / "signals.mat"
-    raw = {"rawECG1": [1, 2], "rawECG2": [3, 4], "rawICG": [5, 6, 7]}
+    ecg, icg = _write_tfm(path, TFM_CLOCKS[0])
+    recording = TFMRecording.from_mat_file(path)
+    start = recording.data_as_df("time", datastreams="ecg_1", phase="Start")
+    assert start["ecg_1"].tolist() == ecg[0].tolist()
+    # names can repeat: both phases are returned, relative to the start of the recording
+    rest = recording.data_as_df("time", datastreams="icg_der", phase="Ruhe")
+    assert rest["icg_der"].tolist() == [*icg[1], *icg[2]]
+    assert rest.index.tolist() == [0.004, 0.006, 1.0]
+    for phase in ("Ende", "missing"):
+        with pytest.raises(ValueError, match=f"Phase '{phase}' is not available"):
+            recording.data_as_df(datastreams="ecg_1", phase=phase)
+
+
+def test_tfm_mat_with_one_phase(tmp_path):
+    path = tmp_path / "signals.mat"
+    raw = {"rawECG1": [1, 2], "rawECG2": [3, 4], "rawICG": [5]}
     savemat(path, {"RAW_SIGNALS": raw})
     recording = TFMRecording.from_mat_file(path)
-    _check_unknown_metadata(recording)
-    assert isinstance(recording.data_as_df(), dict)
-    for name, key in recording.CHANNEL_MAPPING.items():
-        np.testing.assert_array_equal(recording.data_as_df()[name], raw[key])
+    assert recording.phases == []
+    assert recording.data_as_df("time", datastreams="ecg_1")["ecg_1"].to_dict() == {0.0: 1, 0.001: 2}
+    assert recording.data_as_df(datastreams="icg_der")["icg_der"].tolist() == [5]
+    savemat(path, {"RAW_SIGNALS": raw, "IV": {"Name": "Ruhe", "AbsTime": "09:00:00.00"}})
+    assert TFMRecording.from_mat_file(path).phases == ["Ruhe"]
 
 
-@pytest.mark.parametrize("rates, expected", [({"a": 2}, None), ({"a": 2, "b": 4}, None), ({"a": 2, "b": 2}, 2)])
-def test_tfm_known_rates(rates, expected):
-    recording = TFMRecording({"a": pd.DataFrame(), "b": pd.DataFrame()}, rates)
-    assert recording.sampling_rate_hz == expected
-    assert recording.sampling_rates_hz == {"a": 2, "b": rates.get("b")}
+def test_tfm_mat_rejects_inconsistent_phases(tmp_path):
+    path = tmp_path / "signals.mat"
+    _write_tfm(path, ["09:00:00.00"], names=["Start"])
+    with pytest.raises(ValueError, match="number of phases"):
+        TFMRecording.from_mat_file(path)
+    cells = _cells([[1, 2], [3, 4]])
+    savemat(path, {"RAW_SIGNALS": {"rawECG1": cells, "rawECG2": cells, "rawICG": cells}})
+    with pytest.raises(ValueError, match="no phase information"):
+        TFMRecording.from_mat_file(path)
 
 
 def test_unknown_rate_and_start_are_not_inferred():
@@ -185,7 +252,4 @@ def test_channel_named_like_metadata_is_still_available(cls):
     recording = cls({"start_time": signal}, {"start_time": 2})
     assert recording.start_time is None
     assert recording.sampling_rates_hz == {"start_time": 2}
-    if cls is TFMRecording:
-        assert recording.data_as_df()["start_time"] is signal
-    else:
-        assert recording.data_as_df(datastreams="start_time")["start_time"].tolist() == [1, 2]
+    assert recording.data_as_df(datastreams="start_time")["start_time"].tolist() == [1, 2]
