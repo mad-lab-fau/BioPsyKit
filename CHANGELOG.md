@@ -138,6 +138,15 @@
 
 ### New Features
 
+- `biopsykit.io`: New base class `BaseRecording` for all recordings (#174). It provides `start_time` (pandas timestamp or
+  `None`), `timezone`, `sampling_rates_hz` (per datastream), `sampling_rate_hz` (common rate or `None`) and
+  `data_as_df(index=..., datastreams=...)`. Classes for other devices can inherit from it.
+  Biopac, Fibion, Muse and PSG support both keywords and keep their original positional calls. Select exact stream
+  names from `sampling_rates_hz` to combine only streams with the same rate. For example, on a mixed-rate PSG recording,
+  `recording.data_as_df(index="time", datastreams="ECG")` uses the ECG rate. Combining different rates raises
+  `ValueError` without resampling.
+- `biopsykit.io.tfm`: `TFMRecording.from_mat_file` reads the names and clock times of the recorded phases (`phases`) and
+  sets the sampling rates (ECG: 1000 Hz, ICG: 500 Hz). `data_as_df(phase=...)` selects a phase (#174).
 - The name of the participant index level is configurable via the new parameter `participant_level` (default `None`:
   `participant`, or the deprecated `subject`) in the validators `is_subject_condition_dataframe`,
   `is_biomarker_raw_dataframe`, `is_saliva_raw_dataframe`, `is_saliva_feature_dataframe`, in `biopsykit.saliva`
@@ -322,6 +331,16 @@
 
 ### Changes
 
+- `biopsykit.io`: **Deprecated** `start_time_unix` (Biopac, Fibion, PSG), `PSGRecording.start_time_datetime` and
+  `PSGRecording.sampling_rate` now emit `FutureWarning` and will be removed in version 1.0 (#174). Use `start_time`
+  and `sampling_rate_hz`. For PSG Unix seconds use `recording.start_time.timestamp()` when the start is known.
+  The old getters preserve their return types. Per-stream attributes such as `sampling_rate_hz_ecg` remain available
+  without warnings.
+- `biopsykit.io.tfm`: **Breaking:** `TFMRecording.data_as_df` returns a DataFrame like the other recordings instead of a
+  dictionary with the raw signals (#174). Phases are joined in recording order, pauses remain visible as gaps in the
+  time index. ECG and ICG have different sampling rates, so select them separately, e.g.
+  `{name: recording.data_as_df(datastreams=name) for name in recording.channels}`. The channel attributes (e.g.
+  `recording.ecg_1`) of recordings loaded from MAT files are DataFrames instead of arrays.
 - `biopsykit.io`: The classes that hold a single recording of a device were renamed from `*Dataset` to `*Recording`, so
   that they are not confused with `tpcp.Dataset`, which is an index over many datapoints:
   - `biopsykit.io.biopac`: `BiopacDataset` -> `BiopacRecording`

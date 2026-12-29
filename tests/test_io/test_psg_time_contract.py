@@ -12,7 +12,7 @@ import pytest
 
 
 def _assert_unix_index(dataset, expected_start, elapsed):
-    assert dataset.start_time_unix == pytest.approx(expected_start, rel=0, abs=2.5e-7)
+    assert dataset.start_time.timestamp() == pytest.approx(expected_start, rel=0, abs=2.5e-7)
     index = dataset.data_as_df("utc").index
     assert index.dtype == np.dtype("float64")
     np.testing.assert_allclose(index, expected_start + np.asarray(elapsed), rtol=0, atol=2.5e-7)
@@ -80,7 +80,7 @@ def test_naive_start_is_interpreted_in_the_recording_timezone():
     dataset = PSGRecording(
         {"ECG": pd.DataFrame({"ECG": [1.0, 2.0]})}, {"ECG": 2}, pd.Timestamp("2026-01-01 12:00:00"), tz="Europe/Berlin"
     )
-    assert dataset.start_time_datetime == pd.Timestamp("2026-01-01 11:00:00", tz="UTC")
+    assert dataset.start_time == pd.Timestamp("2026-01-01 11:00:00", tz="UTC")
 
 
 def test_missing_start_allows_relative_time_and_rejects_absolute_requests():
@@ -170,7 +170,7 @@ def test_real_mne_raw_data_reaches_utc_index_via_edf_entry_point(monkeypatch):
     raw.set_meas_date(start.to_pydatetime())
     monkeypatch.setattr(mne.io, "read_raw_edf", lambda path: raw)
     dataset = PSGRecording.from_edf_file("recording.edf")
-    assert dataset.start_time_datetime == start
+    assert dataset.start_time == start
     expected_unix = datetime(2026, 1, 1, 12, 0, 0, 125000, tzinfo=timezone.utc).timestamp()
     _assert_unix_index(dataset, expected_unix, [0, 0.5, 1, 1.5])
     np.testing.assert_allclose(dataset.data_as_df("time").index, [0, 0.5, 1, 1.5])
@@ -190,7 +190,7 @@ def test_real_edf_header_clock_is_local_time(tmp_path, month, utc_hour, folder):
     expected_start = datetime(2026, month, 1, utc_hour, 0, 13, tzinfo=timezone.utc)
     elapsed = np.arange(380) / 4
     expected_index = pd.Timestamp(expected_start) + pd.to_timedelta(elapsed, unit="s")
-    assert dataset.start_time_datetime == expected_start
+    assert dataset.start_time == expected_start
     pd.testing.assert_index_equal(dataset.data_as_df("utc_datetime").index, expected_index.rename("date"))
     assert dataset.data_as_df("local_datetime").index[0].tz_localize(None) == header_clock
     _assert_unix_index(dataset, expected_start.timestamp(), elapsed)
@@ -206,7 +206,7 @@ def test_edf_header_timezone_can_be_utc(tmp_path):
     path = tmp_path / "recording.edf"
     _write_edf_plus(path, datetime(2026, 7, 1, 12, 0, 13))
     dataset = PSGRecording.from_edf_file(path, tz=None)
-    assert dataset.start_time_datetime == datetime(2026, 7, 1, 12, 0, 13, tzinfo=timezone.utc)
+    assert dataset.start_time == datetime(2026, 7, 1, 12, 0, 13, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(
@@ -325,7 +325,7 @@ def test_edf_header_clock_dst_resolution_options(tmp_path, header_clock, option,
     _write_edf_plus(path, datetime.fromisoformat(header_clock))
     expected = pd.Timestamp(expected_utc, tz="UTC")
     dataset = PSGRecording.from_edf_file(path, tz="Europe/Berlin", **{kwarg: option})
-    assert dataset.start_time_datetime == expected
+    assert dataset.start_time == expected
     # also reachable via the other public loaders
     raw, _ = PSGRecording.load_data_raw(path, tz="Europe/Berlin", **{kwarg: option})
     assert pd.Timestamp(raw.info["meas_date"]) == expected
@@ -345,7 +345,7 @@ def test_edf_header_clock_dst_options_do_not_change_unambiguous_clocks(tmp_path)
     path = tmp_path / "recording.edf"
     _write_edf_plus(path, datetime(2026, 7, 1, 12, 0, 13))
     dataset = PSGRecording.from_edf_file(path, edf_clock_ambiguous="standard", edf_clock_nonexistent="shift_backward")
-    assert dataset.start_time_datetime == pd.Timestamp("2026-07-01 10:00:13", tz="UTC")
+    assert dataset.start_time == pd.Timestamp("2026-07-01 10:00:13", tz="UTC")
 
 
 @pytest.mark.parametrize(

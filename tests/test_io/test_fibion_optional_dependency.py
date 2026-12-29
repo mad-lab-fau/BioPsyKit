@@ -29,12 +29,12 @@ assert "mne" not in sys.modules
 assert dataset.ecg["ecg"].tolist() == [1, 2]
 assert dataset.ecg.index.tolist() == [0.0, 0.5]
 assert dataset.sampling_rate_hz_ecg == 2
-assert dataset.start_time_unix.timestamp() == 1000
+assert dataset.start_time.timestamp() == 1000
 for path_type in (Path, str):
     folder_dataset = FibionRecording.from_folder(path_type(Path(sys.argv[1]).parent))
     pd.testing.assert_frame_equal(folder_dataset.ecg, dataset.ecg)
     assert folder_dataset.sampling_rate_hz_ecg == dataset.sampling_rate_hz_ecg
-    assert folder_dataset.start_time_unix == dataset.start_time_unix
+    assert folder_dataset.start_time == dataset.start_time
 assert "mne" not in sys.modules
 
 sys.modules["mne"] = None
@@ -66,7 +66,7 @@ sys.modules["mne.io"] = io
 dataset = FibionRecording.from_edf_file("ecg-recording.edf")
 assert len(calls) == 1 and str(calls[0][0]) == "ecg-recording.edf" and calls[0][1] is False
 assert dataset.sampling_rate_hz_ecg == 100
-assert dataset.start_time_unix == pd.Timestamp("2026-01-01", tz="UTC")
+assert dataset.start_time == pd.Timestamp("2026-01-01", tz="UTC")
 pd.testing.assert_frame_equal(
     dataset.ecg, pd.DataFrame({"ecg": [1.0, 2.0]}, index=pd.Index([0.0, 0.01], name="time"))
 )
@@ -88,5 +88,5 @@ def test_fibion_load_edf_file_and_folder(path_type):
     ):
         pd.testing.assert_frame_equal(dataset.ecg, expected)
         assert dataset.sampling_rate_hz_ecg == 4
-        assert dataset.start_time_unix == pd.Timestamp("2026-01-01", tz="UTC")
+        assert dataset.start_time == pd.Timestamp("2026-01-01", tz="UTC")
         assert dataset.channels == ["ecg"]
