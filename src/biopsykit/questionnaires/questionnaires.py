@@ -36,6 +36,12 @@ from biopsykit.utils.exceptions import ValueRangeError
 from biopsykit.utils.time import time_to_timedelta
 
 
+def _psqi_cut(data: pd.Series, limits: Sequence[float], right: bool) -> pd.Series:
+    """Assign classes 0, 1, 2, ... separated by ``limits``; a limit belongs to the lower class if ``right`` is True."""
+    data = data.astype("Float64").astype(float)
+    return pd.cut(data, bins=[-np.inf, *limits, np.inf], right=right, labels=False).astype("Int64")
+
+
 def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> pd.DataFrame:
     """Compute the **Pittsburgh Sleep Quality Index (PSQI)**.
 
@@ -69,7 +75,34 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     :exc:`~biopsykit.utils.exceptions.ValidationError`
         if number of columns do not match
     :exc:`~biopsykit.utils.exceptions.ValueRangeError`
-        if values are not within the required score range
+        if values are not within the required score range, or if sleep latency or sleep duration are negative or
+        infinite
+    ValueError
+        if bedtime and getting up time are identical
+
+
+    Notes
+    -----
+    The limits follow the scoring rules of the University of Pittsburgh [1]_. The original publication [2]_ does not
+    define the scores of exactly 5, 6, and 7 hours of sleep unambiguously ("> 7", "6-7", "5-6", "< 5").
+
+    * Sleep duration (hours): >= 7 = 0, >= 6 and < 7 = 1, >= 5 and < 6 = 2, < 5 = 3
+    * Habitual sleep efficiency (percent, not rounded to integers): >= 85 = 0, >= 75 and < 85 = 1,
+      >= 65 and < 75 = 2, < 65 = 3
+    * Sleep latency (minutes, before adding Question 5a): <= 15 = 0, > 15 and <= 30 = 1, > 30 and <= 60 = 2, > 60 = 3
+
+    If an answer to Questions 1 - 9 is missing, all components computed from it and the total index are missing (NaN).
+    The only exception is Question 5j ("other reasons"), which counts as 0 if it is missing.
+
+
+    References
+    ----------
+    .. [1] University of Pittsburgh. Pittsburgh Sleep Quality Index (PSQI): Form Administration Instructions,
+       References, and Scoring.
+       https://www.sleep.pitt.edu/sites/default/files/assets/Instrument%20Materials/Exhibit%20A-PSQI%20scoring.pdf
+    .. [2] Buysse, D. J., Reynolds, C. F., Monk, T. H., Berman, S. R., & Kupfer, D. J. (1989). The Pittsburgh sleep
+       quality index: A new instrument for psychiatric practice and research. *Psychiatry Research*, 28(2), 193-213.
+       https://doi.org/10.1016/0165-1781(89)90047-4
 
     """
     score_name = "PSQI"
@@ -92,15 +125,21 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
 
     # Compute Hours in Bed (needed for habitual sleep efficiency)
     bed_time_diff = bed_time_end - bed_time_start
-    hours_bed = ((bed_time_diff.view(np.int64) / 1e9) / 3600) % 24
+    hours_bed = (bed_time_diff.dt.total_seconds() / 3600) % 24
+    if (hours_bed == 0).any():
+        raise ValueError(
+            "Cannot compute habitual sleep efficiency: bedtime and getting up time are identical for "
+            f"{list(hours_bed.index[hours_bed == 0])}."
+        )
 
     # Sleep Duration: Question 4
     sd = data.filter(regex="04").iloc[:, 0]
 
     # Sleep Latency: Question 2
     sl = data.filter(regex="02").iloc[:, 0]
-    # Bin scale: 0-15 = 0, 16-30 = 1, 31-60 = 2, >=61 = 3
-    sl = bin_scale(sl, bins=[0, 15, 30, 60], last_max=True, inplace=False)
+    _assert_value_range(pd.concat([sl, sd], axis=1), [0, np.inf])
+    # Bin scale: <= 15 = 0, > 15 and <= 30 = 1, > 30 and <= 60 = 2, > 60 = 3
+    sl = _psqi_cut(sl, limits=[15, 30, 60], right=True)
 
     data = data.drop(columns=data.filter(regex="0[1234]"))
     data = data.drop(columns=data.filter(regex="05j_text"))
@@ -113,7 +152,11 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     # Sleep Disturbances: Use all questions from 5, except 05a and 05j_text
     sdist = data.filter(regex="05").iloc[:, :]
     # 05j_text does not need to be dropped since it was already excluded previously
-    sdist = sdist.drop(columns=sdist.filter(regex="05a")).sum(axis=1, min_count=1)
+    sdist = sdist.drop(columns=sdist.filter(regex="05a")).astype("Float64")
+    # a missing 05j ("other reasons") counts as 0, any other missing item gives a missing component
+    other_reasons = sdist.filter(regex="05j").columns
+    sdist[other_reasons] = sdist[other_reasons].fillna(0)
+    sdist = sdist.sum(axis=1, skipna=False)
     # Bin scale: 0 = 0, 1-9 = 1, 10-18 = 2, 19-27 = 3
     sdist = bin_scale(sdist, bins=[-1, 0, 9, 18, 27])
 
@@ -121,7 +164,7 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     sm = data.filter(regex="07").iloc[:, 0]
 
     # Daytime Dysfunction: Sum questions 8 and 9
-    dd = data.filter(regex="0[89]").sum(axis=1, min_count=1)
+    dd = data.filter(regex="0[89]").sum(axis=1, skipna=False)
     # Bin scale: 0 = 0, 1-2 = 1, 3-4 = 2, 5-6 = 3
     dd = bin_scale(dd, bins=[-1, 0, 2, 4], inplace=False, last_max=True)
 
@@ -131,12 +174,13 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     sl = bin_scale(sl, bins=[-1, 0, 2, 4, 6])
 
     # Habitual Sleep Efficiency
-    hse = ((sd / hours_bed) * 100.0).round().astype(int)
-    # Bin scale: >= 85% = 0, 75%-84% = 1, 65%-74% = 2, < 65% = 3
-    hse = invert(bin_scale(hse, bins=[0, 64, 74, 84], last_max=True), score_range=score_range)
+    # only remove floating point noise (e.g., 84.99999999999999 instead of 85), do not round to full percent
+    hse = (sd / hours_bed * 100.0).astype("Float64").round(6)
+    # Bin scale: >= 85% = 0, >= 75% and < 85% = 1, >= 65% and < 75% = 2, < 65% = 3
+    hse = invert(_psqi_cut(hse, limits=[65, 75, 85], right=False), score_range=score_range)
 
-    # Sleep Duration: Bin scale: > 7 = 0, 6-7 = 1, 5-6 = 2, < 5 = 3
-    sd = invert(bin_scale(sd, bins=[0, 4.9, 6, 7], last_max=True), score_range=score_range)
+    # Sleep Duration: Bin scale: >= 7 = 0, >= 6 and < 7 = 1, >= 5 and < 6 = 2, < 5 = 3
+    sd = invert(_psqi_cut(sd, limits=[5, 6, 7], right=False), score_range=score_range)
 
     psqi_data = {
         score_name + "_SubjectiveSleepQuality": ssq,
@@ -149,7 +193,8 @@ def psqi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) ->
     }
 
     data = pd.DataFrame(psqi_data, index=data.index)
-    data[score_name + "_TotalIndex"] = data.sum(axis=1, min_count=1)
+    # the total index is missing if any component is missing
+    data[score_name + "_TotalIndex"] = data.sum(axis=1, skipna=False)
     return data
 
 

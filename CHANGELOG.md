@@ -182,6 +182,24 @@
 
 ### Bugfixes
 
+- `biopsykit.questionnaires`: `psqi` uses the limits of the
+  [scoring rules of the University of Pittsburgh](https://www.sleep.pitt.edu/sites/default/files/assets/Instrument%20Materials/Exhibit%20A-PSQI%20scoring.pdf)
+  (#176). **Results change:**
+  - `SleepDuration`: exactly 7 h gives 0 (was 1) and exactly 6 h gives 1 (was 2), so the total index of these
+    participants is one point lower. Non-integer durations (e.g., 6.5 h) no longer raise a `TypeError`.
+  - `HabitualSleepEfficiency`: the efficiency is not rounded to full percent before scoring, e.g., 84.7 % gives 1
+    (was 0). Values above 84.5 %, 74.5 %, and 64.5 % but below 85 %, 75 %, and 65 % score one point
+    higher.
+  - A sleep latency of 0 min and a sleep duration of 0 h are scored. Before, the affected components were missing and
+    the total index was the sum of the others. Non-integer latencies are accepted, too.
+  - Missing (NaN) answers to questions 1-9 are no longer ignored: `SleepDisturbances` (questions 5b-5i),
+    `DaytimeDysfunction` (questions 8 and 9), and `TotalIndex` are missing if any value they are computed from is
+    missing. Before, the available values were summed, so these scores could be too low. Only a missing question 5j
+    still counts as 0.
+  - A missing (NaN) sleep duration, bedtime, or getting up time gives missing components for this participant only.
+    Before, a missing duration raised an error and a missing time gave a score computed from an invalid time in bed.
+  - Negative or infinite latencies and durations raise a `ValueRangeError`. Before, a negative value could shift the
+    scores of all participants in the table.
 - `biopsykit.questionnaires`, `biopsykit.metadata`: The item range validation (e.g., in `pss`, `invert`, `bmi`) only
   checks observed values. A table, a subscale, or a participant without any observed item no longer raises
   `ValueRangeError` (before, an entirely missing table raised it and emitted two "All-NaN axis" `RuntimeWarning`s
