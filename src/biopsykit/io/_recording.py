@@ -1,68 +1,15 @@
-"""Common recording contracts and DataFrame export."""
+"""Common base class for recordings and DataFrame export."""
 
 import datetime
 import warnings
 from collections.abc import Mapping, Sequence
-from typing import Protocol
 
 import numpy as np
 import pandas as pd
 
-__all__ = ["BaseRecording", "Recording", "RecordingMetadata"]
+__all__ = ["BaseRecording"]
 
 _ORIGIN_ERROR = "Cannot determine elapsed-time origin without a valid first timestamp or recording start."
-
-
-class RecordingMetadata(Protocol):
-    """Metadata shared by time series and recordings without a time axis."""
-
-    @property
-    def sampling_rates_hz(self) -> Mapping[str, float | None]:
-        """Sampling rate per datastream in Hz, with None for unknown rates."""
-        ...
-
-    @property
-    def sampling_rate_hz(self) -> float | None:
-        """Common sampling rate in Hz, or None for mixed, unknown or absent rates."""
-        ...
-
-    @property
-    def start_time(self) -> pd.Timestamp | None:
-        """Recording start as a timestamp, or None if unavailable."""
-        ...
-
-    @property
-    def timezone(self) -> str | None:
-        """Recording timezone, or None if unspecified."""
-        ...
-
-
-class Recording(RecordingMetadata, Protocol):
-    """Structural interface for recordings that can export time series.
-
-    Use keyword arguments across devices. Implementations may accept additional
-    optional arguments. No inheritance or specific loader is required.
-    """
-
-    def data_as_df(self, *, index: str | None = None, datastreams: str | Sequence[str] | None = None) -> pd.DataFrame:
-        """Return selected streams as one DataFrame without resampling.
-
-        Parameters
-        ----------
-        index : str, optional
-            Sample numbers (None), elapsed seconds ("time"), Unix seconds ("utc"),
-            UTC timestamps ("utc_datetime") or local timestamps ("local_datetime").
-        datastreams : str or sequence of str, optional
-            Exact names from ``sampling_rates_hz``, in output order. Defaults to all streams.
-
-        Raises
-        ------
-        ValueError
-            If the selection is empty, unavailable or has different sampling rates,
-            or the requested index cannot be constructed.
-
-        """
-        ...
 
 
 def _common_rate(rates: Mapping[str, float | None]) -> float | None:
@@ -79,7 +26,11 @@ def _warn_alias(old: str, new: str) -> None:
 
 
 class BaseRecording:
-    """Reusable implementation for recordings stored as one DataFrame per stream."""
+    """Common base class for recordings of a device with one DataFrame per datastream.
+
+    All recordings provide ``start_time``, ``timezone``, ``sampling_rates_hz`` (per datastream), ``sampling_rate_hz``
+    (common rate or None) and :meth:`data_as_df` with the keyword arguments ``index`` and ``datastreams``.
+    """
 
     _tz: str | None
     _data: dict[str, pd.DataFrame] | pd.DataFrame
@@ -94,7 +45,6 @@ class BaseRecording:
     ) -> None:
         """Initialize a time series from one DataFrame per stream.
 
-        Device loaders can inherit this implementation of :class:`~biopsykit.io.Recording`.
         Numeric indices count samples, timedelta indices measure elapsed time and
         datetime indices represent instants. Naive times are local to the recording
         (UTC if unspecified). Export performs no interpolation or resampling.
@@ -171,6 +121,12 @@ class BaseRecording:
         datastreams : str or sequence of str, optional
             Exact stream names in output order. All selected streams must share
             one sampling rate. Defaults to all streams.
+
+        Raises
+        ------
+        ValueError
+            If the selection is empty, unavailable or has different sampling rates,
+            or the requested index cannot be constructed.
 
         """
         return self._export(datastreams, index, self.start_time)

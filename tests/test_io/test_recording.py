@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from scipy.io import savemat
 
-from biopsykit.io import BaseRecording, Recording
+from biopsykit.io import BaseRecording
 from biopsykit.io.biopac import BiopacRecording
 from biopsykit.io.eeg import MuseRecording
 from biopsykit.io.fibion import FibionRecording
@@ -20,7 +20,7 @@ TZ = "Europe/Berlin"
 DEVICES = [BaseRecording, BiopacRecording, FibionRecording, PSGRecording, MuseRecording]
 
 
-def _recording(cls) -> Recording:
+def _recording(cls) -> BaseRecording:
     # The intentionally irregular third sample distinguishes timestamps from a generated grid.
     seconds = [0.0, 0.5, 1.5]
     frame = pd.DataFrame({"a": [1.0, np.nan, 3.0], "b": [4, 5, 6]})
@@ -174,7 +174,8 @@ TFM_CLOCKS = [
 def test_tfm_mat_joins_phases_on_one_time_axis(tmp_path, clock):
     path = tmp_path / "signals.mat"
     ecg, icg = _write_tfm(path, clock)
-    recording: Recording = TFMRecording.from_mat_file(path)
+    recording = TFMRecording.from_mat_file(path)
+    assert isinstance(recording, BaseRecording)
     assert recording.sampling_rates_hz == {"ecg_1": 1000, "ecg_2": 1000, "icg_der": 500}
     assert recording.sampling_rate_hz is None
     assert recording.start_time is None

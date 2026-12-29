@@ -49,8 +49,8 @@ class BiopacRecording(_SecondsRecording):
         """Initialize a recording with elapsed seconds as the stream indices.
 
         Use ``data_as_df(datastreams=None, index=None, start_time=None)`` to select streams,
-        choose a time representation or override the start. See :class:`~biopsykit.io.Recording`
-        for the shared export options and :class:`~biopsykit.io.RecordingMetadata` for metadata.
+        choose a time representation or override the start. See :class:`~biopsykit.io.BaseRecording`
+        for the shared metadata and export options.
 
         .. note::
             Usually you shouldn't use this init directly.

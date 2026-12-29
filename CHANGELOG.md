@@ -138,9 +138,9 @@
 
 ### New Features
 
-- `biopsykit.io`: `RecordingMetadata` describes `start_time` (pandas timestamp or `None`), `timezone`,
-  `sampling_rates_hz` (per datastream) and `sampling_rate_hz` (common rate or `None`). The `Recording` protocol adds
-  `data_as_df(index=..., datastreams=...)`. Device authors can reuse `BaseRecording` for DataFrame export (#174).
+- `biopsykit.io`: New base class `BaseRecording` for all recordings (#174). It provides `start_time` (pandas timestamp or
+  `None`), `timezone`, `sampling_rates_hz` (per datastream), `sampling_rate_hz` (common rate or `None`) and
+  `data_as_df(index=..., datastreams=...)`. Classes for other devices can inherit from it.
   Biopac, Fibion, Muse and PSG support both keywords and keep their original positional calls. Select exact stream
   names from `sampling_rates_hz` to combine only streams with the same rate. For example, on a mixed-rate PSG recording,
   `recording.data_as_df(index="time", datastreams="ECG")` uses the ECG rate. Combining different rates raises

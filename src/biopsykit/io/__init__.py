@@ -1,6 +1,6 @@
 """Module providing input/output functions."""
 
-from biopsykit.io._recording import BaseRecording, Recording, RecordingMetadata
+from biopsykit.io._recording import BaseRecording
 from biopsykit.io.io import (
     convert_time_log_datetime,
     convert_time_log_dict,
@@ -17,8 +17,6 @@ from biopsykit.io.io import (
 
 __all__ = [
     "BaseRecording",
-    "Recording",
-    "RecordingMetadata",
     "carwatch_logs",
     "convert_time_log_datetime",
     "convert_time_log_dict",
