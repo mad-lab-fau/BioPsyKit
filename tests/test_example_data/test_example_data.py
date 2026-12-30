@@ -1,11 +1,15 @@
 import unittest.mock
 from contextlib import contextmanager
 from inspect import getmembers, isfunction
+from pathlib import Path
 
 import pandas as pd
+import pooch
 import pytest
+import requests
 
 import biopsykit.example_data
+from biopsykit._example_data_registry import EXAMPLE_DATA_COMMIT, EXAMPLE_DATA_REGISTRY
 from biopsykit.example_data import *
 from biopsykit.questionnaires import pss
 from biopsykit.questionnaires.utils import find_cols
@@ -212,3 +216,113 @@ class TestExampleData:
     def test_get_stats_example(self):
         data = get_stats_example()
         _assert_is_dtype(data, pd.DataFrame)
+
+
+_DATA_PATH = Path(__file__).parents[2] / "example_data"
+_NESTED_FILE = "stroop/test/stroopwithcontrolkeyboard_raw_VP13_2020-12-13-15-52-02-005.iqdat"
+
+
+def _checked_in_files():
+    files = (p for p in _DATA_PATH.rglob("*") if p.is_file())
+    relative = (p.relative_to(_DATA_PATH) for p in files)
+    return sorted(
+        p.as_posix()
+        for p in relative
+        if p.name != "__init__.py" and not any(part.startswith((".", "__pycache__")) for part in p.parts)
+    )
+
+
+class _FakeDownloader:
+    """Replace pooch's HTTP download by serving the checked-in file (or fixed content)."""
+
+    def __init__(self, content=None, error=None):
+        self.content = content
+        self.error = error
+        self.urls = []
+
+    def __call__(self, url, output_file, pooch_instance):
+        self.urls.append(url)
+        if self.error is not None:
+            raise self.error
+        content = self.content
+        if content is None:
+            content = (_DATA_PATH / url.split("/example_data/")[1]).read_bytes()
+        Path(output_file).write_bytes(content)
+
+
+@pytest.fixture
+def cache_path(tmp_path, monkeypatch):
+    """Simulate an installation without a local ``example_data`` folder and use a temporary cache folder."""
+    path = tmp_path / ".biopsykit_data"
+    monkeypatch.setattr(biopsykit.example_data, "_EXAMPLE_DATA_PATH_LOCAL", tmp_path / "not_existing")
+    monkeypatch.setattr(biopsykit.example_data, "_EXAMPLE_DATA_PATH_HOME", path)
+    return path
+
+
+def _use_downloader(monkeypatch, downloader):
+    monkeypatch.setattr("pooch.core.choose_downloader", lambda *args, **kwargs: downloader)
+    return downloader
+
+
+class TestExampleDataDownload:
+    def test_registry_matches_checked_in_data(self):
+        assert sorted(EXAMPLE_DATA_REGISTRY) == _checked_in_files()
+        for file_name, file_hash in EXAMPLE_DATA_REGISTRY.items():
+            assert f"sha256:{pooch.file_hash(_DATA_PATH / file_name)}" == file_hash, file_name
+
+    def test_local_checkout_has_priority(self, monkeypatch):
+        downloader = _use_downloader(monkeypatch, _FakeDownloader(error=AssertionError("no download expected")))
+        assert biopsykit.example_data._get_data("stats_sample.csv") == _DATA_PATH / "stats_sample.csv"
+        assert downloader.urls == []
+
+    @pytest.mark.parametrize("file_name", ["stats_sample.csv", "ecg/ecg_sample_Vp01.bin", _NESTED_FILE])
+    def test_first_download_and_offline_cache_hit(self, cache_path, monkeypatch, file_name):
+        downloader = _use_downloader(monkeypatch, _FakeDownloader())
+        path = biopsykit.example_data._get_data(file_name)
+
+        assert path == cache_path / file_name
+        assert path.read_bytes() == (_DATA_PATH / file_name).read_bytes()
+        assert downloader.urls == [
+            f"https://raw.githubusercontent.com/mad-lab-fau/BioPsyKit/{EXAMPLE_DATA_COMMIT}/example_data/{file_name}"
+        ]
+
+        offline = _use_downloader(monkeypatch, _FakeDownloader(error=requests.ConnectionError("offline")))
+        assert biopsykit.example_data._get_data(file_name) == path
+        assert offline.urls == []
+
+    def test_corrupt_cache_is_replaced_and_other_files_are_kept(self, cache_path, monkeypatch):
+        cache_path.mkdir()
+        (cache_path / "stats_sample.csv").write_bytes(b"corrupt")
+        (cache_path / "condition_list.csv").write_bytes(b"not requested")
+        (cache_path / "own_file.txt").write_bytes(b"unrelated")
+        _use_downloader(monkeypatch, _FakeDownloader())
+
+        path = biopsykit.example_data._get_data("stats_sample.csv")
+
+        assert path.read_bytes() == (_DATA_PATH / "stats_sample.csv").read_bytes()
+        assert (cache_path / "condition_list.csv").read_bytes() == b"not requested"
+        assert (cache_path / "own_file.txt").read_bytes() == b"unrelated"
+
+    def test_checksum_failure_raises_and_leaves_no_file(self, cache_path, monkeypatch):
+        _use_downloader(monkeypatch, _FakeDownloader(content=b"tampered"))
+
+        with pytest.raises(ValueError, match="does not match the known hash"):
+            biopsykit.example_data._get_data("stats_sample.csv")
+
+        assert list(cache_path.iterdir()) == []
+
+    def test_corrupt_cache_offline_raises(self, cache_path, monkeypatch):
+        cache_path.mkdir()
+        (cache_path / "stats_sample.csv").write_bytes(b"corrupt")
+        _use_downloader(monkeypatch, _FakeDownloader(error=requests.ConnectionError("offline")))
+
+        with pytest.raises(requests.ConnectionError):
+            biopsykit.example_data._get_data("stats_sample.csv")
+
+        assert [p.name for p in cache_path.iterdir()] == ["stats_sample.csv"]
+
+    def test_public_loader_from_download_matches_local_data(self, cache_path, monkeypatch):
+        _use_downloader(monkeypatch, _FakeDownloader())
+        downloaded = get_stats_example()
+        monkeypatch.undo()
+        pd.testing.assert_frame_equal(downloaded, get_stats_example())

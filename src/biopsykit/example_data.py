@@ -1,16 +1,18 @@
 """Module providing functions to load different example data.
 
 The data is either taken from the local file system in case biopsykit was installed manually or the example data is
-downloaded into the local user folder.
+downloaded into the local user folder (``~/.biopsykit_data``) using `pooch <https://www.fatiando.org/pooch/>`_.
+Downloaded and cached files are verified against SHA256 hashes. A cached file that does not match its hash
+(e.g., because it is outdated or corrupted) is downloaded again.
 """
 
 from collections.abc import Sequence
 from pathlib import Path
-from urllib.request import urlretrieve
 
 import pandas as pd
-from tqdm.auto import tqdm
+import pooch
 
+from biopsykit._example_data_registry import EXAMPLE_DATA_COMMIT, EXAMPLE_DATA_REGISTRY
 from biopsykit.io import (
     load_long_format_csv,
     load_pandas_dict_excel,
@@ -39,11 +41,10 @@ from biopsykit.utils.dtypes import (
     _SalivaMeanSeDataFrame,
     is_saliva_mean_se_dataframe,
 )
-from biopsykit.utils.file_handling import mkdirs
 
 _EXAMPLE_DATA_PATH_LOCAL = Path(__file__).parent.parent.parent.joinpath("example_data")
 _EXAMPLE_DATA_PATH_HOME = Path.home().joinpath(".biopsykit_data")
-_REMOTE_DATA_PATH = "https://raw.githubusercontent.com/mad-lab-fau/BioPsyKit/main/example_data/"
+_REMOTE_DATA_PATH = f"https://raw.githubusercontent.com/mad-lab-fau/BioPsyKit/{EXAMPLE_DATA_COMMIT}/example_data/"
 
 __all__ = [
     "get_condition_list_example",
@@ -71,8 +72,6 @@ __all__ = [
     "get_time_log_example",
 ]
 
-# TODO add SHA256 check to assert whether remote example data was changed and should be re-downloaded.
-
 
 def _is_installed_manually() -> bool:
     """Check whether biopsykit was installed manually and example data exists in the local path.
@@ -86,50 +85,24 @@ def _is_installed_manually() -> bool:
     return (_EXAMPLE_DATA_PATH_LOCAL / "__init__.py").is_file()
 
 
-def _get_data(file_name: str) -> path_t:  # pragma: no cover
-    if _is_installed_manually():
-        return _EXAMPLE_DATA_PATH_LOCAL.joinpath(file_name)
-    path = _EXAMPLE_DATA_PATH_HOME.joinpath(file_name)
-    if path.exists():
-        return path
-    mkdirs(path.parent)
-    return _fetch_from_remote(file_name, path)
-
-
-def _fetch_from_remote(file_name: str, file_path: path_t) -> path_t:  # pragma: no cover
-    """Download remote dataset (helper function).
+def _get_data(file_name: str) -> Path:
+    """Return the path to an example data file and download it first if necessary.
 
     Parameters
     ----------
     file_name : str
-        file name
-    file_path : str
-        path to file
+        file name relative to the ``example_data`` folder
 
     Returns
     -------
     :class:`~pathlib.Path`
-        path to downloaded file
+        path to the file in the local repository checkout or in ``~/.biopsykit_data``
 
     """
-    url = _REMOTE_DATA_PATH + file_name
-    print(f"Downloading file {file_name} from remote URL: {url}.")
-    with tqdm(unit="B", unit_scale=True, unit_divisor=1024, miniters=1, desc=file_name) as t:
-        urlretrieve(url, filename=file_path, reporthook=_tqdm_hook(t))
-    return file_path
-
-
-def _tqdm_hook(t):  # pragma: no cover
-    """Wrap tqdm instance."""
-    last_b = [0]
-
-    def update_to(b=1, bsize=1, tsize=None):
-        if tsize is not None:
-            t.total = tsize
-        t.update((b - last_b[0]) * bsize)
-        last_b[0] = b
-
-    return update_to
+    if _is_installed_manually():
+        return _EXAMPLE_DATA_PATH_LOCAL.joinpath(file_name)
+    cache = pooch.create(path=_EXAMPLE_DATA_PATH_HOME, base_url=_REMOTE_DATA_PATH, registry=EXAMPLE_DATA_REGISTRY)
+    return Path(cache.fetch(file_name, progressbar=True))
 
 
 def get_condition_list_example() -> SubjectConditionDataFrame:
