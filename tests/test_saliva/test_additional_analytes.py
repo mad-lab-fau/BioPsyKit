@@ -23,6 +23,15 @@ SAMPLES = ["S1", "S2", "S10"]
 TIMES = [0, 10, 30]
 
 
+def _medians(ax):
+    """Return the medians of the drawn boxes from left to right."""
+    lines = [line for line in ax.lines if len(line.get_ydata()) == 2 and line.get_ydata()[0] == line.get_ydata()[1]]
+    # the median line is as wide as the box, the whisker caps are narrower
+    widths = [np.ptp(line.get_xdata()) for line in lines]
+    medians = [line for line, width in zip(lines, widths, strict=True) if np.isclose(width, max(widths))]
+    return [float(line.get_ydata()[0]) for line in sorted(medians, key=lambda line: np.mean(line.get_xdata()))]
+
+
 @pytest.fixture(autouse=True)
 def close_figures():
     yield
@@ -84,6 +93,7 @@ def test_mixed_columns_are_separated_and_keep_values():
         columns=["crp10", "estradiol1", "progesterone1", "crp2", "cortisol1"],
     )
     result = extract_saliva_columns(data, ["crp", "estradiol", "progesterone", "cortisol"])
+    assert list(result) == ["crp", "estradiol", "progesterone", "cortisol"]
     for analyte, frame in result.items():
         expected = [col for col in data.columns if col.startswith(analyte)]
         pd.testing.assert_frame_equal(frame, data[expected])
@@ -163,7 +173,16 @@ def test_feature_boxplot_labels(analyte):
 
     _, ax = saliva_feature_boxplot(data, x="condition", saliva_type=analyte, feature="mean")
     assert ax.get_ylabel() == name
+    # only the participant means (2 and 4) are plotted, not all features
+    assert _medians(ax) == [3.0, 3.0]
     plt.close("all")
+    prefiltered = data.xs("mean", level="saliva_feature", drop_level=False)
+    for frame in [prefiltered, prefiltered.droplevel("saliva_feature")]:
+        _, ax = saliva_feature_boxplot(frame, x="condition", saliva_type=analyte, feature="mean")
+        assert _medians(ax) == [3.0, 3.0]
+        plt.close("all")
+    with pytest.raises(ValueError, match="not in 'data'"):
+        saliva_feature_boxplot(data, x="condition", saliva_type=analyte, feature="auc_g")
     _, ax = saliva_feature_boxplot(data, x="condition", saliva_type=analyte, feature="mean", ylabel="custom")
     assert ax.get_ylabel() == "custom"
 
@@ -184,3 +203,119 @@ def test_multi_feature_boxplot_auc_and_slope_labels(analyte):
     )
     assert [ax.get_ylabel() for ax in axs] == [f"{ANALYTES[analyte]} AUC", f"{ANALYTES[analyte]} Change"]
     assert len(axs[1].patches) > 0
+
+
+def test_feature_boxplot_several_features_order():
+    data = _features_long("estradiol")
+    _, ax = saliva_feature_boxplot(
+        data, x="saliva_feature", hue="condition", saliva_type="estradiol", feature=["std", "mean"]
+    )
+    assert [t.get_text() for t in ax.get_xticklabels()] == [r"$\sigma(c)$", r"$\mu(c)$"]
+    assert ax.get_ylabel() == "Estradiol"
+    medians = _medians(ax)
+    np.testing.assert_allclose([medians[0], medians[-1]], [1.5, 3.0])
+
+
+def test_multi_feature_boxplot_labels_follow_the_features():
+    data = _data("crp")
+    data = pd.concat([data, data], keys=["A", "B"], names=["condition"])
+    features = auc(data, saliva_type="crp").join(slope(data, saliva_type="crp", sample_idx=(0, 2)))
+    long = saliva_feature_wide_to_long(features, "crp")
+    groups = {"auc_and_slope": ["auc_g", "slopeS1S10"], "increment": "auc_i"}
+    _, axs = saliva_multi_feature_boxplot(long, "crp", groups, hue="condition")
+    assert [ax.get_ylabel() for ax in axs] == ["CRP", "CRP AUC"]
+    plt.close("all")
+    ylabels = {"auc_and_slope": "mixed", "increment": "custom"}
+    _, axs = saliva_multi_feature_boxplot(long, "crp", groups, hue="condition", ylabels=ylabels)
+    assert [ax.get_ylabel() for ax in axs] == ["mixed", "custom"]
+
+
+def test_two_analyte_plot_keeps_each_series_on_its_axis():
+    crp = (10.0, 20.0, 30.0, 20.0, 40.0, 60.0)
+    data = {"estradiol": _data("estradiol"), "crp": _data("crp", crp)}
+    ylabel = {"estradiol": "Estradiol [pg/ml]", "crp": "CRP [mg/l]"}
+    fig, _ = saliva_plot(data, sample_times=dict.fromkeys(data, TIMES), ylabel=ylabel)
+    assert [ax.get_ylabel() for ax in fig.axes] == ["Estradiol [pg/ml]", "CRP [mg/l]"]
+    for ax, expected in zip(fig.axes, [[1.5, 3.0, 4.5], [15.0, 30.0, 45.0]], strict=True):
+        assert len(ax.containers) == 1
+        line = ax.containers[0][0]
+        np.testing.assert_allclose(line.get_xdata(), TIMES)
+        np.testing.assert_allclose(line.get_ydata(), expected)
+
+
+@pytest.mark.parametrize(
+    ("analyte", "column"),
+    [
+        ("progesterone", "17(OH)-progesterone_1"),
+        ("progesterone", "17\u2011OH\u2011progesterone_1"),
+        ("progesterone", "17-OH-progesterone_1"),
+        ("progesterone", "17\u03b1-hydroxy-progesterone_1"),
+        ("progesterone", "medroxy progesterone acetate 1"),
+        ("estradiol", "ethinyl-17-beta-estradiol_1"),
+        ("estradiol", "ethinyl\u2011estradiol_1"),
+        ("estradiol", "17-alpha-estradiol"),
+        ("estradiol", "17-alpha-estradiol_S1"),
+        ("estradiol", "17\u03b1-estradiol_S1"),
+        ("estradiol", "17a-estradiol_1"),
+        ("estradiol", "estradiol_valerate_1"),
+        ("estradiol", "estradiol_progesterone_ratio_1"),
+        ("progesterone", "estradiol_progesterone_ratio_1"),
+        ("estradiol", "estradiol/progesterone 1"),
+        ("crp", "CRP_albumin_ratio_1"),
+        ("crp", "CRP ratio 1"),
+        ("crp", "delta_CRP_1"),
+        ("crp", "\u0394CRP_1"),
+        ("progesterone", "progesterone_change_1"),
+        ("estradiol", "mean_estradiol_1"),
+        ("estradiol", "estradiol_%_1"),
+    ],
+)
+def test_derived_values_and_other_compounds_are_not_inferred(analyte, column):
+    data = pd.DataFrame(columns=[column, f"{column}0"])
+    assert get_saliva_column_suggestions(data, analyte) == []
+    with pytest.raises(ValueError, match="No saliva columns"):
+        extract_saliva_columns(data, analyte)
+    assert list(extract_saliva_columns(data, analyte, col_pattern=".").columns) == list(data.columns)
+
+
+@pytest.mark.parametrize(
+    ("analyte", "template"),
+    [
+        ("estradiol", "17\u2011beta\u2011estradiol_{}"),
+        ("estradiol", "17\u2013\u03b2\u2013Estradiol_{}"),
+        ("estradiol", "17\u00df-estradiol_S{}"),
+        ("estradiol", "17(beta)-estradiol_{}"),
+        ("estradiol", "estradiol-17-beta_{}"),
+        ("estradiol", "Estradiol 17\u03b2 T1 S{}"),
+        ("estradiol", "estradiol_concentration_{}"),
+        ("estradiol", "{}_estradiol"),
+        ("progesterone", "day1_progesterone (ng/ml) {}"),
+        ("crp", "hs\u2011CRP_{}"),
+        ("crp", "C\u2010reactive protein {}"),
+    ],
+)
+def test_separator_variants_and_sample_naming(analyte, template):
+    columns = [template.format(i) for i in (1, 10, 17)]
+    data = pd.DataFrame([[1.0, 2.0, 3.0]], columns=columns)
+    assert len(get_saliva_column_suggestions(data, analyte)) == 1
+    assert list(extract_saliva_columns(data, analyte).columns) == columns
+
+
+def test_non_string_column_labels_are_ignored():
+    data = pd.DataFrame(columns=["estradiol_S1", 1, "estradiol_S2", ("a", 2)])
+    assert list(extract_saliva_columns(data, "estradiol").columns) == ["estradiol_S1", "estradiol_S2"]
+
+
+@pytest.mark.parametrize("saliva_types", [["crp", "cortisol"], ["cortisol", "crp"]])
+def test_inferred_columns_must_be_disjoint(saliva_types):
+    # "_c_" is a cortisol spelling, so these columns match both analytes
+    columns = ["hs_c_reactive_protein_1", "hs_c_reactive_protein_10"]
+    data = pd.DataFrame([[9.0, 51.0]], columns=columns)
+    with pytest.raises(ValueError, match="selected for both"):
+        extract_saliva_columns(data, saliva_types)
+    # one explicit pattern does not allow to infer the other analyte from the same columns
+    with pytest.raises(ValueError, match="selected for both"):
+        extract_saliva_columns(data, saliva_types, col_pattern=[r"^hs_c_reactive_protein_(\d+)$", None])
+    # explicit selections are used as given
+    result = extract_saliva_columns(data, saliva_types, col_pattern=["protein", "protein"])
+    assert [list(frame.columns) for frame in result.values()] == [columns, columns]

@@ -140,8 +140,11 @@
 
 - `biopsykit.saliva`, `biopsykit.protocols`: Support `crp`, `progesterone`, and `estradiol` in saliva column
   suggestions, protocol saliva plots (including the combined legend and `CAR.car_saliva_plot`), and saliva feature
-  boxplots (#38). Default labels contain no unit. `load_saliva_plate` raises a `ValueError` that asks for `data_col`
-  for `progesterone` and `estradiol`.
+  boxplots (#38). Default labels contain no unit. Ratios, derived values, and other compounds are not suggested for
+  these analytes, and `saliva_feature_boxplot` restricts long-format data to the requested `feature` for them.
+  `load_saliva_plate` raises a `ValueError` that asks for `data_col` for `progesterone` and `estradiol`.
+- `biopsykit.saliva.utils`: `extract_saliva_columns` raises a `ValueError` if an inferred column pattern selects a
+  column that is also selected for another saliva type (#38). Explicit `col_pattern` selections may still overlap.
 - `biopsykit.io`: New base class `BaseRecording` for all recordings (#174). It provides `start_time` (pandas timestamp or
   `None`), `timezone`, `sampling_rates_hz` (per datastream), `sampling_rate_hz` (common rate or `None`) and
   `data_as_df(index=..., datastreams=...)`. Classes for other devices can inherit from it.

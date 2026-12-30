@@ -1259,7 +1259,9 @@ def saliva_feature_boxplot(
     hue : str, optional
         column name of grouping variable. Default: ``None``
     feature : str, optional
-        name of feature to plot or ``None``
+        name of feature to plot or ``None``. It is used for the axis labels. For ``crp``, ``progesterone``, and
+        ``estradiol``, data with a ``saliva_feature`` index level are also restricted to this feature (or list of
+        features), and a ``ValueError`` is raised if a feature is not in the data.
     stats_kwargs : dict, optional
         dictionary with arguments for significance brackets
     participant_level : str, optional
@@ -1290,6 +1292,12 @@ def saliva_feature_boxplot(
     if feature is not None:
         if isinstance(feature, str):
             feature = [feature]
+        if saliva_type in _saliva_labels_without_unit:
+            data = _saliva_feature_boxplot_select_features(data, feature)
+            if x == "saliva_feature":
+                # keep the boxes in the order of the tick labels
+                kwargs.setdefault("order", list(feature))
+            kwargs.setdefault("ylabel", _saliva_feature_boxplot_get_neutral_label(saliva_type, feature))
         ylabel = _saliva_feature_boxplot_get_ylabels(saliva_type, feature)
         ylabel = [ylabel[f] for f in feature]
         if len(set(ylabel)) == 1:
@@ -1397,13 +1405,34 @@ def _saliva_feature_boxplot_get_xticklabels(features: dict[str, str]) -> dict[st
     return xlabel_dict
 
 
+def _saliva_feature_boxplot_get_neutral_label(saliva_type: str, features: Sequence[str]) -> str:
+    """Label without unit for one axis; the quantity is only named if all features on the axis share it."""
+    suffixes = {"auc": " AUC", "slope": " Change"}
+    found = {next((suffix for key, suffix in suffixes.items() if key in f), "") for f in features}
+    return _saliva_labels_without_unit[saliva_type] + (found.pop() if len(found) == 1 else "")
+
+
+def _saliva_feature_boxplot_select_features(data: pd.DataFrame, features: Sequence[str]) -> pd.DataFrame:
+    """Restrict long-format feature data to ``features``; data without ``saliva_feature`` are returned unchanged."""
+    if "saliva_feature" not in data.index.names:
+        return data
+    values = data.index.get_level_values("saliva_feature")
+    missing = [f for f in features if f not in set(values)]
+    if missing:
+        raise ValueError(f"Features {missing} are not in 'data'. Available features: {list(pd.unique(values))}.")
+    return data.loc[values.isin(features)]
+
+
 def _saliva_feature_boxplot_get_ylabels(saliva_type: str, features: str | Sequence[str]) -> dict[str, str]:
     if isinstance(features, str):
         features = [features]
     if saliva_type in _saliva_labels_without_unit:
-        name = _saliva_labels_without_unit[saliva_type]
-        suffixes = {"auc": " AUC", "slope": " Change"}
-        return {f: name + next((v for k, v in suffixes.items() if k in f), "") for f in features}
+        # ``features`` is a list of feature names or a dict of subplot keys and their feature names
+        groups = features if isinstance(features, dict) else {f: f for f in features}
+        return {
+            key: _saliva_feature_boxplot_get_neutral_label(saliva_type, [val] if isinstance(val, str) else val)
+            for key, val in groups.items()
+        }
     ylabels = _saliva_feature_params["ylabel"][saliva_type]
     for feature in features:
         if "slope" in feature:

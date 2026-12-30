@@ -74,16 +74,28 @@ def get_saliva_column_suggestions(
 
     For ``cortisol``, ``amylase``, and ``il6``, a column belongs to the analyte if its name contains one of the known
     spellings. For ``crp``, ``progesterone``, and ``estradiol``, the analyte name is matched case-insensitively and
-    must not be part of a longer word (e.g., ``17-hydroxyprogesterone`` or ``ethinylestradiol`` are not suggested):
+    must not be part of a longer word. Spaces, dashes (also Unicode dashes), underscores, and brackets are treated as
+    the same separator:
 
-    * ``crp``: ``CRP``, ``hsCRP``, ``hs-CRP``, ``C-reactive protein`` (separators ``-``, ``_``, space, or none)
+    * ``crp``: ``CRP``, ``hsCRP``, ``hs-CRP``, ``C-reactive protein``
     * ``progesterone``: ``progesterone``
-    * ``estradiol``: ``estradiol``, ``oestradiol``, optionally preceded by ``17-beta`` (or ``17β``), whose digits are
-      no sample numbers
+    * ``estradiol``: ``estradiol``, ``oestradiol``, optionally with ``17-beta`` (``17β``, ``17ß``) before or after,
+      whose digits are no sample numbers
 
     The full names ``progesterone`` and ``estradiol`` may be directly followed by a sample ID like ``S1``; ``CRP``
-    may not (write ``CRP_S1``). Abbreviations such as ``P4`` or ``E2`` are not recognized; use ``col_pattern`` in
-    :func:`extract_saliva_columns` for such columns.
+    may not (write ``CRP_S1``).
+
+    For these three analytes, the following columns are never suggested and have to be selected manually via
+    ``col_pattern`` in :func:`extract_saliva_columns` if they are wanted:
+
+    * abbreviations such as ``P4`` or ``E2``
+    * other compounds, e.g., ``17-OH-progesterone``, ``ethinyl-estradiol``, ``17-alpha-estradiol``, or esters and
+      conjugates such as ``estradiol valerate``
+    * ratios and derived values (names with words such as ``ratio``, ``delta``, ``change``, ``mean``, or ``index``)
+    * names that also contain another analyte, e.g., ``estradiol_progesterone``
+    * column labels that are not strings
+
+    This list cannot cover every derived value, so check the suggested pattern for your column names.
 
     Parameters
     ----------
@@ -113,8 +125,7 @@ def get_saliva_column_suggestions(
         raise ValueError(f"Invalid saliva type '{saliva_type}'! Must be one of {valid_types}.")
 
     if saliva_type in _dict_saliva_type_regexes:
-        regex = _dict_saliva_type_regexes[saliva_type]
-        sugg_filt = [col for col in data.columns if regex.search(col)]
+        sugg_filt = [col for col in data.columns if _is_analyte_column(col, saliva_type)]
     else:
         sugg_filt = [col for col in data.columns if any(k in col for k in _dict_saliva_type_suggs[saliva_type])]
     sugg_filt = list(filter(lambda s: any(str(i) in s for i in range(20)), sugg_filt))
@@ -181,11 +192,19 @@ def extract_saliva_columns(
         A single string pattern is valid for exactly one saliva type. A sequence of patterns must contain exactly
         as many entries as there are saliva types. ``None`` infers all patterns using
         :func:`get_saliva_column_suggestions`; individual entries may also be ``None`` to infer that pattern.
+        A column selected by an inferred pattern must not be selected for another saliva type, too. Columns selected
+        by explicitly passed patterns only may overlap.
 
     Returns
     -------
     :class:`~pandas.DataFrame` or dict
         pandas dataframe with extracted columns or dict of such if ``saliva_type`` is a sequence
+
+    Raises
+    ------
+    ValueError
+        if no or ambiguous column patterns are inferred, or if an inferred pattern selects a column that is also
+        selected for another saliva type
 
     """
     if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
@@ -195,10 +214,13 @@ def extract_saliva_columns(
             col_pattern = [col_pattern]
         if len(saliva_type) != len(col_pattern):
             raise ValueError("'saliva_type' and 'col_pattern' must have same length!")
-        return {
+        result = {
             saliva: extract_saliva_columns(data=data, saliva_type=saliva, col_pattern=col_p)
             for saliva, col_p in zip(saliva_type, col_pattern, strict=True)
         }
+        inferred = [saliva for saliva, col_p in zip(saliva_type, col_pattern, strict=True) if col_p is None]
+        _assert_disjoint_columns(result, inferred)
+        return result
 
     if isinstance(col_pattern, Sequence) and not isinstance(col_pattern, str):
         if len(col_pattern) != 1:
@@ -907,13 +929,64 @@ _dict_saliva_type_suggs: dict[str, Sequence[str]] = {
 """Dictionary containing possible column patterns for different saliva types."""
 
 _dict_saliva_type_regexes: dict[str, re.Pattern] = {
-    "crp": re.compile(r"(?<![a-z])(?:(?:hs)?crp|(?:hs[-_ ]?)?c[-_ ]?reactive[-_ ]?protein)(?![a-z])", re.IGNORECASE),
-    "progesterone": re.compile(
-        r"(?<![a-z])(?<!hydroxy[-_ ])(?<!oh[-_ ])progesterone(?:(?![a-z])|(?=s\d))", re.IGNORECASE
-    ),
-    "estradiol": re.compile(r"(?<![a-z])(?<!ethinyl[-_ ])o?estradiol(?:(?![a-z])|(?=s\d))", re.IGNORECASE),
+    "crp": re.compile(r"(?<![a-z])(?:(?:hs)?crp|(?:hs_?)?c_?reactive_?protein)(?![a-z])"),
+    "progesterone": re.compile(r"(?<![a-z])progesterone(?:(?![a-z])|(?=s\d))"),
+    "estradiol": re.compile(r"(?<![a-z])o?estradiol(?:(?![a-z])|(?=s\d))"),
 }
-"""Saliva types whose column names are matched as whole words (not as substrings)."""
+"""Saliva types whose column names are matched as whole words (applied to normalized column names)."""
+
+_DERIVED_VALUE_REGEX = re.compile(
+    r"δ|(?<![a-z])(?:ratios?|quotient|delta|diff|difference|change|slope|mean|median|std|z_?score|percent|pct|index|"
+    r"norm|normalized|albumin|testosterone|dhea|cortisol|cort|amylase|amy|saa|il_?6)(?![a-z])"
+)
+"""Words of normalized column names that mark ratios, derived values, or values of several analytes."""
+
+_OTHER_COMPOUND_REGEXES: dict[str, re.Pattern] = {
+    "progesterone": re.compile(
+        r"hydroxy|medroxy|desoxy|deoxy|dihydro|acetate|caproate|(?<![a-z])ohp?(?![a-z])",
+    ),
+    "estradiol": re.compile(
+        r"ethinyl|ethynyl|alpha|\u03b1|\u0251|(?<!\d)17_?a(?![a-z])|valerate|benzoate|cypionate|enanthate|glucuronide|sul(?:f|ph)ate"
+    ),
+}
+"""Words of normalized column names that mark compounds other than the analyte."""
+
+
+def _is_analyte_column(column: object, saliva_type: str) -> bool:
+    """Check whether a column can be inferred to contain raw values of ``saliva_type`` (word-matched types only)."""
+    if not isinstance(column, str):
+        return False
+    # all separators (incl. Unicode dashes and brackets) are equivalent
+    name = re.sub(r"[\W_]+", "_", column.lower())
+    if not _dict_saliva_type_regexes[saliva_type].search(name) or _DERIVED_VALUE_REGEX.search(name):
+        return False
+    if "%" in column:
+        return False
+    if any(regex.search(name) for other, regex in _dict_saliva_type_regexes.items() if other != saliva_type):
+        return False
+    other_compound = _OTHER_COMPOUND_REGEXES.get(saliva_type)
+    return other_compound is None or not other_compound.search(name)
+
+
+def _assert_disjoint_columns(columns: dict[str, pd.DataFrame], inferred: Sequence[str]) -> None:
+    """Raise a ``ValueError`` if an inferred column assignment shares a column with another saliva type."""
+    for saliva_type in inferred:
+        for other, frame in columns.items():
+            if other == saliva_type:
+                continue
+            shared = columns[saliva_type].columns.intersection(frame.columns)
+            if len(shared) > 0:
+                raise ValueError(
+                    f"Columns {list(shared)} were selected for both '{saliva_type}' and '{other}'. "
+                    "Please specify the columns of each saliva type via 'col_pattern'."
+                )
+
+
+# 17-beta before or after (o)estradiol, with any separators
+_ESTRADIOL_17_BETA = (
+    r"(?i:(?<!\d)17[\W_]*(?:beta|β|ß|ϐ|b)[\W_]*(?=o?estradiol)"
+    r"|(?<=estradiol[\W_])17[\W_]*(?:beta|β|ß|ϐ)(?![a-z]))"
+)
 
 _ANALYTE_NAMES_WITH_DIGITS = re.compile(
     "({}|{})".format(
@@ -924,7 +997,7 @@ _ANALYTE_NAMES_WITH_DIGITS = re.compile(
                 key=lambda name: (-len(name), name),
             )
         ),
-        r"(?i:17[-_ ]?(?:beta|β)(?=[-_ ]?o?estradiol))",
+        _ESTRADIOL_17_BETA,
     )
 )
 """Regex matching analyte names that contain digits (e.g., ``il6``); these digits are no sample numbers."""
