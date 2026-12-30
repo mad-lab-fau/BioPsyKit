@@ -4,8 +4,11 @@ import matplotlib.pyplot as plt
 
 from biopsykit.plotting import lineplot
 from biopsykit.protocols import BaseProtocol
+from biopsykit.protocols.plotting import _saliva_labels_without_unit
 from biopsykit.saliva.utils import _prepare_sample_order
 from biopsykit.utils.dtypes import is_saliva_raw_dataframe
+
+_DEFAULT_CAR_YLABEL = r"Cortisol [nmol/l]"
 
 
 class CAR(BaseProtocol):
@@ -27,7 +30,7 @@ class CAR(BaseProtocol):
         if name is None:
             name = "CAR"
 
-        car_saliva_plot_params = {"xlabel": "Time after Awakening [min]", "ylabel": r"Cortisol [nmol/l]"}
+        car_saliva_plot_params = {"xlabel": "Time after Awakening [min]", "ylabel": _DEFAULT_CAR_YLABEL}
         car_saliva_plot_params.update(kwargs.pop("car_saliva_plot_params", {}))
         self.car_plot_params = car_saliva_plot_params
         """Plot parameters to style :meth:`~biopsykit.protocols.CAR.car_saliva_plot`."""
@@ -79,5 +82,9 @@ class CAR(BaseProtocol):
                 "If samples have individual sample times for each subject, sample times for plotting must "
                 "explicitly be provided by the 'sample_times' argument!"
             )
-        kwargs.update(self.car_plot_params)
+        plot_params = dict(self.car_plot_params)
+        if saliva_type in _saliva_labels_without_unit and plot_params.get("ylabel") == _DEFAULT_CAR_YLABEL:
+            # the default label only fits cortisol
+            plot_params["ylabel"] = kwargs.get("ylabel", _saliva_labels_without_unit[saliva_type])
+        kwargs.update(plot_params)
         return lineplot(data, **kwargs)

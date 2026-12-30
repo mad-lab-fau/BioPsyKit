@@ -1258,7 +1258,7 @@ class BaseProtocol:  # pylint:disable=too-many-public-methods
 
         Parameters
         ----------
-        saliva_type : {"cortisol", "amylase", "il6"}, optional
+        saliva_type : {"cortisol", "amylase", "il6", "crp", "progesterone", "estradiol"}, optional
             saliva type to be plotted. If a dict is passed and ``saliva_type`` is ``None``
             the saliva types are inferred from dict keys. Default: ``cortisol``
         **kwargs

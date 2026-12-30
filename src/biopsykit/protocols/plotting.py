@@ -60,6 +60,9 @@ _hr_mean_plot_params = {
     "phase_text": "{}",
 }
 
+# Analytes without a default unit: assay units differ, so labels only name the analyte.
+_saliva_labels_without_unit = {"crp": "CRP", "progesterone": "Progesterone", "estradiol": "Estradiol"}
+
 _saliva_feature_params: dict[str, dict[str, Any]] = {
     "ylabel": {
         "cortisol": {
@@ -120,8 +123,9 @@ _saliva_plot_params: dict = {
         "cortisol": "Cortisol [nmol/l]",
         "amylase": "sAA [U/l]",
         "il6": "IL-6 [pg/ml]",
+        **_saliva_labels_without_unit,
     },
-    "legend_title": {"cortisol": "Cortisol", "amylase": "sAA", "il6": "IL-6"},
+    "legend_title": {"cortisol": "Cortisol", "amylase": "sAA", "il6": "IL-6", **_saliva_labels_without_unit},
 }
 
 
@@ -898,8 +902,9 @@ def saliva_plot(  # pylint:disable=too-many-branches
         Saliva data to plot. Must either be provided as ``SalivaRawDataFrame`` with raw saliva data per subject or
         as ``SalivaMeanSeDataFrame`` with columns ``mean`` and ``se`` computed per saliva sample. To plot data from
         multiple saliva types (maximum: 2) a dict can be passed (keys: saliva types, values: saliva data).
-    saliva_type : {"cortisol", "amylase", "il6"}, optional
-        saliva type to be plotted. If a dict is passed and ``saliva_type`` is ``None``
+    saliva_type : {"cortisol", "amylase", "il6", "crp", "progesterone", "estradiol"}, optional
+        saliva type to be plotted. The default labels of ``crp``, ``progesterone``, and ``estradiol`` contain no unit;
+        pass ``ylabel`` to add the unit of your assay. If a dict is passed and ``saliva_type`` is ``None``
         the saliva types are inferred from dict keys.
     sample_times : list or dict of lists
         sample times in minutes relative to psychological test or a dict of such if sample times are different for
@@ -1393,9 +1398,13 @@ def _saliva_feature_boxplot_get_xticklabels(features: dict[str, str]) -> dict[st
 
 
 def _saliva_feature_boxplot_get_ylabels(saliva_type: str, features: str | Sequence[str]) -> dict[str, str]:
-    ylabels = _saliva_feature_params["ylabel"][saliva_type]
     if isinstance(features, str):
         features = [features]
+    if saliva_type in _saliva_labels_without_unit:
+        name = _saliva_labels_without_unit[saliva_type]
+        suffixes = {"auc": " AUC", "slope": " Change"}
+        return {f: name + next((v for k, v in suffixes.items() if k in f), "") for f in features}
+    ylabels = _saliva_feature_params["ylabel"][saliva_type]
     for feature in features:
         if "slope" in feature:
             ylabels[feature] = ylabels["slope"]
