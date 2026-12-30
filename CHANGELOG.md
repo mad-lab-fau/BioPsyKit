@@ -140,11 +140,17 @@
 
 - `biopsykit.signals.rsp`: new tpcp algorithms `RspCycleDetection` (respiration cycles with peak, trough, and cycle
   boundaries as sample positions and a `cycle_id`) and `RspRateExtraction` (respiration rate in breaths per minute from
-  those cycles) (#124). They give the same results as `RspProcessor.rsp_compute_rate`, which keeps its behavior,
-  including its limitations: the sampling rate is truncated to an integer (e.g., a 0.25 Hz sine gives 14.38 instead of
-  15 breaths per minute at 12.5 Hz), and missing values are not detected (the same sine at 10 Hz with a gap at
-  16 to 20 s gives 13.27). `RspCycleDetection` instead returns no cycles for signals with missing values, so the rate
-  is NaN.
+  those cycles) (#124). For valid signals without missing values, they give the same results as
+  `RspProcessor.rsp_compute_rate`, which keeps its behavior, including its limitations:
+  - The sampling rate is truncated to an integer (e.g., a 0.25 Hz waveform sampled at 12.5 Hz with peaks every 50
+    samples gives 14.4 instead of 15 breaths per minute).
+  - Signed integer signals keep their dtype, and negating its smallest value overflows: at 1 Hz, `int16`
+    `[0, 2, -1, -32768, -1, 2, -1, 2, -1, 2, 0]` gives 30.0 breaths per minute (23.75 as float).
+  - `rsp_compute_rate` does not detect missing values: for 40 s of a 0.25 Hz sine sampled at 10 Hz with NaN in
+    [16, 20) s it returns 13.27 breaths per minute.
+
+  The new algorithms reject invalid input with a `ValueError`. A signal with missing values gives no cycles, a warning,
+  and a NaN rate. A complete signal without enough cycles gives a NaN rate without a warning.
 - `biopsykit.io`: New base class `BaseRecording` for all recordings (#174). It provides `start_time` (pandas timestamp or
   `None`), `timezone`, `sampling_rates_hz` (per datastream), `sampling_rate_hz` (common rate or `None`) and
   `data_as_df(index=..., datastreams=...)`. Classes for other devices can inherit from it.

@@ -9,6 +9,8 @@ import scipy.signal as ss
 from tpcp import Algorithm, make_action_safe
 from typing_extensions import Self
 
+from biopsykit.signals.rsp._input import _as_real_array, _as_real_scalar
+
 __all__ = ["RspCycleDetection"]
 
 _CYCLE_COLUMNS = ["start_sample", "end_sample", "peak_sample", "trough_sample"]
@@ -32,6 +34,12 @@ class RspCycleDetection(Algorithm):
 
     Extrema positions are whole samples; they are not interpolated between samples.
 
+    Signed integer signals are processed with their dtype, as by
+    :meth:`~biopsykit.signals.rsp.RspProcessor.rsp_compute_rate`. Negating the smallest value of a signed dtype (e.g.,
+    -32768 for ``int16``) overflows and yields the same value, so such a sample is not found as a trough. This
+    limitation is kept for compatibility: at 1 Hz, ``[0, 2, -1, -32768, -1, 2, -1, 2, -1, 2, 0]`` gives 30.0 breaths
+    per minute as ``int16``, but 23.75 as float. Convert the signal to float to avoid it.
+
     Parameters
     ----------
     min_extrema_distance_s : float, optional
@@ -41,17 +49,6 @@ class RspCycleDetection(Algorithm):
         Factor of the percentile of the peak values that a peak must exceed. Default: 0.2
     peak_threshold_percentile : float, optional
         Percentile (0 to 100) of the peak values used for the threshold. Default: 75
-
-    Attributes
-    ----------
-    cycles_ : :class:`~pandas.DataFrame`
-        One row per valid cycle with the nullable integer columns ``start_sample``, ``end_sample``,
-        ``peak_sample``, and ``trough_sample``. All values are positions in samples relative to the start of the
-        signal. A cycle is the half-open interval ``[start_sample, end_sample)``; it starts at its peak
-        (``peak_sample`` equals ``start_sample``) and ``end_sample`` is the next peak. The index ``cycle_id`` numbers
-        all candidate cycles of the signal, so a rejected candidate leaves a gap in the IDs.
-    signal_length_samples_ : int
-        Length of the signal in samples
 
     Examples
     --------
@@ -80,7 +77,14 @@ class RspCycleDetection(Algorithm):
     peak_threshold_percentile: float
 
     cycles_: pd.DataFrame
+    """One row per valid cycle with the nullable integer columns ``start_sample``, ``end_sample``, ``peak_sample``,
+    and ``trough_sample``. All values are positions in samples relative to the start of the signal. A cycle is the
+    half-open interval ``[start_sample, end_sample)``; it starts at its peak (``peak_sample`` equals
+    ``start_sample``) and ``end_sample`` is the next peak. The index ``cycle_id`` numbers all candidate cycles of the
+    signal, so a rejected candidate leaves a gap in the IDs.
+    """
     signal_length_samples_: int
+    """Length of the signal in samples."""
 
     def __init__(
         self,
@@ -99,7 +103,8 @@ class RspCycleDetection(Algorithm):
         Parameters
         ----------
         rsp : :class:`~pandas.DataFrame`, :class:`~pandas.Series`, or :class:`numpy.ndarray`
-            1D respiration signal (a dataframe must have exactly one column). Its index is not used.
+            1D respiration signal of real numbers (a dataframe must have exactly one column). Its index is not used.
+            NaN, ``None``, ``pd.NA``, and masked values are missing values.
         sampling_rate_hz : float
             Sampling rate of the signal in Hz
 
@@ -107,58 +112,58 @@ class RspCycleDetection(Algorithm):
         -------
         self
             The results are stored in ``cycles_`` and ``signal_length_samples_``. If the signal contains missing
-            values, ``cycles_`` is empty (gaps are not bridged) and a warning is raised.
+            values, ``cycles_`` is empty (gaps are not bridged) and a warning is raised. A complete signal without
+            valid cycles (e.g., a constant one) gives an empty ``cycles_`` without a warning.
 
         Raises
         ------
         ValueError
-            If the signal is not 1D and numeric or contains infinite values, or if the sampling rate or a parameter is
-            invalid
+            If the signal is not 1D, contains infinite values or anything else than real numbers and missing values
+            (e.g., booleans, strings, complex numbers, or times), or if the sampling rate or a parameter is not a
+            finite real number in its valid range
 
         """
-        distance_samples = self._check_parameters(sampling_rate_hz)
+        distance_samples, threshold_factor, threshold_percentile = self._check_parameters(sampling_rate_hz)
         signal = _as_signal(rsp)
 
         if np.isnan(signal).any():
             warnings.warn("The respiration signal contains missing values, no respiration cycles are detected.")
             cycles = _empty_cycles()
         else:
-            cycles = _detect_cycles(
-                signal, distance_samples, self.peak_threshold_factor, self.peak_threshold_percentile
-            )
+            cycles = _detect_cycles(signal, distance_samples, threshold_factor, threshold_percentile)
 
         self.cycles_ = cycles
         self.signal_length_samples_ = len(signal)
         return self
 
-    def _check_parameters(self, sampling_rate_hz: float) -> float:
-        """Validate sampling rate and parameters and return the minimal extrema distance in samples."""
-        if not (np.isfinite(sampling_rate_hz) and sampling_rate_hz > 0):
+    def _check_parameters(self, sampling_rate_hz: float) -> tuple[float, float, float]:
+        """Validate the parameters and return minimal extrema distance in samples, threshold factor, and percentile."""
+        sampling_rate = _as_real_scalar(sampling_rate_hz, "sampling_rate_hz")
+        if sampling_rate <= 0:
             raise ValueError(f"'sampling_rate_hz' must be a positive number, got {sampling_rate_hz!r}.")
-        distance_samples = self.min_extrema_distance_s * sampling_rate_hz
+        distance_samples = _as_real_scalar(self.min_extrema_distance_s, "min_extrema_distance_s") * sampling_rate
         if not (np.isfinite(distance_samples) and distance_samples >= 1):
             raise ValueError("'min_extrema_distance_s' times 'sampling_rate_hz' must be at least 1 sample.")
-        if not (np.isfinite(self.peak_threshold_factor) and self.peak_threshold_factor >= 0):
+        factor = _as_real_scalar(self.peak_threshold_factor, "peak_threshold_factor")
+        if factor < 0:
             raise ValueError(f"'peak_threshold_factor' must be at least 0, got {self.peak_threshold_factor!r}.")
-        if not 0 <= self.peak_threshold_percentile <= 100:
+        percentile = _as_real_scalar(self.peak_threshold_percentile, "peak_threshold_percentile")
+        if not 0 <= percentile <= 100:
             raise ValueError(
                 f"'peak_threshold_percentile' must be between 0 and 100, got {self.peak_threshold_percentile!r}."
             )
-        return distance_samples
+        return distance_samples, factor, percentile
 
 
 def _as_signal(rsp: pd.DataFrame | pd.Series | np.ndarray) -> np.ndarray:
-    """Return the signal as 1D float array (missing values as NaN) and validate it."""
+    """Return the signal as 1D signed integer or float array (missing values as NaN) and validate it."""
     if isinstance(rsp, pd.DataFrame):
         if rsp.shape[1] != 1:
             raise ValueError("Only 1-d dataframes allowed!")
         rsp = rsp.iloc[:, 0]
-    signal = rsp.to_numpy(na_value=np.nan) if isinstance(rsp, pd.Series) else np.asarray(rsp)
+    signal = _as_real_array(rsp, "The respiration signal")
     if signal.ndim != 1:
         raise ValueError(f"The respiration signal must be 1-d, got {signal.ndim} dimensions.")
-    if signal.dtype.kind != "f":
-        # also avoids wrap-around when negating unsigned integers
-        signal = signal.astype(float)
     if np.isinf(signal).any():
         raise ValueError("The respiration signal must not contain infinite values.")
     return signal

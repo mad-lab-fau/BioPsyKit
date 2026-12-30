@@ -157,20 +157,33 @@ def test_configuration():
         rsp=signal, sampling_rate_hz=10
     )
     assert minimum_based.cycles_["peak_sample"].tolist() == [90, 130]
-    wide = RspCycleDetection(min_extrema_distance_s=6).extract(rsp=_sine(), sampling_rate_hz=10)
-    # only every second peak is kept
-    assert wide.cycles_["peak_sample"].diff().dropna().tolist() == [80] * (len(wide.cycles_) - 1)
 
 
-@pytest.mark.parametrize(
-    ("sampling_rate_hz", "expected"),
-    [(10.0, 15.0), (12.5, 14.380348537912573)],
-)
-def test_parity_sine_including_fractional_sampling_rate(sampling_rate_hz, expected):
+def test_configured_extrema_distance():
+    # peaks every 40 samples with alternating heights
+    points = [(0, 0)]
+    for i in range(9):
+        points += [(10 + 40 * i, 2 if i % 2 == 0 else 1), (30 + 40 * i, -1 - (i % 2 == 1))]
+    signal = _piecewise(*points, (370, 0))
+    assert _detect(signal).cycles_["peak_sample"].tolist() == list(range(10, 330, 40))
+
+    wide = RspCycleDetection(min_extrema_distance_s=6).extract(rsp=signal, sampling_rate_hz=10)
+    # only the higher peaks are far enough apart
+    assert wide.cycles_["peak_sample"].tolist() == [10, 90, 170, 250]
+    assert wide.cycles_["end_sample"].tolist() == [90, 170, 250, 330]
+
+
+def test_parity_fractional_sampling_rate():
     """The truncation of fractional sampling rates is a known limitation that must not change silently."""
-    signal = _sine(sampling_rate_hz)
-    assert RspProcessor.rsp_compute_rate(signal, sampling_rate_hz) == pytest.approx(expected, rel=1e-12)
-    assert _rate(_detect(signal, sampling_rate_hz), sampling_rate_hz) == pytest.approx(expected, rel=1e-12)
+    # 0.25 Hz waveform sampled at 12.5 Hz: peaks every 50 samples
+    signal = _piecewise(
+        (0, 0), (13, 1), (38, -1), (63, 1), (88, -1), (113, 1), (138, -1), (163, 1), (188, -1), (200, 0)
+    )
+    detection = _detect(signal, 12.5)
+    assert detection.cycles_["peak_sample"].tolist() == [13, 63, 113]
+    # 15 breaths per minute, computed with 12 instead of 12.5 Hz
+    assert RspProcessor.rsp_compute_rate(signal, 12.5) == pytest.approx(14.4, rel=1e-12)
+    assert _rate(detection, 12.5) == pytest.approx(14.4, rel=1e-12)
 
 
 @pytest.mark.parametrize("converter", [np.asarray, pd.Series, lambda x: pd.DataFrame({"rsp": x})])
@@ -270,6 +283,8 @@ def test_invalid_parameters(parameters):
     [
         ("peak_sample", [10, 80, 50], "increasing"),
         ("trough_sample", [35, 35, 100], "increasing"),
+        ("trough_sample", [60, 70, 100], "increasing"),
+        ("peak_sample", [10, 60, 80], "increasing"),
         ("peak_sample", [10, np.inf, 80], "finite"),
         ("peak_sample", [10, 50.5, 80], "whole"),
         ("peak_sample", [-1, 50, 80], "within"),
@@ -346,3 +361,146 @@ def test_results_are_replaced_on_reuse():
     extraction.extract(cycles=detector.cycles_, sampling_rate_hz=10, signal_length_samples=10)
     assert np.isnan(extraction.respiration_rate_bpm_)
     assert len(first) == 9
+
+
+INTEGER_SIGNAL = [0, 2, -1, 2, -1, 2, 0]
+
+
+@pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "int64", "uint8", "Int16", "Int64", "UInt8", "Float64"])
+@pytest.mark.parametrize("as_frame", [False, True], ids=["series", "dataframe"])
+def test_integer_pandas_signals(dtype, as_frame):
+    values = [v + 1 for v in INTEGER_SIGNAL] if dtype.lower().startswith("u") else INTEGER_SIGNAL
+    signal = pd.Series(values, dtype=dtype)
+    expected = _detect(signal.to_numpy(dtype=dtype.lower()), 1)
+    detection = _detect(signal.to_frame("rsp") if as_frame else signal, 1)
+    pd.testing.assert_frame_equal(detection.cycles_, expected.cycles_)
+    if not dtype.lower().startswith("u"):
+        assert _rate(detection, 1) == RspProcessor.rsp_compute_rate(np.array(values), 1) == 30
+
+
+@pytest.mark.parametrize("dtype", ["int16", "int32", "int64", "Int16", "Int32", "Int64"])
+@pytest.mark.parametrize(
+    "converter",
+    [lambda x, dtype: np.array(x, dtype=dtype.lower()), pd.Series, lambda x, dtype: pd.DataFrame(x, dtype=dtype)],
+    ids=["array", "series", "dataframe"],
+)
+def test_parity_signed_integer_minimum(converter, dtype):
+    """Negating the smallest value of a signed dtype overflows; this limitation is kept for compatibility."""
+    minimum = int(np.iinfo(dtype.lower()).min)
+    values = [0, 2, -1, minimum, -1, 2, -1, 2, -1, 2, 0]
+    array = np.array(values, dtype=dtype.lower())
+    signal = converter(values, dtype=dtype)
+
+    assert RspProcessor.rsp_compute_rate(array, 1) == 30
+    assert _rate(_detect(signal, 1), 1) == 30
+    assert _rate(_detect(array.astype(float), 1), 1) == pytest.approx(23.75)
+
+
+GAP = (np.arange(200) >= 80) & (np.arange(200) < 120)
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        np.ma.masked_array(_sine(seconds=20), mask=GAP),
+        np.ma.masked_array(np.round(_sine(seconds=20) * 100).astype(int), mask=GAP),
+        np.where(GAP, pd.NA, _sine(seconds=20).astype(object)),
+        np.where(GAP, None, _sine(seconds=20).astype(object)),
+        np.where(GAP, pd.NA, _sine(seconds=20).astype(object)).tolist(),
+        pd.Series(np.where(GAP, pd.NA, _sine(seconds=20).astype(object))),
+    ],
+    ids=["masked_float", "masked_int", "object_na", "object_none", "list_na", "object_series"],
+)
+def test_other_missing_value_representations(signal):
+    with pytest.warns(UserWarning, match="missing values"):
+        detection = _detect(signal)
+    assert detection.cycles_.empty
+    assert detection.signal_length_samples_ == 200
+    assert np.isnan(_rate(detection))
+
+
+def test_masked_array_without_masked_values():
+    assert _rate(_detect(np.ma.masked_array(_sine()))) == pytest.approx(15)
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        _sine() + 1j,
+        _sine() > 0,
+        _sine().astype(str),
+        pd.Series(_sine().astype(str)),
+        pd.Series(_sine() > 0, dtype="boolean"),
+        pd.Series(pd.date_range("2026-01-01", periods=10, freq="s")),
+        pd.Series(pd.date_range("2026-01-01", periods=10, freq="s", tz="Europe/Berlin")),
+        np.arange(10).astype("timedelta64[s]"),
+        [0, 1, True, 0],
+        np.array([0, 1 + 1j, 0], dtype=object),
+        np.array([0, np.timedelta64(1, "s"), 0], dtype=object),
+    ],
+)
+def test_non_real_signal(signal):
+    with pytest.raises(ValueError, match="real numbers"):
+        _detect(signal)
+
+
+INVALID_SCALARS = [True, None, pd.NA, "10", 1j, np.timedelta64(10, "s"), pd.Timedelta("10s"), np.array([10.0])]
+
+
+@pytest.mark.parametrize("value", INVALID_SCALARS)
+def test_invalid_scalars(value):
+    detection = _detect(_sine())
+    with pytest.raises(ValueError, match="sampling_rate_hz"):
+        _detect(_sine(), value)
+    with pytest.raises(ValueError, match="sampling_rate_hz"):
+        _rate(detection, value)
+    with pytest.raises(ValueError, match="signal_length_samples"):
+        RspRateExtraction().extract(cycles=detection.cycles_, sampling_rate_hz=10, signal_length_samples=value)
+    for name in ["min_extrema_distance_s", "peak_threshold_factor", "peak_threshold_percentile"]:
+        with pytest.raises(ValueError, match=name):
+            RspCycleDetection(**{name: value}).extract(rsp=_sine(), sampling_rate_hz=10)
+
+
+def test_numpy_scalars_are_valid():
+    detection = _detect(_sine(), np.float32(10))
+    result = RspRateExtraction().extract(
+        cycles=detection.cycles_, sampling_rate_hz=np.int64(10), signal_length_samples=np.int64(400)
+    )
+    assert result.respiration_rate_bpm_ == pytest.approx(15)
+
+
+@pytest.mark.parametrize(
+    ("peaks", "troughs"),
+    [
+        ([2, 5], [1, 4]),
+        ([2, 5], [6, 9]),
+        ([1, 5], [1, 5]),
+        ([1, 5], [6, 7]),
+        ([5, 1], [6, 2]),
+        # order violated across a missing position
+        ([1, None, 3], [4, None, 6]),
+        ([1 + 1j, 5 + 1j], [2, 6]),
+        ([True, False], [2, 6]),
+        (["1", "5"], [2, 6]),
+        (pd.to_timedelta([1, 5], unit="s"), [2, 6]),
+        (pd.to_datetime([1, 5], unit="s"), [2, 6]),
+    ],
+)
+def test_impossible_cycle_tables(peaks, troughs):
+    cycles = pd.DataFrame({"peak_sample": peaks, "trough_sample": troughs})
+    with pytest.raises(ValueError, match="peak_sample|trough_sample|increasing"):
+        RspRateExtraction().extract(cycles=cycles, sampling_rate_hz=10, signal_length_samples=10)
+
+
+@pytest.mark.parametrize(
+    "cycles",
+    [
+        None,
+        {"peak_sample": [1, 5], "trough_sample": [2, 6]},
+        pd.DataFrame([[1, 2, 2], [5, 6, 6]], columns=["peak_sample", "trough_sample", "trough_sample"]),
+    ],
+    ids=["none", "dict", "duplicate_column"],
+)
+def test_malformed_cycle_tables(cycles):
+    with pytest.raises(ValueError, match="cycles"):
+        RspRateExtraction().extract(cycles=cycles, sampling_rate_hz=10, signal_length_samples=10)
