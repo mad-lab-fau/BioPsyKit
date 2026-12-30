@@ -182,6 +182,13 @@
 
 ### Bugfixes
 
+- `biopsykit.example_data`: Downloads of example data (used if BioPsyKit is not run from a source checkout) are now
+  handled by `pooch` and verified against SHA256 hashes (#49). Before, files were downloaded from the `main` branch
+  without any check, and every file in `~/.biopsykit_data` was used as is, so truncated, corrupted, or outdated files
+  were loaded silently or kept failing until deleted by hand. Files are now downloaded from a fixed commit, and a
+  cached example file that does not match its hash is downloaded again. Cached example files that you edited yourself
+  are overwritten, too; other files in the folder are not touched. A download that does not match its hash raises a
+  `ValueError`.
 - `biopsykit.questionnaires`: `psqi` uses the limits of the
   [scoring rules of the University of Pittsburgh](https://www.sleep.pitt.edu/sites/default/files/assets/Instrument%20Materials/Exhibit%20A-PSQI%20scoring.pdf)
   (#176). **Results change:**
