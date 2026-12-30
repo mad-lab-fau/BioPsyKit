@@ -820,3 +820,48 @@ class TestIoPlateSampleIds:
         assert_frame_equal(
             get_saliva_example_plate_format(), get_saliva_example_plate_format(regex_str=r"(Vp\d+) (S\d)")
         )
+
+
+@pytest.mark.parametrize(
+    ("analyte", "data_col", "kwargs"),
+    [
+        ("crp", "CRP (µg/ml)", {}),
+        ("progesterone", "progesterone (pg/ml)", {"data_col": "progesterone (pg/ml)"}),
+        ("estradiol", "E2 (pmol/l)", {"data_col": "E2 (pmol/l)"}),
+    ],
+)
+def test_load_saliva_plate_additional_analytes(tmp_path, analyte, data_col, kwargs):
+    file_path = tmp_path.joinpath("plate.xlsx")
+    raw = pd.DataFrame(
+        {"sample ID": ["Vp01 S1", "Vp01 S2", "Vp01 S10"], data_col: [3.5, "no sample", 0.25], "other": [1, 2, 3]}
+    )
+    with pd.ExcelWriter(file_path) as writer:
+        raw.to_excel(writer, index=False, startrow=2)
+
+    data = load_saliva_plate(file_path, analyte, regex_str=r"(Vp\d+) (S\d+)", **kwargs)
+
+    assert list(data.columns) == [analyte]
+    assert list(data.index.get_level_values("sample")) == ["S1", "S2", "S10"]
+    np.testing.assert_array_equal(data[analyte], [3.5, np.nan, 0.25])
+
+
+@pytest.mark.parametrize("analyte", ["progesterone", "estradiol"])
+def test_load_saliva_plate_without_default_column_raises(tmp_path, analyte):
+    file_path = tmp_path.joinpath("plate.xlsx")
+    file_path.touch()
+    with pytest.raises(ValueError, match="'data_col'"):
+        load_saliva_plate(file_path, analyte)
+
+
+@pytest.mark.parametrize("analyte", ["crp", "progesterone", "estradiol"])
+def test_load_saliva_wide_format_additional_analytes(tmp_path, analyte):
+    file_path = tmp_path.joinpath("wide.csv")
+    pd.DataFrame({"participant": ["Vp02", "Vp01"], "S1": [1.5, np.nan], "S2": [2.0, 3.0], "S10": [4.0, 5.0]}).to_csv(
+        file_path, index=False
+    )
+
+    data = load_saliva_wide_format(file_path, analyte, sample_times=[0, 10, 30])
+
+    assert list(data.columns) == [analyte, "time"]
+    assert list(data.index.get_level_values("sample")) == ["S1", "S2", "S10"] * 2
+    np.testing.assert_array_equal(data[analyte], [1.5, 2.0, 4.0, np.nan, 3.0, 5.0])

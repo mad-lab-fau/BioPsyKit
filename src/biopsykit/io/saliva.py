@@ -66,7 +66,8 @@ def load_saliva_plate(
         column name of the Excel sheet containing the sample ID. Default: "sample ID"
     data_col: str, optional
         column name of the Excel sheet containing saliva data to be analyzed.
-        Default: Select default column name based on ``biomarker_type``, e.g. ``cortisol`` => ``cortisol (nmol/l)``
+        Default: Select default column name based on ``biomarker_type``, e.g. ``cortisol`` => ``cortisol (nmol/l)``.
+        Required for ``progesterone`` and ``estradiol``, which have no default column name.
     id_col_names: list of str, optional
         names of the extracted ID column names. ``None`` to use the default column names
         (['participant', 'day', 'sample'])

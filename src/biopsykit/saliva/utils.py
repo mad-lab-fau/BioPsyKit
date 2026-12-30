@@ -72,6 +72,19 @@ def get_saliva_column_suggestions(
     ``il6_12`` give ``^il6_(\d+)$``. All other characters are matched literally (regex special characters are
     escaped).
 
+    For ``cortisol``, ``amylase``, and ``il6``, a column belongs to the analyte if its name contains one of the known
+    spellings. For ``crp``, ``progesterone``, and ``estradiol``, the analyte name is matched case-insensitively and
+    must not be part of a longer word (e.g., ``17-hydroxyprogesterone`` or ``ethinylestradiol`` are not suggested):
+
+    * ``crp``: ``CRP``, ``hsCRP``, ``hs-CRP``, ``C-reactive protein`` (separators ``-``, ``_``, space, or none)
+    * ``progesterone``: ``progesterone``
+    * ``estradiol``: ``estradiol``, ``oestradiol``, optionally preceded by ``17-beta`` (or ``17β``), whose digits are
+      no sample numbers
+
+    The full names ``progesterone`` and ``estradiol`` may be directly followed by a sample ID like ``S1``; ``CRP``
+    may not (write ``CRP_S1``). Abbreviations such as ``P4`` or ``E2`` are not recognized; use ``col_pattern`` in
+    :func:`extract_saliva_columns` for such columns.
+
     Parameters
     ----------
     data: :class:`~pandas.DataFrame`
@@ -95,15 +108,15 @@ def get_saliva_column_suggestions(
             dict_result[saliva] = get_saliva_column_suggestions(data=data, saliva_type=saliva)
         return dict_result
 
-    if saliva_type not in _dict_saliva_type_suggs:
-        raise ValueError(f"Invalid saliva type '{saliva_type}'! Must be one of {list(_dict_saliva_type_suggs.keys())}.")
+    valid_types = [*_dict_saliva_type_suggs, *_dict_saliva_type_regexes]
+    if saliva_type not in valid_types:
+        raise ValueError(f"Invalid saliva type '{saliva_type}'! Must be one of {valid_types}.")
 
-    sugg_filt = list(
-        filter(
-            lambda col: any(k in col for k in _dict_saliva_type_suggs[saliva_type]),
-            data.columns,
-        )
-    )
+    if saliva_type in _dict_saliva_type_regexes:
+        regex = _dict_saliva_type_regexes[saliva_type]
+        sugg_filt = [col for col in data.columns if regex.search(col)]
+    else:
+        sugg_filt = [col for col in data.columns if any(k in col for k in _dict_saliva_type_suggs[saliva_type])]
     sugg_filt = list(filter(lambda s: any(str(i) in s for i in range(20)), sugg_filt))
     sugg_filt = list(
         filter(
@@ -893,15 +906,25 @@ _dict_saliva_type_suggs: dict[str, Sequence[str]] = {
 }
 """Dictionary containing possible column patterns for different saliva types."""
 
+_dict_saliva_type_regexes: dict[str, re.Pattern] = {
+    "crp": re.compile(r"(?<![a-z])(?:(?:hs)?crp|(?:hs[-_ ]?)?c[-_ ]?reactive[-_ ]?protein)(?![a-z])", re.IGNORECASE),
+    "progesterone": re.compile(
+        r"(?<![a-z])(?<!hydroxy[-_ ])(?<!oh[-_ ])progesterone(?:(?![a-z])|(?=s\d))", re.IGNORECASE
+    ),
+    "estradiol": re.compile(r"(?<![a-z])(?<!ethinyl[-_ ])o?estradiol(?:(?![a-z])|(?=s\d))", re.IGNORECASE),
+}
+"""Saliva types whose column names are matched as whole words (not as substrings)."""
+
 _ANALYTE_NAMES_WITH_DIGITS = re.compile(
-    "({})".format(
+    "({}|{})".format(
         "|".join(
             re.escape(name)
             for name in sorted(
                 {name for names in _dict_saliva_type_suggs.values() for name in names if re.search(r"\d", name)},
                 key=lambda name: (-len(name), name),
             )
-        )
+        ),
+        r"(?i:17[-_ ]?(?:beta|β)(?=[-_ ]?o?estradiol))",
     )
 )
 """Regex matching analyte names that contain digits (e.g., ``il6``); these digits are no sample numbers."""
