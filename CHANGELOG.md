@@ -138,6 +138,13 @@
 
 ### New Features
 
+- `biopsykit.signals.rsp`: new tpcp algorithms `RspCycleDetection` (respiration cycles with peak, trough, and cycle
+  boundaries as sample positions and a `cycle_id`) and `RspRateExtraction` (respiration rate in breaths per minute from
+  those cycles) (#124). They give the same results as `RspProcessor.rsp_compute_rate`, which keeps its behavior,
+  including its limitations: the sampling rate is truncated to an integer (e.g., a 0.25 Hz sine gives 14.38 instead of
+  15 breaths per minute at 12.5 Hz), and missing values are not detected (the same sine at 10 Hz with a gap at
+  16 to 20 s gives 13.27). `RspCycleDetection` instead returns no cycles for signals with missing values, so the rate
+  is NaN.
 - `biopsykit.io`: New base class `BaseRecording` for all recordings (#174). It provides `start_time` (pandas timestamp or
   `None`), `timezone`, `sampling_rates_hz` (per datastream), `sampling_rate_hz` (common rate or `None`) and
   `data_as_df(index=..., datastreams=...)`. Classes for other devices can inherit from it.
