@@ -65,20 +65,23 @@ ICG, PEP, and EEG
 ~~~~~~~~~~~~~~~~~
 
 * ICG preprocessing and C-point extraction only accept ``icg_der``, see :ref:`icg-columns`.
-* ``PepExtraction``, the B-point extractors, and the B-point outlier correction require the same heartbeat IDs in all
-  input tables, e.g., ``q_peaks.loc[heartbeats.index]``.
-* ``EegProcessor.relative_band_energy`` is unchanged. ``EegBandPower`` is a new alternative. Both give the same band
-  power values only for complete data (no missing samples or timestamps) with default settings. They differ otherwise:
+* ``PepExtraction``, the B-point extractors, and the B-point outlier correctors
+  ``OutlierCorrectionLinearInterpolation`` and ``OutlierCorrectionForouzanfar2018`` require the same heartbeat IDs in
+  the tables they use (for the correctors, B-points and C-points), e.g., ``q_peaks.loc[heartbeats.index]``.
+  ``OutlierCorrectionDummy`` passes the B-points through and ignores the C-points.
+* ``EegProcessor.relative_band_energy`` is unchanged. ``EegBandPower`` is a new alternative. For complete recordings
+  with default settings, both methods agree within numerical precision. Their timestamp conventions and missing-data
+  handling differ:
 
   * ``EegBandPower`` indexes each result by the center of its Welch window and keeps the input timezone.
     ``relative_band_energy`` spaces its timestamps evenly from the first to the last input timestamp and converts them
     to ``Europe/Berlin``, so they do not mark the windows.
   * ``EegBandPower`` propagates missing data per window: a NaN sample gives NaN band power for the windows that contain
     it, and a ``NaT`` timestamp additionally gives ``NaT`` window coordinates. All other windows are unchanged.
-  * ``relative_band_energy`` does not handle missing data per window. A ``NaT`` timestamp within the recording does not
-    mark any result as missing. With NaN samples it may, depending on their position and channels, raise a
-    ``ValueError``, return NaN for all windows, or return values without any NaN. Check the input for missing data
-    before using it.
+  * ``relative_band_energy`` does not handle missing data per window. For example, a ``NaT`` timestamp at position
+    1000 of a recording with 2500 samples at 250 Hz does not mark any of its results as missing. Its behavior with NaN
+    samples depends on the input, the sampling rate, and the positions and channels of the NaN values. Check the input
+    for missing data before using it.
 
 Excel files and other calls
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -18,10 +18,16 @@ General conventions
 * A ``_sample`` column is either a zero-based position in the signal (``start_sample``, ``r_peak_sample``,
   ``q_peak_sample``, ``c_point_sample``, ``b_point_sample``) or a duration as a number of samples (``pep_sample``,
   ``rr_interval_sample``). ``end_sample`` is an exclusive boundary.
-* Heartbeat tables are indexed by ``heartbeat_id``. How tables are matched depends on the function:
-  ``PepExtraction``, the B-point extractors, and the B-point outlier correction match rows by these labels, so the row
-  order may differ, but the IDs have to be the same. The ECG ``RPeakOutlierCorrection`` requires outlier masks with
-  the same index in the same order as ``rpeaks``; e.g., a reversed mask raises a ``ValidationError``.
+* Heartbeat tables are indexed by ``heartbeat_id``. How tables are matched depends on the function. These match rows
+  by the labels, so the row order may differ, but the tables they use need the same IDs:
+
+  * ``PepExtraction``: heartbeats, Q-peaks, and B-points,
+  * the B-point extractors: heartbeats and C-points,
+  * ``OutlierCorrectionLinearInterpolation`` and ``OutlierCorrectionForouzanfar2018``: B-points and C-points
+    (``OutlierCorrectionDummy`` ignores the C-points).
+
+  The ECG ``RPeakOutlierCorrection`` requires outlier masks with the same index in the same order as ``rpeaks``; e.g.,
+  a reversed mask raises a ``ValidationError``.
 * The index level for participants is called ``participant``.
 * Missing values are NaN or ``pd.NA``. How a function handles them is described in its documentation.
 
