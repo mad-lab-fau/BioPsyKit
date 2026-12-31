@@ -38,6 +38,21 @@ def close_figures():
     plt.close("all")
 
 
+def _ticks_with_medians(ax):
+    """Return each x tick label with the medians of the boxes drawn at this tick (from left to right)."""
+    lines = [line for line in ax.lines if len(line.get_ydata()) == 2 and line.get_ydata()[0] == line.get_ydata()[1]]
+    width = max(np.ptp(line.get_xdata()) for line in lines)
+    boxes = sorted(
+        (float(np.mean(line.get_xdata())), float(line.get_ydata()[0]))
+        for line in lines
+        if np.isclose(np.ptp(line.get_xdata()), width)
+    )
+    return [
+        (label.get_text(), [median for x, median in boxes if abs(x - tick) < 0.5])
+        for tick, label in zip(ax.get_xticks(), ax.get_xticklabels(), strict=True)
+    ]
+
+
 def _data(analyte, values=(1.0, 2.0, 3.0, 2.0, 4.0, 6.0)):
     index = pd.MultiIndex.from_product([["Vp01", "Vp02"], SAMPLES], names=["participant", "sample"])
     return pd.DataFrame({analyte: list(values), "time": TIMES * 2}, index=index)
@@ -319,3 +334,138 @@ def test_inferred_columns_must_be_disjoint(saliva_types):
     # explicit selections are used as given
     result = extract_saliva_columns(data, saliva_types, col_pattern=["protein", "protein"])
     assert [list(frame.columns) for frame in result.values()] == [columns, columns]
+
+
+MEAN, STD = r"$\mu(c)$", r"$\sigma(c)$"
+
+
+def _features_long_two_conditions(analyte="estradiol"):
+    """Participant means 2 and 4, std 1 and 2 in condition A; ten times as much in condition B."""
+    values = np.array([1.0, 2.0, 3.0, 2.0, 4.0, 6.0])
+    data = pd.concat([_data(analyte, values), _data(analyte, 10 * values)], keys=["A", "B"], names=["condition"])
+    return saliva_feature_wide_to_long(standard_features(data, saliva_type=analyte), analyte)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({}, [(STD, [1.5, 15.0]), (MEAN, [3.0, 30.0])]),
+        ({"order": None}, [(STD, [1.5, 15.0]), (MEAN, [3.0, 30.0])]),
+        ({"order": ["mean", "std"]}, [(MEAN, [3.0, 30.0]), (STD, [1.5, 15.0])]),
+        ({"order": ["std"]}, [(STD, [1.5, 15.0])]),
+        ({"order": None, "xticklabels": None, "ylabel": None}, [(STD, [1.5, 15.0]), (MEAN, [3.0, 30.0])]),
+        ({"order": ["mean", "std"], "xticklabels": ["m", "s"]}, [("m", [3.0, 30.0]), ("s", [1.5, 15.0])]),
+    ],
+)
+def test_feature_boxplot_tick_labels_follow_the_order(kwargs, expected):
+    _, ax = saliva_feature_boxplot(
+        _features_long_two_conditions(),
+        x="saliva_feature",
+        hue="condition",
+        saliva_type="estradiol",
+        feature=["std", "mean"],
+        **kwargs,
+    )
+    assert _ticks_with_medians(ax) == expected
+    assert ax.get_ylabel() == "Estradiol"
+
+
+@pytest.mark.parametrize(
+    ("hue", "feature", "expected"),
+    [
+        ("participant", "mean", [("A", [2.0, 4.0]), ("B", [20.0, 40.0])]),
+        ("saliva_feature", ["std", "mean"], [("A", [3.0, 1.5]), ("B", [30.0, 15.0])]),
+    ],
+)
+def test_feature_boxplot_keeps_category_ticks(hue, feature, expected):
+    _, ax = saliva_feature_boxplot(
+        _features_long_two_conditions(), x="condition", hue=hue, saliva_type="estradiol", feature=feature
+    )
+    ticks = _ticks_with_medians(ax)
+    if hue == "saliva_feature":
+        # hue boxes are drawn in data order
+        ticks = [(label, sorted(medians, reverse=True)) for label, medians in ticks]
+    assert ticks == expected
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({}, [(STD, [1.5, 15.0]), (MEAN, [3.0, 30.0])]),
+        ({"order": None, "xticklabels": None, "ylabels": None}, [(STD, [1.5, 15.0]), (MEAN, [3.0, 30.0])]),
+        ({"order": {"g": ["mean", "std"]}}, [(MEAN, [3.0, 30.0]), (STD, [1.5, 15.0])]),
+        ({"order": {"g": None}}, [(STD, [1.5, 15.0]), (MEAN, [3.0, 30.0])]),
+        ({"order": ["std"]}, [(STD, [1.5, 15.0])]),
+        ({"xticklabels": {"g": ["s", "m"]}}, [("s", [1.5, 15.0]), ("m", [3.0, 30.0])]),
+    ],
+)
+def test_multi_feature_boxplot_tick_labels_follow_the_order(kwargs, expected):
+    _, axs = saliva_multi_feature_boxplot(
+        _features_long_two_conditions(), "estradiol", {"g": ["std", "mean"]}, hue="condition", **kwargs
+    )
+    assert _ticks_with_medians(axs[0]) == expected
+
+
+@pytest.mark.parametrize("xlabels", [None, {"mean": "Group"}])
+def test_multi_feature_boxplot_keeps_category_ticks(xlabels):
+    _, axs = saliva_multi_feature_boxplot(
+        _features_long_two_conditions(),
+        "estradiol",
+        ["mean"],
+        x="condition",
+        hue="participant",
+        xlabels=xlabels,
+    )
+    assert _ticks_with_medians(axs[0]) == [("A", [2.0, 4.0]), ("B", [20.0, 40.0])]
+    assert axs[0].get_xlabel() == ("Group" if xlabels else "condition")
+
+
+@pytest.mark.parametrize(
+    ("feature", "tick", "ylabel"),
+    [
+        ("max_inc_percent", "max_inc_percent", "CRP Max. Increase [%]"),
+        ("argmax", r"$argmax(c)$", "CRP Index of Maximum"),
+    ],
+)
+def test_feature_boxplot_quantity_labels(feature, tick, ylabel):
+    data = _data("crp")
+    data = pd.concat([data, data], keys=["A", "B"], names=["condition"])
+    if feature == "argmax":
+        features = standard_features(data, saliva_type="crp")
+    else:
+        features = max_increase(data, saliva_type="crp", percent=True)
+    long = saliva_feature_wide_to_long(features, "crp")
+    expected = [(tick, [2.0, 2.0] if feature == "argmax" else [200.0, 200.0])]
+
+    _, ax = saliva_feature_boxplot(long, x="saliva_feature", hue="condition", saliva_type="crp", feature=feature)
+    assert _ticks_with_medians(ax) == expected
+    assert ax.get_ylabel() == ylabel
+    _, axs = saliva_multi_feature_boxplot(long, "crp", [feature], hue="condition")
+    assert _ticks_with_medians(axs[0]) == expected
+    assert axs[0].get_ylabel() == ylabel
+
+
+@pytest.mark.parametrize("col_pattern", [None, [r"(cort|amy)", None]])
+def test_established_saliva_types_may_share_columns(col_pattern):
+    if col_pattern is None:
+        data = pd.DataFrame(columns=["cortisol_amylase_1", "cortisol_amylase_2"])
+        expected = [list(data.columns), list(data.columns)]
+    else:
+        data = pd.DataFrame(columns=["cort_1", "amy_1", "amy_2"])
+        expected = [["cort_1", "amy_1", "amy_2"], ["amy_1", "amy_2"]]
+    result = extract_saliva_columns(data, ["cortisol", "amylase"], col_pattern=col_pattern)
+    assert [list(frame.columns) for frame in result.values()] == expected
+
+
+def test_mixed_selection_ignores_non_string_labels():
+    data = pd.DataFrame(columns=["estradiol_1", "cortisol_1", 3])
+    saliva_types = ["estradiol", "cortisol"]
+    result = extract_saliva_columns(data, saliva_types)
+    assert [list(frame.columns) for frame in result.values()] == [["estradiol_1"], ["cortisol_1"]]
+    assert get_saliva_column_suggestions(data, saliva_types) == {
+        "estradiol": [r"^estradiol_(\d+)$"],
+        "cortisol": [r"^cortisol_(\d+)$"],
+    }
+    # explicit patterns still see all columns
+    result = extract_saliva_columns(data, saliva_types, col_pattern=["^3$", None])
+    assert list(result["estradiol"].columns) == [3]

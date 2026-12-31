@@ -138,13 +138,6 @@
 
 ### New Features
 
-- `biopsykit.saliva`, `biopsykit.protocols`: Support `crp`, `progesterone`, and `estradiol` in saliva column
-  suggestions, protocol saliva plots (including the combined legend and `CAR.car_saliva_plot`), and saliva feature
-  boxplots (#38). Default labels contain no unit. Ratios, derived values, and other compounds are not suggested for
-  these analytes, and `saliva_feature_boxplot` restricts long-format data to the requested `feature` for them.
-  `load_saliva_plate` raises a `ValueError` that asks for `data_col` for `progesterone` and `estradiol`.
-- `biopsykit.saliva.utils`: `extract_saliva_columns` raises a `ValueError` if an inferred column pattern selects a
-  column that is also selected for another saliva type (#38). Explicit `col_pattern` selections may still overlap.
 - `biopsykit.io`: New base class `BaseRecording` for all recordings (#174). It provides `start_time` (pandas timestamp or
   `None`), `timezone`, `sampling_rates_hz` (per datastream), `sampling_rate_hz` (common rate or `None`) and
   `data_as_df(index=..., datastreams=...)`. Classes for other devices can inherit from it.
@@ -160,6 +153,16 @@
   (`max_value`, `initial_value`, `max_increase`, `auc`, `slope`, `standard_features`, `mean_se`), the data loaders of
   `biopsykit.io`, `save_saliva`, `mean_per_subject_dict`, `mean_se_per_phase`, `add_subject_conditions`,
   `split_subject_conditions`, `saliva_plot`, `saliva_feature_boxplot`, and `BaseProtocol`.
+- `biopsykit.saliva`, `biopsykit.protocols`: Support `crp`, `progesterone`, and `estradiol` in saliva column
+  suggestions, protocol saliva plots (including the combined legend and `CAR.car_saliva_plot`), and saliva feature
+  boxplots (#38). Default labels contain no unit. Other compounds, ratios, and derived values are excluded from the
+  suggestions by a limited list of words, so check the suggested columns or pass `col_pattern`. For these analytes,
+  `saliva_feature_boxplot` restricts long-format data to the requested `feature`, and both feature boxplot functions
+  set feature tick labels only if `x` is `saliva_feature`, following `order`. `load_saliva_plate` raises a
+  `ValueError` that asks for `data_col` for `progesterone` and `estradiol`.
+- `biopsykit.saliva.utils`: For pairs of saliva types that include `crp`, `progesterone`, or `estradiol`,
+  `extract_saliva_columns` raises a `ValueError` if an inferred column pattern selects a column that is also selected
+  for the other type (#38). Explicit `col_pattern` selections may still overlap.
 - `biopsykit.utils.dtypes`: New `EcgProcessedDataFrame`, `ECG_PROCESSED_DATAFRAME_COLUMNS` and
   `is_ecg_processed_dataframe(data, require_annotations=True, raise_exception=True)` validate the current processed
   ECG schema (`ecg_processed_` of `RPeakExtractionNeurokit`, `RPeakOutlierCorrection` and `EcgProcessingPipeline`:

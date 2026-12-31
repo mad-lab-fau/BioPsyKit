@@ -115,6 +115,7 @@ def get_saliva_column_suggestions(
     _assert_is_dtype(data, pd.DataFrame)
 
     if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
+        data = _inference_columns(data, saliva_type)
         dict_result = {}
         for saliva in saliva_type:
             dict_result[saliva] = get_saliva_column_suggestions(data=data, saliva_type=saliva)
@@ -192,8 +193,9 @@ def extract_saliva_columns(
         A single string pattern is valid for exactly one saliva type. A sequence of patterns must contain exactly
         as many entries as there are saliva types. ``None`` infers all patterns using
         :func:`get_saliva_column_suggestions`; individual entries may also be ``None`` to infer that pattern.
-        A column selected by an inferred pattern must not be selected for another saliva type, too. Columns selected
-        by explicitly passed patterns only may overlap.
+        For pairs that include ``crp``, ``progesterone``, or ``estradiol``, a column selected by an inferred pattern
+        must not be selected for the other saliva type, too. Columns selected by explicitly passed patterns only may
+        overlap.
 
     Returns
     -------
@@ -203,8 +205,8 @@ def extract_saliva_columns(
     Raises
     ------
     ValueError
-        if no or ambiguous column patterns are inferred, or if an inferred pattern selects a column that is also
-        selected for another saliva type
+        if no or ambiguous column patterns are inferred, or if an inferred pattern of a pair with ``crp``,
+        ``progesterone``, or ``estradiol`` selects a column that is also selected for the other saliva type
 
     """
     if isinstance(saliva_type, Sequence) and not isinstance(saliva_type, str):
@@ -214,8 +216,11 @@ def extract_saliva_columns(
             col_pattern = [col_pattern]
         if len(saliva_type) != len(col_pattern):
             raise ValueError("'saliva_type' and 'col_pattern' must have same length!")
+        candidates = _inference_columns(data, saliva_type)
         result = {
-            saliva: extract_saliva_columns(data=data, saliva_type=saliva, col_pattern=col_p)
+            saliva: extract_saliva_columns(
+                data=candidates if col_p is None else data, saliva_type=saliva, col_pattern=col_p
+            )
             for saliva, col_p in zip(saliva_type, col_pattern, strict=True)
         }
         inferred = [saliva for saliva, col_p in zip(saliva_type, col_pattern, strict=True) if col_p is None]
@@ -968,11 +973,22 @@ def _is_analyte_column(column: object, saliva_type: str) -> bool:
     return other_compound is None or not other_compound.search(name)
 
 
+def _inference_columns(data: pd.DataFrame, saliva_types: Sequence[str]) -> pd.DataFrame:
+    """Columns used to infer patterns for several saliva types.
+
+    If one of them is matched as a whole word, column labels that are not strings are ignored for all of them.
+    """
+    if not set(saliva_types) & set(_dict_saliva_type_regexes):
+        return data
+    return data.loc[:, [isinstance(column, str) for column in data.columns]]
+
+
 def _assert_disjoint_columns(columns: dict[str, pd.DataFrame], inferred: Sequence[str]) -> None:
     """Raise a ``ValueError`` if an inferred column assignment shares a column with another saliva type."""
     for saliva_type in inferred:
         for other, frame in columns.items():
-            if other == saliva_type:
+            # pairs of the established saliva types keep their behavior
+            if other == saliva_type or not {saliva_type, other} & set(_dict_saliva_type_regexes):
                 continue
             shared = columns[saliva_type].columns.intersection(frame.columns)
             if len(shared) > 0:
