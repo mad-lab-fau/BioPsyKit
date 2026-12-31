@@ -6,7 +6,8 @@ all cases:
 * the action returns the instance itself and changes neither the configuration (including nested algorithms and
   containers) nor its inputs,
 * a clone shares no mutable configuration with the original and executing it leaves the original without results,
-* reusing an instance gives the same results as independent instances, and earlier results are not modified,
+* reusing an instance gives the same results as independent instances, every result is a new object, and earlier
+  results are not modified,
 * the results for ``a`` and ``b`` match values that follow from the construction of the signals.
 
 To cover another algorithm, add a ``_Case`` to ``CASES``.
@@ -233,13 +234,22 @@ def _check_pep(algorithm, key):
     assert algorithm.pep_results_["pep_ms"].tolist() == expected
 
 
+# the two recordings differ in the dominant frequency, the sampling rate and the time of the first sample
 EEG_FREQUENCY = {"a": 10.0, "b": 20.0}
+EEG_SAMPLING_RATE = {"a": 250, "b": 200}
+EEG_START = {"a": "2024-01-01 12:00:00", "b": "2024-03-15 08:30:00"}
+
+
+def _eeg_index(key):
+    period = pd.Timedelta(seconds=1 / EEG_SAMPLING_RATE[key])
+    return pd.date_range(EEG_START[key], periods=2000, freq=period, tz="UTC")
 
 
 def _eeg_inputs(key):
-    time = np.arange(2000) / FS
+    time = np.arange(2000) / EEG_SAMPLING_RATE[key]
     signal = np.sin(2 * np.pi * EEG_FREQUENCY[key] * time)
-    return {"data": pd.DataFrame({"ch0": signal, "ch1": 2 * signal}, index=_time_index(2000)), "sampling_rate_hz": FS}
+    data = pd.DataFrame({"ch0": signal, "ch1": 2 * signal}, index=_eeg_index(key))
+    return {"data": data, "sampling_rate_hz": EEG_SAMPLING_RATE[key]}
 
 
 def _check_band_power(algorithm, key):
@@ -247,6 +257,23 @@ def _check_band_power(algorithm, key):
     assert list(algorithm.band_power_.columns) == ["alpha", "beta"]
     np.testing.assert_allclose(algorithm.band_power_.sum(axis=1), 1)
     assert (algorithm.band_power_[dominant] > 0.99).all()
+
+    # Welch windows of 256 samples with an overlap of 0.9 s: they start every 31 (250 Hz) or 76 (200 Hz) samples
+    step = {"a": 31, "b": 76}[key]
+    start_sample = np.arange(0, 2000 - 256 + 1, step)
+    index = _eeg_index(key)
+    start = index[start_sample]
+    end = index[start_sample + 255]
+    center = start + (end - start) / 2
+    windows = algorithm.windows_
+    assert windows["start_sample"].tolist() == start_sample.tolist()
+    assert windows["end_sample"].tolist() == (start_sample + 256).tolist()
+    for column, expected in (("start", start), ("center", center), ("end", end)):
+        assert windows[column].tolist() == expected.tolist()
+    assert algorithm.band_power_.index.tolist() == center.tolist()
+    # FFT bins of 256 points between 0.5 Hz and the Nyquist frequency
+    frequencies = np.arange(129) * EEG_SAMPLING_RATE[key] / 256
+    np.testing.assert_allclose(algorithm.freqs_, frequencies[frequencies >= 0.5])
 
 
 CASES = {
@@ -334,7 +361,7 @@ CASES = {
         factory=lambda: EegBandPower({"alpha": [8, 13], "beta": [13, 30]}),
         action="extract",
         inputs=_eeg_inputs,
-        results=("band_power_", "windows_"),
+        results=("band_power_", "windows_", "freqs_"),
         check=_check_band_power,
         reconfigure=("freq_bands", {"theta": [4, 8]}),
     ),
@@ -377,9 +404,23 @@ def _mutable_objects(value):
         yield from _mutable_objects(child)
 
 
+def _inputs(case, key):
+    """Inputs of a case, with metadata in the ``attrs`` of every dataframe."""
+    inputs = case.inputs(key)
+    for value in inputs.values():
+        for item in vars(value).values() if isinstance(value, SimpleNamespace) else [value]:
+            if isinstance(item, pd.DataFrame):
+                item.attrs = {"recording": key, "units": {"time": "s"}}
+    return inputs
+
+
 def _assert_equal(actual, expected):
+    """Compare inputs or results including dataframe ``attrs``, which pandas assertions ignore."""
     if isinstance(expected, pd.DataFrame):
         pd.testing.assert_frame_equal(actual, expected)
+        assert actual.attrs == expected.attrs
+    elif isinstance(expected, np.ndarray):
+        np.testing.assert_array_equal(actual, expected, strict=True)
     elif isinstance(expected, SimpleNamespace):
         _assert_equal(vars(actual), vars(expected))
     elif isinstance(expected, dict):
@@ -403,7 +444,7 @@ def test_action_returns_self_and_keeps_configuration_and_inputs(case, key):
     algorithm = case.factory()
     configuration = _snapshot(algorithm)
     objects = list(_mutable_objects(algorithm))
-    inputs = case.inputs(key)
+    inputs = _inputs(case, key)
     inputs_before = deepcopy(inputs)
 
     assert _run(algorithm, case, inputs) is algorithm
@@ -422,7 +463,7 @@ def test_clone_is_isolated(case):
     assert _snapshot(clone) == configuration
     assert not {id(obj) for obj in _mutable_objects(original)} & {id(obj) for obj in _mutable_objects(clone)}
 
-    _run(clone, case, case.inputs("a"))
+    _run(clone, case, _inputs(case, "a"))
     for name in case.results:
         assert not hasattr(original, name)
 
@@ -432,16 +473,16 @@ def test_clone_is_isolated(case):
 
 
 def test_reuse_matches_independent_executions(case):
-    independent = {key: _results(_run(case.factory(), case, case.inputs(key)), case) for key in ("a", "b")}
+    independent = {key: _results(_run(case.factory(), case, _inputs(case, key)), case) for key in ("a", "b")}
     # the two inputs must give different results, otherwise stale results could not be detected
     with pytest.raises(AssertionError):
         _assert_equal(independent["a"], independent["b"])
 
     reused = case.factory()
-    first = _results(_run(reused, case, case.inputs("a")), case)
+    first = _results(_run(reused, case, _inputs(case, "a")), case)
     first_copy = deepcopy(first)
 
-    second = _results(_run(reused, case, case.inputs("b")), case)
+    second = _results(_run(reused, case, _inputs(case, "b")), case)
 
     _assert_equal(second, independent["b"])
     _assert_equal(first, first_copy)
