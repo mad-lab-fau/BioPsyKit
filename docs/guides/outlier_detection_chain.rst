@@ -1,7 +1,5 @@
-:orphan:
-
 Explicit R-peak outlier detector chains
-==================================================
+=======================================
 
 ``EcgProcessingPipeline`` has a singular ``outlier_detection_algo`` parameter.
 Pass one ``BaseRPeakOutlierDetection`` instance directly, or combine several
@@ -10,25 +8,44 @@ are used throughout; there is no conversion factory or implicit list wrapping.
 
 .. code-block:: python
 
+   from types import SimpleNamespace
+
+   from biopsykit.example_data import get_ecg_example
    from biopsykit.signals.ecg import EcgProcessingPipeline
+   from biopsykit.signals.ecg.event_extraction import RPeakExtractionNeurokit
    from biopsykit.signals.ecg.outlier_correction import (
+       RPeakOutlierCorrection,
        RPeakOutlierDetectionChain,
        RPeakOutlierDetectionPhysiological,
        RPeakOutlierDetectionQuality,
    )
+   from biopsykit.signals.ecg.preprocessing import EcgPreprocessingNeurokit
 
+   ecg, sampling_rate_hz = get_ecg_example()
+   datapoint = SimpleNamespace(ecg=ecg, sampling_rate_hz=sampling_rate_hz)
+
+   # A single detector:
    pipeline = EcgProcessingPipeline(
+       preprocessing_algo=EcgPreprocessingNeurokit(method="neurokit"),
+       r_peak_algo=RPeakExtractionNeurokit(),
        outlier_detection_algo=RPeakOutlierDetectionPhysiological(),
-       **other_steps,
+       outlier_correction_algo=RPeakOutlierCorrection(),
    )
+   pipeline.set_params(outlier_detection_algo__hr_thresholds=(40, 180))
+   pipeline.run(datapoint)
+   print(pipeline.outlier_mask_["is_outlier"].sum())
 
+   # Several detectors in an explicit chain:
    chain = RPeakOutlierDetectionChain(
        detectors=[
            ("physiological", RPeakOutlierDetectionPhysiological()),
            ("quality", RPeakOutlierDetectionQuality()),
        ],
    )
-   pipeline = EcgProcessingPipeline(outlier_detection_algo=chain, **other_steps)
+   pipeline.set_params(outlier_detection_algo=chain)
+   pipeline.set_params(outlier_detection_algo__detectors__physiological__hr_thresholds=(40, 180))
+   pipeline.run(datapoint)
+   print(pipeline.outlier_detection_algo_.outlier_masks_.sum())
 
 Configuration
 -------------
@@ -38,21 +55,12 @@ unique, nonempty strings without ``__`` and remain stable when steps are
 reordered. Its sequence and child objects are stored unchanged in the
 constructor, preserving native tpcp cloning and parameter handling.
 
-.. code-block:: python
-
-   # Single detector:
-   pipeline.set_params(outlier_detection_algo__hr_thresholds=(40, 180))
-
-   # A named detector inside a chain:
-   pipeline.set_params(
-       outlier_detection_algo__detectors__physiological__hr_thresholds=(40, 180)
-   )
-
-The first example applies to a pipeline configured with a single physiological
-detector; the second applies to the explicit chain. Named children can also be
-replaced through ``set_params``. Chains can contain other chains, and their
-parameters remain recursively accessible. Use these parameter paths in tpcp
-parameter searches.
+As in the example above, parameters of a single detector are addressed as
+``outlier_detection_algo__<parameter>`` and those of a detector inside a chain
+as ``outlier_detection_algo__detectors__<name>__<parameter>``. Named children
+can also be replaced through ``set_params``. Chains can contain other chains,
+and their parameters remain recursively accessible. Use these parameter paths
+in tpcp parameter searches.
 
 Execution and outputs
 ---------------------

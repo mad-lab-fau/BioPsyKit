@@ -370,6 +370,13 @@
   Only the names changed. The old names are deprecated: they still refer to the same classes (imports, `isinstance`
   checks, and unpickling keep working), but emit a `FutureWarning` and will be removed in version 1.0.
 
+### Internal Changes
+
+- Documentation: The user guide describes the current entry points, data formats, units, and migration steps with
+  standalone examples, replacing the placeholder page (#105).
+- Tests: Shared action contract tests cover ECG, ICG, PEP, and EEG algorithms: unchanged configuration and inputs,
+  isolated clones, chainable actions, and fresh results on reuse (#105).
+
 ## Version 0.15.0 - December 25, 2026
 
 ### Dependencies
