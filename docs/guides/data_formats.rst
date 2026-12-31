@@ -11,14 +11,14 @@ aliases are in :doc:`/api/biopsykit.utils` (module ``dtypes``).
 General conventions
 -------------------
 
-* Sampling rates are passed in Hz as ``sampling_rate_hz``.
+* Sampling rates are given in Hz. The signal processing algorithms name the argument ``sampling_rate_hz``; older
+  functions and classes use ``sampling_rate``.
 * Suffixes give the unit: ``_sample`` (zero-based sample position), ``_ms`` (milliseconds), ``_s`` (seconds),
   ``_bpm`` (beats per minute).
 * Heartbeat tables are indexed by ``heartbeat_id``. Tables of the same heartbeats are matched by these labels, not by
   their row order.
 * The index level for participants is called ``participant``.
-* Missing values stay missing (NaN or ``pd.NA``); they are not filled silently. How a function handles them is
-  described in its documentation.
+* Missing values are NaN or ``pd.NA``. How a function handles them is described in its documentation.
 
 Signals
 -------
