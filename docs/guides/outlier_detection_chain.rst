@@ -83,7 +83,15 @@ The chain exposes:
 Configured child objects remain unexecuted. The pipeline exposes its executed
 leaf detector or chain as ``outlier_detection_algo_`` and the combined mask as
 ``outlier_mask_``. ``None`` or an empty chain flags no outliers while retaining
-the normal correction stage. An empty R-peak table yields an empty boolean mask.
+the normal correction stage.
+
+Like every detector, the chain returns itself from ``detect_outlier`` and sets
+``points_`` to the mask. The required number of R-peaks is the maximum of its
+detectors. An empty R-peak table therefore gives an empty boolean mask only for
+a chain that allows zero R-peaks, such as an empty chain. The built-in
+detectors need at least two R-peaks (four for the correlation detector) and
+raise ``InsufficientRPeaksError``, also inside a chain; this applies, e.g., to
+``RPeakOutlierDetectionPhysiological``.
 
 Migration
 ---------

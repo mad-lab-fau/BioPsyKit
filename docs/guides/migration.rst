@@ -67,8 +67,18 @@ ICG, PEP, and EEG
 * ICG preprocessing and C-point extraction only accept ``icg_der``, see :ref:`icg-columns`.
 * ``PepExtraction``, the B-point extractors, and the B-point outlier correction require the same heartbeat IDs in all
   input tables, e.g., ``q_peaks.loc[heartbeats.index]``.
-* ``EegProcessor.relative_band_energy`` is unchanged. ``EegBandPower`` is a new alternative that returns the same
-  values with the timestamps of the actual Welch windows.
+* ``EegProcessor.relative_band_energy`` is unchanged. ``EegBandPower`` is a new alternative. Both give the same band
+  power values only for complete data (no missing samples or timestamps) with default settings. They differ otherwise:
+
+  * ``EegBandPower`` indexes each result by the center of its Welch window and keeps the input timezone.
+    ``relative_band_energy`` spaces its timestamps evenly from the first to the last input timestamp and converts them
+    to ``Europe/Berlin``, so they do not mark the windows.
+  * ``EegBandPower`` propagates missing data per window: a NaN sample gives NaN band power for the windows that contain
+    it, and a ``NaT`` timestamp additionally gives ``NaT`` window coordinates. All other windows are unchanged.
+  * ``relative_band_energy`` does not handle missing data per window. A ``NaT`` timestamp within the recording does not
+    mark any result as missing. With NaN samples it may, depending on their position and channels, raise a
+    ``ValueError``, return NaN for all windows, or return values without any NaN. Check the input for missing data
+    before using it.
 
 Excel files and other calls
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -94,9 +104,11 @@ ECG processing
 Heart rate and R-peak columns
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``Heart_Rate`` is now ``heart_rate_bpm``. In R-peak tables, ``R_Peak_Idx`` is now ``r_peak_sample``, ``RR_Interval``
-(seconds) is ``rr_interval_ms`` (milliseconds), and the time index is the column ``r_peak_time``. Convert stored data
-with the functions of ``biopsykit.utils.legacy_helper``:
+``Heart_Rate`` is now ``heart_rate_bpm``. In R-peak tables, ``R_Peak_Idx`` is now ``r_peak_sample`` and
+``RR_Interval`` (seconds) is ``rr_interval_ms`` (milliseconds). Convert stored data with the functions of
+``biopsykit.utils.legacy_helper``. ``legacy_convert_rpeak_data`` turns a :class:`~pandas.DatetimeIndex` into the column
+``r_peak_time`` (and indexes the result by ``heartbeat_id``). Other indices, e.g., numeric times in seconds, are kept
+unchanged and give no ``r_peak_time``, because their time origin is unknown.
 
 .. code-block:: python
 
@@ -122,7 +134,13 @@ with the functions of ``biopsykit.utils.legacy_helper``:
    assert converted["rr_interval_ms"].tolist() == [800.0, 800.0, 800.0]
    print(converted)
 
-``compute_hrv_results`` of the protocol classes requires these columns and the keyword argument ``sampling_rate_hz``.
+``compute_hrv_results`` of the protocol classes requires the keyword argument ``sampling_rate_hz`` and, depending on
+what it computes, these columns:
+
+* always ``r_peak_sample``,
+* additionally ``rr_interval_ms`` for the R-peak correction (enabled by default, disable it with
+  ``hrv_r_peak_correction_algo=None``),
+* additionally a datetime column ``r_peak_time`` for splitting into subphases.
 
 Sleep endpoints
 ~~~~~~~~~~~~~~~
@@ -133,6 +151,6 @@ Bed intervals and bouts have exclusive ends: add one epoch to a bed end that was
 Dependencies
 ~~~~~~~~~~~~
 
-Python 3.10 or newer, NumPy 2, and NeuroKit2 0.2.13 are required. ``mne`` is only installed with
+Python 3.10 or newer, NumPy 2, and NeuroKit2 ``>=0.2.13,<0.3`` are required. ``mne`` is only installed with
 ``pip install "biopsykit[mne]"``, and ``ts2vg`` (NeuroKit's visibility-graph R-peak detectors) has to be installed
 separately.

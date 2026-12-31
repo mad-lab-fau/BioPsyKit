@@ -13,10 +13,15 @@ General conventions
 
 * Sampling rates are given in Hz. The signal processing algorithms name the argument ``sampling_rate_hz``; older
   functions and classes use ``sampling_rate``.
-* Suffixes give the unit: ``_sample`` (zero-based sample position), ``_ms`` (milliseconds), ``_s`` (seconds),
-  ``_bpm`` (beats per minute).
-* Heartbeat tables are indexed by ``heartbeat_id``. Tables of the same heartbeats are matched by these labels, not by
-  their row order.
+* Suffixes give the unit: ``_sample`` (samples), ``_ms`` (milliseconds), ``_s`` (seconds), ``_bpm`` (beats per
+  minute).
+* A ``_sample`` column is either a zero-based position in the signal (``start_sample``, ``r_peak_sample``,
+  ``q_peak_sample``, ``c_point_sample``, ``b_point_sample``) or a duration as a number of samples (``pep_sample``,
+  ``rr_interval_sample``). ``end_sample`` is an exclusive boundary.
+* Heartbeat tables are indexed by ``heartbeat_id``. How tables are matched depends on the function:
+  ``PepExtraction``, the B-point extractors, and the B-point outlier correction match rows by these labels, so the row
+  order may differ, but the IDs have to be the same. The ECG ``RPeakOutlierCorrection`` requires outlier masks with
+  the same index in the same order as ``rpeaks``; e.g., a reversed mask raises a ``ValidationError``.
 * The index level for participants is called ``participant``.
 * Missing values are NaN or ``pd.NA``. How a function handles them is described in its documentation.
 
@@ -61,14 +66,15 @@ differentiated implicitly. Units and sign cannot be checked from the data.
 Heartbeats, R-peaks, and events
 -------------------------------
 
-* Segmented heartbeats (``heartbeat_list_``): ``start_sample``, ``end_sample``, ``r_peak_sample`` (and optional
-  columns such as ``start_time`` and ``rr_interval_sample``).
+* Segmented heartbeats (``heartbeat_list_``): ``start_sample`` (inclusive), ``end_sample`` (exclusive, may equal
+  ``len(signal)``), ``r_peak_sample`` (and optional columns such as ``start_time`` and ``rr_interval_sample``). A
+  heartbeat is ``signal.iloc[start_sample:end_sample]``.
 * R-peaks (``rpeaks_`` of the ECG pipeline): ``r_peak_time``, ``r_peak_sample``, ``rr_interval_ms``,
   ``heart_rate_bpm``, ``r_peak_quality``, ``r_peak_outlier``.
 * Processed ECG (``ecg_processed_``): ``ecg``, ``r_peak_indicator``, ``ecg_quality``, ``r_peak_outlier``,
   ``heart_rate_bpm``.
 * Fiducial points (``points_``): ``q_peak_sample``, ``c_point_sample``, or ``b_point_sample``, and ``nan_reason``.
-* PEP (``pep_results_``): among others ``pep_sample`` and ``pep_ms``.
+* PEP (``pep_results_``): among others ``pep_sample`` (B-point minus Q-peak, in samples) and ``pep_ms``.
 * Heart rate data for protocols: column ``heart_rate_bpm``.
 
 .. code-block:: python
