@@ -182,6 +182,9 @@
 
 ### Bugfixes
 
+- `biopsykit.questionnaires`: Corrected the documented `abi_ms` subscale names and the fourth item of `VIG2`
+  (15 instead of 17). The `abi` and `abi_ms` documentation now explains how to convert complete responses
+  between BioPsyKit's 1/2 coding and binary endorsement counts (#122). Scoring and validation are unchanged.
 - `biopsykit.questionnaires`: `psqi` uses the limits of the
   [scoring rules of the University of Pittsburgh](https://www.sleep.pitt.edu/sites/default/files/assets/Instrument%20Materials/Exhibit%20A-PSQI%20scoring.pdf)
   (#176). **Results change:**
