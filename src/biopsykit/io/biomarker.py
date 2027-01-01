@@ -34,6 +34,9 @@ _DATA_COL_NAMES = {
     "crp": "CRP (µg/ml)",
 }
 
+# analytes without a default data column because their unit depends on the assay
+_DATA_COL_REQUIRED = ["progesterone", "estradiol"]
+
 _MISSING_DATA = ["no sample", "empty", "insufficient volume"]
 
 
@@ -90,7 +93,8 @@ def load_saliva_plate(
         column name of the Excel sheet containing the sample ID. Default: "sample ID"
     data_col: str, optional
         column name of the Excel sheet containing saliva data to be analyzed.
-        Default: Select default column name based on ``biomarker_type``, e.g. ``cortisol`` => ``cortisol (nmol/l)``
+        Default: Select default column name based on ``biomarker_type``, e.g. ``cortisol`` => ``cortisol (nmol/l)``.
+        Required for ``progesterone`` and ``estradiol``, which have no default column name.
     id_col_names: list of str, optional
         names of the extracted ID column names. ``None`` to use the default column names
         (['participant', 'day', 'sample'])
@@ -303,7 +307,8 @@ def load_biomarker_results(
     sample_id_col: str, optional
         name of column containing sample IDs or ``None`` to use the default column name ``sample ID``.
     data_col: str, optional
-        name of column containing biomarker data or ``None`` to use the default column name.
+        name of column containing biomarker data or ``None`` to use the default column name. Required for
+        ``progesterone`` and ``estradiol``, which have no default column name.
     id_col_names: list of str, optional
         names of the extracted ID column names. ``None`` to use the default column names
         (['participant', 'day', 'sample'])
@@ -360,7 +365,7 @@ def load_biomarker_results(
         sample_id_col = "sample ID"
 
     if data_col is None:
-        data_col = _DATA_COL_NAMES[biomarker_type]
+        data_col = _get_default_data_col(biomarker_type)
 
     df_biomarker = _try_read_plate_excel(file_path, sample_id_col, data_col, **kwargs)
 
@@ -408,6 +413,15 @@ def load_biomarker_results(
     is_biomarker_raw_dataframe(df_biomarker, biomarker_type=biomarker_type, participant_level=participant_level)
 
     return _BiomarkerRawDataFrame(df_biomarker)
+
+
+def _get_default_data_col(biomarker_type: str) -> str:
+    if biomarker_type in _DATA_COL_REQUIRED:
+        raise ValueError(
+            f"There is no default data column for '{biomarker_type}' because the unit depends on the assay. "
+            "Specify the column name via 'data_col'."
+        )
+    return _DATA_COL_NAMES[biomarker_type]
 
 
 def _get_index_cols(condition_col: str, index_cols: Sequence[str], additional_index_cols: Sequence[str]):

@@ -60,6 +60,9 @@ _hr_mean_plot_params = {
     "phase_text": "{}",
 }
 
+# Analytes without a default unit: assay units differ, so labels only name the analyte.
+_saliva_labels_without_unit = {"crp": "CRP", "progesterone": "Progesterone", "estradiol": "Estradiol"}
+
 _saliva_feature_params: dict[str, dict[str, Any]] = {
     "ylabel": {
         "cortisol": {
@@ -120,8 +123,9 @@ _saliva_plot_params: dict = {
         "cortisol": "Cortisol [nmol/l]",
         "amylase": "sAA [U/l]",
         "il6": "IL-6 [pg/ml]",
+        **_saliva_labels_without_unit,
     },
-    "legend_title": {"cortisol": "Cortisol", "amylase": "sAA", "il6": "IL-6"},
+    "legend_title": {"cortisol": "Cortisol", "amylase": "sAA", "il6": "IL-6", **_saliva_labels_without_unit},
 }
 
 
@@ -898,8 +902,9 @@ def saliva_plot(  # pylint:disable=too-many-branches
         Saliva data to plot. Must either be provided as ``SalivaRawDataFrame`` with raw saliva data per subject or
         as ``SalivaMeanSeDataFrame`` with columns ``mean`` and ``se`` computed per saliva sample. To plot data from
         multiple saliva types (maximum: 2) a dict can be passed (keys: saliva types, values: saliva data).
-    saliva_type : {"cortisol", "amylase", "il6"}, optional
-        saliva type to be plotted. If a dict is passed and ``saliva_type`` is ``None``
+    saliva_type : {"cortisol", "amylase", "il6", "crp", "progesterone", "estradiol"}, optional
+        saliva type to be plotted. The default labels of ``crp``, ``progesterone``, and ``estradiol`` contain no unit;
+        pass ``ylabel`` to add the unit of your assay. If a dict is passed and ``saliva_type`` is ``None``
         the saliva types are inferred from dict keys.
     sample_times : list or dict of lists
         sample times in minutes relative to psychological test or a dict of such if sample times are different for
@@ -1254,7 +1259,10 @@ def saliva_feature_boxplot(
     hue : str, optional
         column name of grouping variable. Default: ``None``
     feature : str, optional
-        name of feature to plot or ``None``
+        name of feature to plot or ``None``. It is used for the axis labels. For ``crp``, ``progesterone``, and
+        ``estradiol``, data with a ``saliva_feature`` index level are also restricted to this feature (or list of
+        features), and a ``ValueError`` is raised if a feature is not in the data. For these three analytes,
+        feature tick labels are only set if ``x`` is ``saliva_feature``, and they follow ``order``.
     stats_kwargs : dict, optional
         dictionary with arguments for significance brackets
     participant_level : str, optional
@@ -1285,15 +1293,19 @@ def saliva_feature_boxplot(
     if feature is not None:
         if isinstance(feature, str):
             feature = [feature]
-        ylabel = _saliva_feature_boxplot_get_ylabels(saliva_type, feature)
-        ylabel = [ylabel[f] for f in feature]
-        if len(set(ylabel)) == 1:
-            kwargs.setdefault("ylabel", ylabel[0])
+        if saliva_type in _saliva_labels_without_unit:
+            data = _saliva_feature_boxplot_select_features(data, feature)
+            kwargs = _saliva_feature_boxplot_neutral_kwargs(saliva_type, x, hue, feature, kwargs)
+        else:
+            ylabel = _saliva_feature_boxplot_get_ylabels(saliva_type, feature)
+            ylabel = [ylabel[f] for f in feature]
+            if len(set(ylabel)) == 1:
+                kwargs.setdefault("ylabel", ylabel[0])
 
-        if hue is not None:
-            xticklabels = list(_saliva_feature_boxplot_get_xticklabels({f: f for f in feature}).values())
-            xticklabels = [x[0] for x in xticklabels]
-            kwargs.setdefault("xticklabels", xticklabels)
+            if hue is not None:
+                xticklabels = list(_saliva_feature_boxplot_get_xticklabels({f: f for f in feature}).values())
+                xticklabels = [x[0] for x in xticklabels]
+                kwargs.setdefault("xticklabels", xticklabels)
     if hue is None:
         hue = x
     return feature_boxplot(data=data, x=x, y=saliva_type, hue=hue, stats_kwargs=stats_kwargs, **kwargs)
@@ -1311,6 +1323,8 @@ def saliva_multi_feature_boxplot(
 
     This is a wrapper of :func:`~biopsykit.plotting.multi_feature_boxplot` that can be used to plot saliva features and
     allows to easily add significance brackets that indicate statistical significance.
+    For ``crp``, ``progesterone``, and ``estradiol``, feature tick labels are only set if ``x`` is ``saliva_feature``
+    (the default), and they follow ``order``.
 
     .. note::
         The input data is assumed to be in long-format.
@@ -1359,6 +1373,9 @@ def saliva_multi_feature_boxplot(
     if isinstance(features, list):
         features = {f: [f] if isinstance(f, str) else f for f in features}
 
+    if saliva_type in _saliva_labels_without_unit:
+        return _saliva_multi_feature_boxplot_neutral(data, saliva_type, x, features, hue, stats_kwargs, kwargs)
+
     kwargs.setdefault("xticklabels", _saliva_feature_boxplot_get_xticklabels(features))
     kwargs.setdefault("ylabels", _saliva_feature_boxplot_get_ylabels(saliva_type, features))
 
@@ -1390,6 +1407,105 @@ def _saliva_feature_boxplot_get_xticklabels(features: dict[str, str]) -> dict[st
 
         xlabel_dict[feature] = labels
     return xlabel_dict
+
+
+def _saliva_feature_boxplot_get_neutral_label(saliva_type: str, features: Sequence[str]) -> str:
+    """Label without unit for one axis; the quantity is only named if all features on the axis share it."""
+    found = set()
+    for feature in features:
+        if "auc" in feature:
+            found.add(" AUC")
+        elif "slope" in feature:
+            found.add(" Change")
+        else:
+            # see ``max_increase(percent=True)`` and ``standard_features``
+            found.add({"max_inc_percent": " Max. Increase [%]", "argmax": " Index of Maximum"}.get(feature, ""))
+    return _saliva_labels_without_unit[saliva_type] + (found.pop() if len(found) == 1 else "")
+
+
+def _saliva_feature_boxplot_get_neutral_xticklabel(feature: str) -> str:
+    """Tick label of one feature, or the feature name if there is no label for it."""
+    slope = re.search(r"slope(\w+)", feature)
+    if slope:
+        return _saliva_feature_params["xticklabels"]["slope"].replace("§", slope.group(1))
+    if feature in ("auc", "slope"):
+        # these entries are templates that need a suffix
+        return feature
+    return _saliva_feature_params["xticklabels"].get(feature, feature)
+
+
+def _saliva_feature_boxplot_neutral_kwargs(
+    saliva_type: str, x: str, hue: str | None, features: Sequence[str], kwargs: dict[str, Any]
+) -> dict[str, Any]:
+    """Plot arguments of :func:`saliva_feature_boxplot` for analytes without default unit."""
+    # an explicit ``None`` is the same as an omitted argument
+    kwargs = {k: v for k, v in kwargs.items() if v is not None or k not in ("order", "xticklabels", "ylabel")}
+    shown = features
+    if x == "saliva_feature":
+        shown = kwargs["order"] = list(kwargs.get("order", features))
+        if hue is not None:
+            kwargs.setdefault("xticklabels", [_saliva_feature_boxplot_get_neutral_xticklabel(f) for f in shown])
+    kwargs.setdefault("ylabel", _saliva_feature_boxplot_get_neutral_label(saliva_type, shown))
+    return kwargs
+
+
+def _saliva_multi_feature_boxplot_neutral(
+    data: SalivaFeatureDataFrame,
+    saliva_type: str,
+    x: str,
+    features: dict[str, str | Sequence[str]],
+    hue: str | None,
+    stats_kwargs: dict | None,
+    kwargs: dict[str, Any],
+) -> tuple[plt.Figure, Iterable[plt.Axes]]:
+    """:func:`saliva_multi_feature_boxplot` for analytes without default unit."""
+    # an explicit ``None`` is the same as an omitted argument
+    optional = ("order", "xticklabels", "xlabels", "ylabels")
+    kwargs = {k: v for k, v in kwargs.items() if v is not None or k not in optional}
+    shown = {key: [val] if isinstance(val, str) else list(val) for key, val in features.items()}
+
+    if x == "saliva_feature":
+        order = kwargs.get("order", shown)
+        if not isinstance(order, dict):
+            order = {key: list(order) for key in features}
+        # subplots without an entry in a caller's ``order`` are reported by ``multi_feature_boxplot``
+        order = {key: shown.get(key) if val is None else list(val) for key, val in order.items()}
+        kwargs["order"] = order
+        shown = {key: order.get(key, val) for key, val in shown.items()}
+        kwargs.setdefault(
+            "xticklabels",
+            {key: [_saliva_feature_boxplot_get_neutral_xticklabel(f) for f in val] for key, val in shown.items()},
+        )
+    kwargs.setdefault(
+        "ylabels", {key: _saliva_feature_boxplot_get_neutral_label(saliva_type, val) for key, val in shown.items()}
+    )
+
+    fig, axs = multi_feature_boxplot(
+        data,
+        x=x,
+        y=saliva_type,
+        group="saliva_feature",
+        features=features,
+        hue=hue,
+        stats_kwargs=stats_kwargs,
+        **kwargs,
+    )
+    # ``multi_feature_boxplot`` only applies ``xlabels`` to subplots with tick labels
+    for ax, key in zip(np.ravel(axs), features, strict=True):
+        if key in kwargs.get("xlabels", {}):
+            ax.set_xlabel(kwargs["xlabels"][key])
+    return fig, axs
+
+
+def _saliva_feature_boxplot_select_features(data: pd.DataFrame, features: Sequence[str]) -> pd.DataFrame:
+    """Restrict long-format feature data to ``features``; data without ``saliva_feature`` are returned unchanged."""
+    if "saliva_feature" not in data.index.names:
+        return data
+    values = data.index.get_level_values("saliva_feature")
+    missing = [f for f in features if f not in set(values)]
+    if missing:
+        raise ValueError(f"Features {missing} are not in 'data'. Available features: {list(pd.unique(values))}.")
+    return data.loc[values.isin(features)]
 
 
 def _saliva_feature_boxplot_get_ylabels(saliva_type: str, features: str | Sequence[str]) -> dict[str, str]:
