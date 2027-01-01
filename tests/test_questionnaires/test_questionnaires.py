@@ -4431,6 +4431,18 @@ class TestQuestionnaires:
         TestCase().assertListEqual(list(data_out.columns), list(result.columns))
         assert_frame_equal(data_out, result)
 
+    def test_idq_post_scan_binary_responses(self):
+        # The repository's questionnaire_correct.csv uses codes 1 and 2 for the last item.
+        columns = [f"IDQ_POST_{i}" for i in range(1, 8)]
+        data = pd.DataFrame(
+            [[1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 2], [3, 3, 3, 3, 3, 3, 2], [np.nan] * 7],
+            columns=columns,
+            index=["first", "second", "upper", "missing"],
+        )
+        result = idq_post_scan(data[columns[::-1]], columns=columns)
+        expected = pd.DataFrame({"IDQ_POST": [7.0, 8.0, 20.0, np.nan]}, index=data.index)
+        assert_frame_equal(result, expected)
+
     @pytest.mark.parametrize(
         ("func", "data"),
         [

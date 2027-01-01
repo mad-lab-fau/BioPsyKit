@@ -4571,10 +4571,15 @@ def idq_pre_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = 
 def idq_post_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> pd.DataFrame:
     """Compute the **Post-Scan Imaging Distress Questionnaire** (IDQ_POST).
 
-    .. note::
-        This implementation assumes a score range of [1, 3].
-        Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
-        beforehand.
+    Dantendorfer et al. (1997, Table 1, p. 303) give three response options for items 1 through 6 and
+    a yes/no question for item 7. The paper reports individual items. It leaves the numeric codes for
+    item 7 and the definition of a total score unspecified.
+
+    .. warning::
+        BioPsyKit applies the same range check [1, 3] to all seven items. This permits a third value for
+        the binary question. Check item 7 against the two codes in your study's codebook before scoring.
+        For example, if the codebook uses 1 and 2, identify invalid responses with
+        ``item7.notna() & ~item7.isin([1, 2])``. Check which response each code represents before summing.
 
     Parameters
     ----------
@@ -4589,7 +4594,7 @@ def idq_post_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None =
     Returns
     -------
     :class:`~pandas.DataFrame`
-        IDQ_POST score
+        ``IDQ_POST`` is the sum of the observed item codes. An entirely missing row gives NaN.
 
 
     Raises
@@ -4604,7 +4609,7 @@ def idq_post_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None =
     ----------
     Dantendorfer, K., Amering, M., Bankier, A., Helbich, T., Prayer, D., Youssefzadeh, S., ... & Katschnig, H. (1997).
     A study of the effects of patient anxiety, perceptions and equipment on motion artifacts in magnetic resonance
-    imaging. *Magnetic resonance imaging*, 15(3), 301-306.
+    imaging. *Magnetic resonance imaging*, 15(3), 301-306. https://doi.org/10.1016/S0730-725X(96)00385-2
 
     """
     score_name = "IDQ_POST"
@@ -4621,7 +4626,7 @@ def idq_post_scan(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None =
     _assert_num_columns(data, 7)
     # columns 1-6 are expected to be in the range [1, 3]
     _assert_value_range(data.iloc[:, 0:6], score_range)
-    # column 7 is expected to be in the range [1, 2]
+    # The published item is binary. The legacy range check accepts the same codes as items 1 to 6.
     _assert_value_range(data.iloc[:, [6]], score_range)
 
     return pd.DataFrame(data.sum(axis=1, min_count=1), columns=[score_name])

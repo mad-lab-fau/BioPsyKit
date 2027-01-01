@@ -369,6 +369,8 @@
 
   Only the names changed. The old names are deprecated: they still refer to the same classes (imports, `isinstance`
   checks, and unpickling keep working), but emit a `FutureWarning` and will be removed in version 1.0.
+- `biopsykit.questionnaires`: Documented the binary response format of IDQ post-scan item 7, how to check
+  study-specific codes, and how `idq_post_scan` sums observed responses (#120). Validation and scores are unchanged.
 
 ### Internal Changes
 
