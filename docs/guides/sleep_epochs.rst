@@ -1,5 +1,3 @@
-:orphan:
-
 Sleep epoch coverage and endpoints
 ========================================
 
@@ -23,7 +21,15 @@ time as sleep or wake.
 
 .. code-block:: python
 
+   import pandas as pd
+
+   from biopsykit.sleep.sleep_endpoints import compute_sleep_endpoints
+
    epoch_length = 30
+   predictions = pd.DataFrame(
+       {"sleep_wake": [1, 1, 1, 1]},
+       index=pd.date_range("2024-01-01 23:00", periods=4, freq="30s"),
+   )
    bed_interval = [
        predictions.index[0],
        predictions.index[-1] + pd.Timedelta(seconds=epoch_length),
@@ -31,6 +37,9 @@ time as sleep or wake.
    endpoints = compute_sleep_endpoints(
        predictions, bed_interval, epoch_length=epoch_length
    )
+   assert endpoints["net_sleep_duration"] == 2
+   assert endpoints["total_sleep_duration"] == 2
+   assert endpoints["sleep_bouts"]["end"].iloc[0] == predictions.index[0] + pd.Timedelta(minutes=2)
 
 Bed intervals and sleep/wake bouts have inclusive starts and exclusive ends.
 In particular, the end of the final epoch is one epoch after its timestamp.

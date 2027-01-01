@@ -88,15 +88,15 @@
   `icg_der`. `is_icg_raw_dataframe` now accepts only `icg`; use `is_icg_derivative_dataframe` for `icg_der`. The cleaned
   output of `IcgPreprocessingBandpass` is still labeled `icg_der`. The units are not checked (the peak prominence of
   `CPointExtractionScipyFindPeaks` is 1 in signal units, i.e., Ohm/s).
-- `biopsykit.io.psg`: `PSGDataset.load_ground_truth(path)` loads the workbook given in `path` (str or Path), as
+- `biopsykit.io.psg`: `PSGRecording.load_ground_truth(path)` loads the workbook given in `path` (str or Path), as
   documented (#108). Before, `path` was treated as a file inside the `edf` folder of a project layout: a str raised
   `AttributeError: 'str' object has no attribute 'parents'`, and a Path loaded `<path>/../../labels/PSG_analyse.xlsx`
   instead of the selected file (silently another recording's labels if that file existed, otherwise a warning and an
   empty DataFrame). Sheet `Schlafprofil`, `header=7`, and the first column as index are unchanged. A missing file now
   raises `FileNotFoundError` instead of warning and returning an empty DataFrame, an existing directory raises
   `IsADirectoryError`, and an existing `.edf` file raises a `ValueError` that points to the legacy loader. To keep the
-  old behavior, use the new `PSGDataset.load_ground_truth_legacy(edf_path)` (same discovery, warning, and empty
-  result) or `PSGDataset.legacy_ground_truth_path(edf_path)` to get the workbook path.
+  old behavior, use the new `PSGRecording.load_ground_truth_legacy(edf_path)` (same discovery, warning, and empty
+  result) or `PSGRecording.legacy_ground_truth_path(edf_path)` to get the workbook path.
 - `biopsykit.utils.array_handling`: `sliding_window_view` and `sliding_window` return `(n_windows, window_length, 1)`
   instead of `(n_windows, window_length)` for a 2-D input with a single column (the column axis is no longer
   squeezed). Use `data[:, 0]` of the 1-D input or `result[..., 0]` if the old shape is needed. `sliding_windows_imu`
@@ -138,6 +138,15 @@
 
 ### New Features
 
+- `biopsykit.io`: New base class `BaseRecording` for all recordings (#174). It provides `start_time` (pandas timestamp or
+  `None`), `timezone`, `sampling_rates_hz` (per datastream), `sampling_rate_hz` (common rate or `None`) and
+  `data_as_df(index=..., datastreams=...)`. Classes for other devices can inherit from it.
+  Biopac, Fibion, Muse and PSG support both keywords and keep their original positional calls. Select exact stream
+  names from `sampling_rates_hz` to combine only streams with the same rate. For example, on a mixed-rate PSG recording,
+  `recording.data_as_df(index="time", datastreams="ECG")` uses the ECG rate. Combining different rates raises
+  `ValueError` without resampling.
+- `biopsykit.io.tfm`: `TFMRecording.from_mat_file` reads the names and clock times of the recorded phases (`phases`) and
+  sets the sampling rates (ECG: 1000 Hz, ICG: 500 Hz). `data_as_df(phase=...)` selects a phase (#174).
 - The name of the participant index level is configurable via the new parameter `participant_level` (default `None`:
   `participant`, or the deprecated `subject`) in the validators `is_subject_condition_dataframe`,
   `is_biomarker_raw_dataframe`, `is_saliva_raw_dataframe`, `is_saliva_feature_dataframe`, in `biopsykit.saliva`
@@ -175,6 +184,24 @@
 
 ### Bugfixes
 
+- `biopsykit.questionnaires`: `psqi` uses the limits of the
+  [scoring rules of the University of Pittsburgh](https://www.sleep.pitt.edu/sites/default/files/assets/Instrument%20Materials/Exhibit%20A-PSQI%20scoring.pdf)
+  (#176). **Results change:**
+  - `SleepDuration`: exactly 7 h gives 0 (was 1) and exactly 6 h gives 1 (was 2), so the total index of these
+    participants is one point lower. Non-integer durations (e.g., 6.5 h) no longer raise a `TypeError`.
+  - `HabitualSleepEfficiency`: the efficiency is not rounded to full percent before scoring, e.g., 84.7 % gives 1
+    (was 0). Values above 84.5 %, 74.5 %, and 64.5 % but below 85 %, 75 %, and 65 % score one point
+    higher.
+  - A sleep latency of 0 min and a sleep duration of 0 h are scored. Before, the affected components were missing and
+    the total index was the sum of the others. Non-integer latencies are accepted, too.
+  - Missing (NaN) answers to questions 1-9 are no longer ignored: `SleepDisturbances` (questions 5b-5i),
+    `DaytimeDysfunction` (questions 8 and 9), and `TotalIndex` are missing if any value they are computed from is
+    missing. Before, the available values were summed, so these scores could be too low. Only a missing question 5j
+    still counts as 0.
+  - A missing (NaN) sleep duration, bedtime, or getting up time gives missing components for this participant only.
+    Before, a missing duration raised an error and a missing time gave a score computed from an invalid time in bed.
+  - Negative or infinite latencies and durations raise a `ValueRangeError`. Before, a negative value could shift the
+    scores of all participants in the table.
 - `biopsykit.questionnaires`, `biopsykit.metadata`: The item range validation (e.g., in `pss`, `invert`, `bmi`) only
   checks observed values. A table, a subscale, or a participant without any observed item no longer raises
   `ValueRangeError` (before, an entirely missing table raised it and emitted two "All-NaN axis" `RuntimeWarning`s
@@ -321,6 +348,36 @@
 - `biopsykit.saliva`: Feature extraction and column-pattern utilities support non-string analyte sequences,
   including tuples, consistently with lists. Column patterns are paired one-to-one with analytes, and mismatched
   lengths raise `ValueError`. A single regex string is accepted for exactly one analyte (#113).
+
+### Changes
+
+- `biopsykit.io`: **Deprecated** `start_time_unix` (Biopac, Fibion, PSG), `PSGRecording.start_time_datetime` and
+  `PSGRecording.sampling_rate` now emit `FutureWarning` and will be removed in version 1.0 (#174). Use `start_time`
+  and `sampling_rate_hz`. For PSG Unix seconds use `recording.start_time.timestamp()` when the start is known.
+  The old getters preserve their return types. Per-stream attributes such as `sampling_rate_hz_ecg` remain available
+  without warnings.
+- `biopsykit.io.tfm`: **Breaking:** `TFMRecording.data_as_df` returns a DataFrame like the other recordings instead of a
+  dictionary with the raw signals (#174). Phases are joined in recording order, pauses remain visible as gaps in the
+  time index. ECG and ICG have different sampling rates, so select them separately, e.g.
+  `{name: recording.data_as_df(datastreams=name) for name in recording.channels}`. The channel attributes (e.g.
+  `recording.ecg_1`) of recordings loaded from MAT files are DataFrames instead of arrays.
+- `biopsykit.io`: The classes that hold a single recording of a device were renamed from `*Dataset` to `*Recording`, so
+  that they are not confused with `tpcp.Dataset`, which is an index over many datapoints:
+  - `biopsykit.io.biopac`: `BiopacDataset` -> `BiopacRecording`
+  - `biopsykit.io.eeg`: `MuseDataset` -> `MuseRecording`
+  - `biopsykit.io.fibion`: `FibionDataset` -> `FibionRecording`
+  - `biopsykit.io.psg`: `PSGDataset` -> `PSGRecording`
+  - `biopsykit.io.tfm`: `TFMDataset` -> `TFMRecording`
+
+  Only the names changed. The old names are deprecated: they still refer to the same classes (imports, `isinstance`
+  checks, and unpickling keep working), but emit a `FutureWarning` and will be removed in version 1.0.
+
+### Internal Changes
+
+- Documentation: The user guide describes the current entry points, data formats, units, and migration steps with
+  standalone examples, replacing the placeholder page (#105).
+- Tests: Shared action contract tests cover ECG, ICG, PEP, and EEG algorithms: unchanged configuration and inputs,
+  isolated clones, chainable actions, and fresh results on reuse (#105).
 
 ## Version 0.15.0 - December 25, 2026
 

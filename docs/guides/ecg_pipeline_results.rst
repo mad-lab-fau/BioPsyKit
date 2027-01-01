@@ -1,5 +1,3 @@
-:orphan:
-
 ECG pipeline results and lifecycle
 ==================================
 

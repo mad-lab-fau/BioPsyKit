@@ -1,22 +1,24 @@
 """Module for importing data recorded by the Fibion sensor system."""
 
-import datetime
 import re
-from collections.abc import Sequence
 from io import StringIO
 from pathlib import Path
 from typing import ClassVar
 
 import pandas as pd
 
+from biopsykit.io._recording import _SecondsRecording
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension
-from biopsykit.utils._types_internal import path_t, str_t
+from biopsykit.utils._deprecation import _renamed_attribute_getter
+from biopsykit.utils._types_internal import path_t
 from biopsykit.utils.file_handling import _glob_files
 
-__all__ = ["FibionDataset"]
+__all__ = ["FibionRecording"]
+
+__getattr__ = _renamed_attribute_getter(__name__, {"FibionDataset": "FibionRecording"})
 
 
-class FibionDataset:
+class FibionRecording(_SecondsRecording):
     """Class for loading and processing Fibion data."""
 
     _CHANNEL_NAME_MAPPING: ClassVar[dict[str, str]] = {
@@ -30,11 +32,6 @@ class FibionDataset:
         "AccZ": "acc_z",
     }
 
-    _start_time_unix: pd.Timestamp | None
-    _tz: str | None
-    _data: dict[str, pd.DataFrame]
-    _sampling_rate: dict[str, float]
-
     def __init__(
         self,
         data_dict: dict[str, pd.DataFrame],
@@ -42,7 +39,11 @@ class FibionDataset:
         start_time: pd.Timestamp | None = None,
         tz: str | None = None,
     ):
-        """Get new Dataset instance.
+        """Initialize a recording with elapsed seconds as the stream indices.
+
+        Use ``data_as_df(datastreams=None, index=None, start_time=None)`` to select streams,
+        choose a time representation or override the start. See :class:`~biopsykit.io.BaseRecording`
+        for the shared metadata and export options.
 
         .. note::
             Usually you shouldn't use this init directly.
@@ -63,19 +64,13 @@ class FibionDataset:
             Timezone of the recording, if present or ``None`` if no timezone is available.
 
         """
-        self._data = data_dict
-        for name, data in data_dict.items():
-            setattr(self, name, data)
-        for name, sampling_rate in sampling_rate_dict.items():
-            setattr(self, f"sampling_rate_hz_{name}", sampling_rate)
-        setattr(self, "channels", list(self._data.keys()))
-        self._sampling_rate = sampling_rate_dict
+        super().__init__(data_dict, sampling_rate_dict, tz=tz)
+        self._set_channel_attributes()
         self._start_time_unix = start_time
-        self._tz = tz
 
     @classmethod
     def from_edf_file(cls, path: path_t, tz: str | None = "Europe/Berlin"):
-        """Create a new Dataset from a valid .edf file.
+        """Create a new recording from a valid .edf file.
 
         Parameters
         ----------
@@ -120,7 +115,7 @@ class FibionDataset:
 
     @classmethod
     def from_csv_file(cls, path: path_t, tz: str | None = "Europe/Berlin"):
-        """Create a new Dataset from a valid .csv file.
+        """Create a new recording from a valid .csv file.
 
         Parameters
         ----------
@@ -152,7 +147,7 @@ class FibionDataset:
 
     @classmethod
     def from_folder(cls, path: path_t, tz: str | None = "Europe/Berlin"):
-        """Create a new Dataset from a folder containing EDF or CSV files.
+        """Create a new recording from a folder containing EDF or CSV files.
 
         Parameters
         ----------
@@ -181,11 +176,11 @@ class FibionDataset:
         sampling_rate_dict = {}
         start_time = None
         for file in files:
-            dataset = load_fn(file, tz=tz)
-            data_dict.update(dataset._data)
-            sampling_rate_dict.update(dataset._sampling_rate)
+            recording = load_fn(file, tz=tz)
+            data_dict.update(recording._data)
+            sampling_rate_dict.update(recording._sampling_rate)
             if start_time is None:
-                start_time = dataset.start_time_unix
+                start_time = recording.start_time
 
         if edf_files and csv_files:
             csv_start_time = cls._get_start_time_from_csv_footer(csv_files[0])
@@ -193,111 +188,6 @@ class FibionDataset:
                 start_time = csv_start_time
 
         return cls(data_dict=data_dict, sampling_rate_dict=sampling_rate_dict, start_time=start_time, tz=tz)
-
-    @property
-    def start_time_unix(self) -> pd.Timestamp | None:
-        """Start time of the recording in UTC time."""
-        return self._start_time_unix
-
-    @property
-    def timezone(self) -> str:
-        """Timezone the dataset was recorded in."""
-        return self._tz
-
-    def data_as_df(
-        self,
-        datastreams: str_t | None = None,
-        index: str | None = None,
-        start_time: str | datetime.datetime | pd.Timestamp | None = None,
-    ) -> pd.DataFrame:
-        """Return all data as one combined :class:`pandas.DataFrame`.
-
-        Parameters
-        ----------
-        datastreams : str, optional
-            name(s) of datastream to return in dataframe. If ``None``, all datastreams are returned.
-        index : str, optional
-            Specify which index should be used for the dataset. The options are:
-            * "time": For the time in seconds since the first sample
-            * "utc": For the utc time stamp of each sample
-            * "utc_datetime": for a pandas DateTime index in UTC time
-            * "local_datetime": for a pandas DateTime index in the timezone set for the session
-            * None: For a simple index (0...N)
-        start_time : str, :class:`datetime.datetime`, :class:`pandas.Timestamp`, optional
-            Start time of the recording. Can be used to provide a custom start time if no start time can be inferred
-            from the recording or to overwrite the start time extracted from the recording.
-
-        """
-        # sanitize datastreams input
-        datastreams = self._sanitize_datastreams_input(datastreams)
-
-        # assert that all datastreams have the same sampling rate
-        sampling_rates = {self._sampling_rate[datastream] for datastream in datastreams}
-        if len(sampling_rates) > 1:
-            raise ValueError("All datastreams must have the same sampling rate for combining it into one DataFrame!")
-
-        # get datastreams from dict
-        data = [self._data[datastream] for datastream in datastreams]
-        data = pd.concat(data, axis=1)
-
-        data = self._add_index(data, index, start_time=start_time)
-        return data
-
-    def _add_index(self, data: pd.DataFrame, index: str, start_time: pd.Timestamp | None = None) -> pd.DataFrame:
-        index_names = {
-            None: "n_samples",
-            "time": "t",
-            "utc": "utc",
-            "utc_datetime": "date",
-            "local_datetime": f"date ({self.timezone})",
-        }
-        if index and index not in index_names:
-            raise ValueError(f"Supplied value for index ({index}) is not allowed. Allowed values: {index_names.keys()}")
-        index_name = index_names[index]
-        data.index.name = index_name
-
-        if index == "time":
-            return data
-        if index is None:
-            data = data.reset_index(drop=True)
-            data.index.name = index_name
-            return data
-
-        if start_time is None:
-            start_time = self.start_time_unix
-
-        if start_time is None:
-            raise ValueError(
-                "No start time available - can't convert to datetime index! "
-                "Use a different index representation or provide a custom start time using the 'start_time' parameter."
-            )
-
-        if index == "utc":
-            # convert counter to utc timestamps
-            data.index += start_time.timestamp()
-            return data
-
-        # convert counter to pandas datetime index
-        data.index = pd.to_timedelta(data.index, unit="s")
-        data.index += start_time
-
-        if index == "local_datetime":
-            data.index = data.index.tz_convert(self.timezone)
-
-        return data
-
-    def _sanitize_datastreams_input(self, datastreams) -> Sequence[str]:
-        if datastreams is None:
-            datastreams = list(self._data.keys())
-        if isinstance(datastreams, str):
-            # ensure list
-            datastreams = [datastreams]
-        # assert that all datastreams are available
-        for datastream in datastreams:
-            if datastream not in self._data:
-                raise ValueError(f"Datastream '{datastream}' is not available in Dataset!")
-
-        return datastreams
 
     @staticmethod
     def _read_csv_footer(path: path_t, n_lines: int = 4, chunk_size: int = 1024) -> list[str]:

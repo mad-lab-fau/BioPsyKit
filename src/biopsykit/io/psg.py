@@ -9,18 +9,21 @@ import numpy as np
 import pandas as pd
 from pytz.exceptions import AmbiguousTimeError, NonExistentTimeError
 
+from biopsykit.io._recording import _ORIGIN_ERROR, BaseRecording, _warn_alias
 from biopsykit.utils._datatype_validation_helper import _assert_file_extension, _assert_is_dir
+from biopsykit.utils._deprecation import _renamed_attribute_getter
 from biopsykit.utils._types_internal import path_t
 from biopsykit.utils.file_handling import _glob_files
 
-__all__ = ["PSGDataset"]
+__all__ = ["PSGRecording"]
+
+__getattr__ = _renamed_attribute_getter(__name__, {"PSGDataset": "PSGRecording"})
 
 _AMBIGUOUS_OPTIONS = {"raise": "raise", "dst": True, "standard": False}
-_ORIGIN_ERROR = "Cannot determine elapsed-time origin without a valid first timestamp or recording start."
 _NONEXISTENT_OPTIONS = {"raise": "raise", "shift_forward": "shift_forward", "shift_backward": "shift_backward"}
 
 
-class PSGDataset:
+class PSGRecording(BaseRecording):
     """Load PSG recordings and expose consistent elapsed/absolute time coordinates.
 
     Aware timestamps retain their instant; naive timestamps are interpreted in ``tz`` (UTC if None).
@@ -45,23 +48,36 @@ class PSGDataset:
         sampling_rate_dict: dict[str, int],
         start_time: pd.Timestamp | None = None,
         tz: str | None = "Europe/Berlin",
-    ):
-        self._data = data_dict
-        for name, data in data_dict.items():
-            setattr(self, name, data)
-        for name, sampling_rate in sampling_rate_dict.items():
-            setattr(self, f"sampling_rate_hz_{name}", sampling_rate)
-        self.channels = list(self._data)
-        self._sampling_rate = sampling_rate_dict
-        self._tz = tz
-        rates = set(sampling_rate_dict.values())
-        self.sampling_rate = next(iter(rates)) if len(rates) == 1 else None
-        start = None if start_time is None else pd.Timestamp(start_time)
-        if start is not None:
-            start = start.tz_localize(tz or "UTC") if start.tzinfo is None else start
-            start = start.tz_convert("UTC")
-        self._start_time_datetime = start
-        self._start_time_unix = None if start is None else start.timestamp()
+    ) -> None:
+        """Initialize PSG data with numeric sample counters, elapsed timedeltas or absolute timestamps.
+
+        Parameters
+        ----------
+        data_dict : dict
+            One DataFrame per loaded channel.
+        sampling_rate_dict : dict
+            Sampling rates in Hz keyed by channel, or the common EDF rate under ``sampling_rate``.
+        start_time : pandas.Timestamp, optional
+            Recording start. A naive time is interpreted in the recording timezone.
+        tz : str, optional
+            Recording timezone, default "Europe/Berlin". None uses UTC.
+
+        """
+        super().__init__(data_dict, sampling_rate_dict, start_time, tz)
+        self._set_channel_attributes()
+
+    @property
+    def sampling_rates_hz(self) -> dict[str, float | None]:
+        """Sampling rates by channel, expanding the common rate stored by the EDF loader."""
+        if set(self._sampling_rate) == {"sampling_rate"}:
+            return dict.fromkeys(self._data, self._sampling_rate["sampling_rate"])
+        return super().sampling_rates_hz
+
+    @property
+    def sampling_rate(self) -> float | None:
+        """Deprecated common sampling rate in Hz, retained until version 1.0."""
+        _warn_alias("sampling_rate", "sampling_rate_hz")
+        return self.sampling_rate_hz
 
     @classmethod
     def from_edf_file(
@@ -73,7 +89,7 @@ class PSGDataset:
         edf_clock_ambiguous: Literal["raise", "dst", "standard"] = "raise",
         edf_clock_nonexistent: Literal["raise", "shift_forward", "shift_backward"] = "raise",
     ):
-        """Create a new Dataset from a valid .edf file.
+        """Create a new recording from a valid .edf file.
 
         Parameters
         ----------
@@ -99,7 +115,7 @@ class PSGDataset:
 
         Returns
         -------
-        PSGDataset : New Dataset instance
+        PSGRecording : New recording instance
 
         Raises
         ------
@@ -132,52 +148,30 @@ class PSGDataset:
 
     @property
     def start_time_unix(self) -> float | None:
-        """Start time of the recording in UTC time."""
-        return self._start_time_unix
+        """Deprecated Unix seconds, retained until version 1.0."""
+        _warn_alias("start_time_unix", "start_time.timestamp() if start_time is not None else None")
+        return None if self.start_time is None else self.start_time.timestamp()
 
     @property
     def start_time_datetime(self) -> pd.Timestamp | None:
-        """Start time of the recording in UTC time."""
-        return self._start_time_datetime
+        """Deprecated UTC start timestamp, retained until version 1.0."""
+        _warn_alias("start_time_datetime", "start_time")
+        return self.start_time
 
-    @property
-    def timezone(self) -> str:
-        """Timezone the dataset was recorded in."""
-        return self._tz
-
-    def data_as_df(self, index: str | None = None) -> pd.DataFrame:
-        """Return data as one combined pandas.DataFrame.
+    def data_as_df(self, index: str | None = None, *, datastreams: str | Sequence[str] | None = None) -> pd.DataFrame:
+        """Return selected PSG channels at their common sampling rate.
 
         Parameters
         ----------
         index : str, optional
-            Specify which index should be used for the dataset. The options are:
-            * "time": For the time in seconds since the first sample
-            * "utc": For the utc time stamp of each sample
-            * "utc_datetime": for a pandas DateTime index in UTC time
-            * "local_datetime": for a pandas DateTime index in the timezone set for the session
-            * None: For a simple index (0...N)
-
-        Returns
-        -------
-        pd.DataFrame: Combined data as pandas DataFrame with respective index
-
-        Raises
-        ------
-        ValueError
-            If elapsed time is requested for a datetime index with a missing first timestamp and no recording start.
+            Sample numbers (None), elapsed seconds ("time"), Unix seconds ("utc"),
+            UTC timestamps ("utc_datetime") or local timestamps ("local_datetime").
+        datastreams : str or sequence of str, optional
+            Exact names of loaded channels in output order. Defaults to all channels.
+            Substring matching applies only when loading EDF files.
 
         """
-        if self.sampling_rate is None:
-            raise ValueError("All channels must have the same sampling rate before combining them.")
-        # get datastreams from dict
-        datastreams = self._data.keys()
-        data = [self._data[datastream] for datastream in datastreams]
-        data = pd.concat(data, axis=1)
-
-        data = self._add_index(data, index)
-
-        return data
+        return super().data_as_df(index=index, datastreams=datastreams)
 
     def load_ground_truth(self, path: path_t) -> pd.DataFrame:
         """Load ground truth data from an explicit .xlsx file exported from the Somnomedics software.
@@ -188,8 +182,8 @@ class PSGDataset:
         .. note::
             Other formats are not supported yet. To locate the workbook of a recording in the legacy project layout
             (``<subject>/edf/<recording>.edf`` and ``<subject>/labels/PSG_analyse.xlsx``), use
-            :meth:`~biopsykit.io.psg.PSGDataset.legacy_ground_truth_path` or
-            :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth_legacy`.
+            :meth:`~biopsykit.io.psg.PSGRecording.legacy_ground_truth_path` or
+            :meth:`~biopsykit.io.psg.PSGRecording.load_ground_truth_legacy`.
 
         Parameters
         ----------
@@ -209,7 +203,7 @@ class PSGDataset:
             If ``path`` is an existing directory.
         ValueError
             If ``path`` is an existing ``.edf`` file, which is a recording and not a ground truth workbook. Use
-            :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth_legacy` to load the workbook of that recording from
+            :meth:`~biopsykit.io.psg.PSGRecording.load_ground_truth_legacy` to load the workbook of that recording from
             the legacy project layout.
 
         """
@@ -221,8 +215,8 @@ class PSGDataset:
         if file_path.suffix.lower() == ".edf":
             raise ValueError(
                 f"{file_path} is an EDF recording, not a ground truth workbook. To load the workbook of this recording "
-                "from the legacy project layout, use PSGDataset.load_ground_truth_legacy(path) or pass "
-                "PSGDataset.legacy_ground_truth_path(path) to load_ground_truth."
+                "from the legacy project layout, use PSGRecording.load_ground_truth_legacy(path) or pass "
+                "PSGRecording.legacy_ground_truth_path(path) to load_ground_truth."
             )
         return pd.read_excel(file_path, sheet_name="Schlafprofil", header=7, index_col=0)
 
@@ -247,7 +241,7 @@ class PSGDataset:
     def load_ground_truth_legacy(self, path: path_t) -> pd.DataFrame:
         """Load ground truth data from the legacy project layout (``<subject>/labels/PSG_analyse.xlsx``).
 
-        This reproduces the discovery that :meth:`~biopsykit.io.psg.PSGDataset.load_ground_truth` performed before it
+        This reproduces the discovery that :meth:`~biopsykit.io.psg.PSGRecording.load_ground_truth` performed before it
         accepted explicit file paths, including the warning and the empty result if the workbook does not exist.
 
         Parameters
@@ -540,55 +534,3 @@ class PSGDataset:
         elapsed = (datetime_index - start).total_seconds()
         # Nullable Int64: missing time points (NaT/NaN) give <NA>, all other samples keep their epoch number.
         return pd.array(np.floor(np.asarray(elapsed, dtype=float) / 30), dtype="Int64"), start
-
-    def _add_index(self, data: pd.DataFrame, index: str) -> pd.DataFrame:
-        index_names = {
-            None: "n_samples",
-            "time": "t",
-            "utc": "utc",
-            "utc_datetime": "date",
-            "local_datetime": f"date ({self.timezone})",
-        }
-        if index not in index_names:
-            raise ValueError(f"Unsupported index {index!r}; expected one of {list(index_names)}.")
-        data = data.copy(deep=True)
-        if index is None:
-            data.index = pd.RangeIndex(len(data), name=index_names[index])
-            return data
-        relative, absolute = self._time_coordinates(data.index)
-        if index == "time":
-            if relative is None:
-                raise ValueError(_ORIGIN_ERROR)
-            data.index = pd.Index(relative.total_seconds(), name=index_names[index])
-            return data
-        if absolute is None:
-            raise ValueError("No recording start time available for an absolute time index.")
-        if index == "utc":
-            timestamps = absolute.as_unit("ns").asi8 / 1e9
-            timestamps[absolute.isna()] = np.nan
-            data.index = pd.Index(timestamps, name=index_names[index])
-        elif index == "local_datetime":
-            data.index = absolute.tz_convert(self.timezone or "UTC").rename(index_names[index])
-        else:
-            data.index = absolute.rename(index_names[index])
-        return data
-
-    def _time_coordinates(self, index: pd.Index) -> tuple[pd.TimedeltaIndex | None, pd.DatetimeIndex | None]:
-        if not np.isfinite(self.sampling_rate) or self.sampling_rate <= 0:
-            raise ValueError("The sampling rate must be finite and greater than zero.")
-        if isinstance(index, pd.DatetimeIndex):
-            absolute = index
-            if absolute.tz is None:
-                absolute = absolute.tz_localize(self.timezone or "UTC")
-            absolute = absolute.tz_convert("UTC")
-            if absolute.empty:
-                return pd.TimedeltaIndex([]), absolute
-            origin = self.start_time_datetime if self.start_time_datetime is not None else absolute[0]
-            relative = None if pd.isna(origin) else absolute - origin
-            return relative, absolute
-        if isinstance(index, pd.TimedeltaIndex):
-            relative = index
-        else:
-            relative = pd.to_timedelta(index.to_numpy(dtype=float) / self.sampling_rate, unit="s")
-        absolute = None if self.start_time_datetime is None else self.start_time_datetime + relative
-        return relative, absolute

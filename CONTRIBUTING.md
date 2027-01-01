@@ -74,7 +74,7 @@ As soon as your new contribution to `BioPsyKit` is ready, it's time to ensure yo
 such as formatting, linting, building documentation, and performing tests. To run these checks more easily this project 
 uses [poethepoet](https://github.com/nat-n/poethepoet), a task runner that provides 
 a cross-platform CLI for common tasks. More details on that are explained in a 
-[later Section](#Tools-used-in-BioPsyKit).
+[later Section](#tools-used-in-biopsykit).
 
 
 ##### Ask to Merge Pull Request
@@ -229,7 +229,7 @@ While all automated tests should go in the `tests` folder, it might be helpful t
 from time to time.
 
 For this you can simply use the project environment (see [Project Setup](#project-setup-with-uv)) and even get a
-Jupyter kernel with all dependencies installed (see [IDE Config](#Configure-your-IDE)).
+Jupyter kernel with all dependencies installed (see [IDE Config](#configure-your-ide)).
 Test data is available under `example_data` and you can import it directly using the `get_...` helper functions:
 
 ```python

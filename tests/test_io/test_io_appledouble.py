@@ -10,7 +10,7 @@ import pytest
 
 from biopsykit.io.carwatch_logs import load_log_one_subject, load_logs_all_subjects
 from biopsykit.io.ecg import load_hr_phase_dict_csv, load_hr_phase_dict_folder, write_hr_phase_dict_csv
-from biopsykit.io.fibion import FibionDataset
+from biopsykit.io.fibion import FibionRecording
 from biopsykit.io.nilspod import load_folder_nilspod, load_synced_session_nilspod
 
 from .test_psg_time_contract import _write_edf_plus
@@ -26,20 +26,20 @@ def _write_junk(path: Path) -> Path:
 
 def test_psg_ignores_appledouble_file(tmp_path):
     pytest.importorskip("mne")
-    from biopsykit.io.psg import PSGDataset
+    from biopsykit.io.psg import PSGRecording
 
     _write_edf_plus(tmp_path / "recording.edf", datetime(2026, 7, 1, 12, 0, 13))
     _write_junk(tmp_path / "._recording.edf")
-    dataset = PSGDataset.from_edf_file(tmp_path, tz="Europe/Berlin")
+    dataset = PSGRecording.from_edf_file(tmp_path, tz="Europe/Berlin")
     assert len(dataset.data_as_df()) == 380
 
 
 def test_psg_only_appledouble_file_behaves_like_empty_folder(tmp_path):
-    from biopsykit.io.psg import PSGDataset
+    from biopsykit.io.psg import PSGRecording
 
     _write_junk(tmp_path / "._recording.edf")
     with pytest.raises(FileNotFoundError, match="No PSG files found"):
-        PSGDataset.load_data_folder(tmp_path)
+        PSGRecording.load_data_folder(tmp_path)
 
 
 def test_nilspod_folder_ignores_appledouble_files(tmp_path):
@@ -151,16 +151,16 @@ def test_carwatch_logs_base_folder_csv_and_zip_ignore_appledouble_files(tmp_path
 def test_fibion_folder_ignores_appledouble_files(tmp_path):
     pytest.importorskip("mne")
     shutil.copy(TEST_DATA / "fibion" / "ecg-synthetic.edf", tmp_path / "ecg-synthetic.edf")
-    expected = FibionDataset.from_folder(tmp_path).ecg
+    expected = FibionRecording.from_folder(tmp_path).ecg
     _write_junk(tmp_path / "._ecg-synthetic.edf")
     _write_junk(tmp_path / "._ecg-synthetic.csv")
-    pd.testing.assert_frame_equal(FibionDataset.from_folder(tmp_path).ecg, expected)
+    pd.testing.assert_frame_equal(FibionRecording.from_folder(tmp_path).ecg, expected)
 
 
 def test_fibion_only_appledouble_files_behaves_like_empty_folder(tmp_path):
     _write_junk(tmp_path / "._ecg-synthetic.edf")
     with pytest.raises(ValueError, match="No .csv or .edf files found"):
-        FibionDataset.from_folder(tmp_path)
+        FibionRecording.from_folder(tmp_path)
 
 
 def test_sleep_analyzer_folder_consistency_with_appledouble_files(tmp_path):
