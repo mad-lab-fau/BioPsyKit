@@ -42,9 +42,13 @@ def test_custom_number_format_in_latex_table(statistics_result):
     assert "<0.001$^{***}$" in formatted
 
 
-@pytest.mark.parametrize("number_format", [None, ".1f", ".2e"])
+@pytest.mark.parametrize(
+    ("number_format", "expected_t"), [(None, "1.235"), (".1f", "1.2"), (".2f", "1.23"), (".2e", "1.23e+00")]
+)
 @pytest.mark.parametrize(("dof", "expected"), [(12, "12"), (12.0, "12"), (11.23456, "11.235")])
-def test_number_format_keeps_degrees_of_freedom_in_latex_table(statistics_result, number_format, dof, expected):
+def test_number_format_keeps_degrees_of_freedom_in_latex_table(
+    statistics_result, number_format, expected_t, dof, expected
+):
     """Print whole degrees of freedom without decimals and corrected ones with the usual precision."""
     pipe = StatsPipeline(steps=[], params={})
     ttest = statistics_result.assign(dof=dof)
@@ -53,7 +57,10 @@ def test_number_format_keeps_degrees_of_freedom_in_latex_table(statistics_result
     for stats_test, data, dof_column in [("pairwise_tests", ttest, 2), ("anova", anova, 1)]:
         table = pipe.results_to_latex_table(stats_test, data=data, collapse_dof=False, number_format=number_format)
         row = next(line for line in table.splitlines() if "example" in line)
-        assert row.split(" & ")[dof_column] == expected
+        cells = row.split(" & ")
+        assert cells[dof_column] == expected
+        if stats_test == "pairwise_tests":
+            assert cells[1] == expected_t
 
 
 def test_scientific_number_format_in_latex(statistics_result):
