@@ -135,6 +135,9 @@
 - **Deprecated:** Data with an index level (or column) `subject` are still accepted if there is no level
   `participant`, and the results keep the name `subject`, but a `DeprecationWarning` is emitted. Rename the level to
   `participant` or pass its name explicitly.
+- `biopsykit.signals.icg`: Install `biopsykit[skops]` to load the pretrained AbelStuehler2026 B-point model (#118).
+  The core installation supports fitted regressors passed through `model=`. Pooch remains a core dependency
+  and verifies downloaded model files.
 
 ### New Features
 

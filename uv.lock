@@ -98,7 +98,6 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "seaborn" },
-    { name = "skops" },
     { name = "statannotations" },
     { name = "statsmodels" },
     { name = "tpcp" },
@@ -111,6 +110,9 @@ dependencies = [
 [package.optional-dependencies]
 mne = [
     { name = "mne" },
+]
+skops = [
+    { name = "skops" },
 ]
 
 [package.dev-dependencies]
@@ -162,7 +164,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.5,<2" },
     { name = "scipy", specifier = ">=1.13,<2" },
     { name = "seaborn", specifier = ">=0.13.2,<1" },
-    { name = "skops", specifier = ">=0.11" },
+    { name = "skops", marker = "extra == 'skops'", specifier = ">=0.11" },
     { name = "statannotations", specifier = ">=0.7.1,<0.8" },
     { name = "statsmodels", specifier = ">=0.14.4,<1" },
     { name = "tpcp", specifier = ">=1" },
@@ -171,7 +173,7 @@ requires-dist = [
     { name = "xlrd", specifier = ">=2.0.1,<3" },
     { name = "xlsxwriter", specifier = ">=3.0.5" },
 ]
-provides-extras = ["mne"]
+provides-extras = ["mne", "skops"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -68,6 +68,7 @@ class BPointExtractionAbelStuehler2026(BaseBPointExtraction, CanHandleMissingEve
     This class does **not** train a model. By default (``model=None``), the pretrained model from the original
     experiments is used: it is downloaded on the first call to :meth:`extract` (and cached locally afterwards) via
     :func:`~biopsykit.signals.icg.event_extraction.get_b_point_abelstuehler2026_model`.
+    Install ``biopsykit[skops]`` to load this pretrained model.
     Alternatively, any already-fitted, scikit-learn-compatible regressor that implements ``predict`` (e.g., a
     :class:`~sklearn.pipeline.Pipeline` of a :class:`~sklearn.preprocessing.MinMaxScaler` and a
     :class:`~sklearn.ensemble.RandomForestRegressor`, as used in the original experiments) can be passed via the
