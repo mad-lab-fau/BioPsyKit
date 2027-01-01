@@ -1,4 +1,4 @@
-"""Tests for the MAD-based B-point outlier detection shared by the ICG outlier correction algorithms (#95)."""
+"""Tests for B-point stationarization and MAD-based outlier detection shared by the ICG correction algorithms."""
 
 import warnings
 
@@ -87,6 +87,31 @@ SAMPLING_RATE_HZ = 1000
 C_POINTS = 300 + 800 * np.arange(N_BEATS)
 B_POINTS_CLEAN = C_POINTS - 100 + np.round(3 * np.sin(1.3 * np.arange(N_BEATS))).astype(int)
 B_POINTS_CLEAN.setflags(write=False)
+
+
+def test_stationarization_in_seconds_filters_by_beat_at_variable_heart_rate():
+    # PEPbench v0.2.0 uses the beat-based filter from BioPsyKit v0.13.1 (issue #96).
+    # Modulate the B-to-C interval at 0.1 Hz for three minutes at 60 bpm, then three minutes at 120 bpm.
+    time_s = np.concatenate((np.arange(180), np.arange(180, 360, 0.5)))
+    sinusoid = np.sin(2 * np.pi * 0.1 * time_s)
+    interval_samples = np.rint((0.1 + 0.02 * sinusoid) * SAMPLING_RATE_HZ).astype(int)
+    c_samples = ((time_s + 1) * SAMPLING_RATE_HZ).astype(int)
+    index = pd.Index(10 + 2 * np.arange(len(time_s)), name="heartbeat_id")
+    b_points = pd.DataFrame({"b_point_sample": c_samples - interval_samples}, index=index)
+    c_points = pd.DataFrame({"c_point_sample": c_samples}, index=index)
+
+    result = BaseBPointOutlierCorrection.stationarize_b_points(b_points, c_points, SAMPLING_RATE_HZ)
+
+    pd.testing.assert_index_equal(result.index, index)
+    interval_s = interval_samples / SAMPLING_RATE_HZ
+    np.testing.assert_allclose(result["baseline"] + result["statio_data"], interval_s)
+    # The forward-backward Butterworth gain is 1 / (1 + (tan(pi*f) / tan(pi*0.1))**8) at f cycles per beat.
+    # Project onto the 0.1 Hz sinusoid over the middle minute of each stage to exclude edge and transition effects.
+    for start_s, expected_gain in [(60, 0.5), (240, 0.9968223244)]:  # 0.1 and 0.05 cycles per beat
+        middle = (time_s >= start_s) & (time_s < start_s + 60)
+        weights = sinusoid[middle]
+        gain = np.dot(weights, result.loc[middle, "baseline"]) / np.dot(weights, interval_s[middle])
+        assert gain == pytest.approx(expected_gain, abs=1e-6)
 
 
 def _synthetic_points(shift: dict[int, int], missing: tuple[int, ...] = ()):

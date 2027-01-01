@@ -69,7 +69,7 @@ class BaseBPointOutlierCorrection(Algorithm):
         Parameters
         ----------
         stationary_data : :class:`~pandas.DataFrame`
-            DataFrame containing the stationary B-Point data in the column ``statio_data``
+            DataFrame whose ``statio_data`` column contains the B-to-C interval residuals in seconds
 
         Returns
         -------
@@ -132,10 +132,11 @@ class BaseBPointOutlierCorrection(Algorithm):
 
     @staticmethod
     def stationarize_b_points(b_points: pd.DataFrame, c_points: pd.DataFrame, sampling_rate_hz: float) -> pd.DataFrame:
-        """Stationarize B-Point data by removing the baseline.
+        """Subtract the baseline from the interval between each B-point and its C-point.
 
-        The B-points are stationarized by removing the baseline from the distance to the C-point. The baseline is
-        estimated using a 4th order low-pass Butterworth filter with a cutoff frequency of 0.1 Hz.
+        Supply both tables with the same heartbeat IDs in chronological order. The method estimates the baseline
+        from one interval per heartbeat in row order. It applies a fourth-order
+        Butterworth low-pass filter forward and backward. Each pass has a cutoff of 0.1 cycles per beat.
 
         Parameters
         ----------
@@ -144,18 +145,29 @@ class BaseBPointOutlierCorrection(Algorithm):
         c_points : :class:`~pandas.DataFrame`
             Dataframe containing the extracted C-Points per heartbeat, index functions as id of heartbeat
         sampling_rate_hz : float
-            Sampling rate of ICG signal in Hz
+            Sampling rate of the ICG signal in Hz. This converts sample differences to seconds.
 
         Returns
         -------
         :class:`~pandas.DataFrame`
-            DataFrame containing the stationarized B-Point data
+            One row per heartbeat. Both the baseline (``baseline``) and the residual (``statio_data``) are in seconds.
+            Their sum equals the B-to-C interval after interpolation. ``b_point_sample`` gives the B-point location
+            in ICG samples and ``padlen`` gives the filter padding in beats.
+
+        Notes
+        -----
+        `Forouzanfar et al. (2018, Section 2.2) <https://pmc.ncbi.nlm.nih.gov/articles/PMC6105363/#P17>`_ specify
+        a cutoff of 0.1 Hz and leave the sampling grid for irregular heartbeats unspecified.
+        `Stühler (2023, p. 23) <https://www.mad.tf.fau.de/files/2023/03/BA_MA_Thesis_master_final.pdf#page=31>`_
+        assumes one beat per second. BioPsyKit uses this assumption. At a constant heart rate of 60 bpm,
+        the cutoff corresponds to 0.1 Hz. At 120 bpm, it corresponds to 0.2 Hz. With irregular beats, the
+        filter has no single cutoff in Hz.
 
         """
         b_point_sample = b_points["b_point_sample"].astype(float)
         c_point_sample = c_points["c_point_sample"].astype(float)
         dist_to_c_point = ((c_point_sample - b_point_sample) / sampling_rate_hz).to_frame()
-        dist_to_c_point.columns = ["dist_to_c_point_ms"]
+        dist_to_c_point.columns = ["dist_to_c_point_s"]
         dist_to_c_point["b_point_sample"] = b_point_sample
         dist_to_c_point = dist_to_c_point.interpolate().ffill().bfill()
 
@@ -166,12 +178,12 @@ class BaseBPointOutlierCorrection(Algorithm):
         if len(dist_to_c_point) <= padlen:
             # signal needs to be at least as long as padlen => reduce padlen for shorter signals
             padlen = len(dist_to_c_point) - 1
-        baseline = sosfiltfilt(sos, dist_to_c_point["dist_to_c_point_ms"].values, padlen=padlen)
+        baseline = sosfiltfilt(sos, dist_to_c_point["dist_to_c_point_s"].values, padlen=padlen)
 
         # TODO Check if necessary after changing to sos? If yes, find out how it needs to be changed
         #  => changed by changing padlen
 
-        statio_data = (dist_to_c_point["dist_to_c_point_ms"] - baseline).to_frame()
+        statio_data = (dist_to_c_point["dist_to_c_point_s"] - baseline).to_frame()
         statio_data.columns = ["statio_data"]
         statio_data["b_point_sample"] = dist_to_c_point["b_point_sample"]
         statio_data["baseline"] = baseline
