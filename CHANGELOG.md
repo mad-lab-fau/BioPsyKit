@@ -349,6 +349,9 @@
 
 ### Changes
 
+- `biopsykit.signals.icg` (#96): Clarified the units of `BaseBPointOutlierCorrection.stationarize_b_points`.
+  The baseline and residual are in seconds. The filter cutoff is 0.1 cycles per beat, which corresponds to 0.1 Hz
+  at 60 bpm and 0.2 Hz at 120 bpm. Numerical results are unchanged.
 - `biopsykit.io`: **Deprecated** `start_time_unix` (Biopac, Fibion, PSG), `PSGRecording.start_time_datetime` and
   `PSGRecording.sampling_rate` now emit `FutureWarning` and will be removed in version 1.0 (#174). Use `start_time`
   and `sampling_rate_hz`. For PSG Unix seconds use `recording.start_time.timestamp()` when the start is known.
