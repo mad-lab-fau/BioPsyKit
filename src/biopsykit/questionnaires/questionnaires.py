@@ -5610,7 +5610,7 @@ def sop(
     columns: Sequence[str] | pd.Index | None = None,
     subscales: dict[str, Sequence[int]] | None = None,
 ) -> pd.DataFrame:
-    """Compute the **Self-Efficacy, Optimism & Pessimism Scale (SOP)**.
+    """Compute the **Self-Efficacy, Optimism & Pessimism Scale (SOP)** for the nine-item SWOP-K9.
 
     It consists of the subscales with the item indices (count-by-one, i.e., the first question has the index 1!):
 
@@ -5619,9 +5619,11 @@ def sop(
     * Pessimism (``P``): [2, 6]
 
     .. note::
-        This implementation assumes a score range of [1, 6].
-        Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
-        beforehand.
+        SWOP-K9 uses four response codes (1, 2, 3, 4). Each subscale score is the mean of its observed
+        responses. An entirely missing subscale gives NaN.
+
+        Earlier releases accepted values up to 6. Check the original response labels and study codebook
+        before recoding historical data. A six-option adaptation requires its own scoring instructions.
 
     .. warning::
         Column indices in ``subscales`` are assumed to start at 1 (instead of 0) to avoid confusion with
@@ -5663,9 +5665,13 @@ def sop(
     Scholler, G., Fliege, H., & Klapp, B. F. (1999). Fragebogen zu Selbstwirksamkeit, Optimismus und Pessimismus.
     *Psychother Psychosom Med Psychol*, 49(8), 275-283.
 
+    SWOP-K9 instrument: https://doi.org/10.23668/psycharchives.6595
+
+    Response codes and subscale means: *Healthcare* (2024), 12(3), 286, Section 2.1.3.
+    https://doi.org/10.3390/healthcare12030286
+
     """
     score_name = "SOP"
-    score_range = [1, 6]
 
     # create copy of data
     data = data.copy()
@@ -5679,7 +5685,11 @@ def sop(
         _assert_num_columns(data, 9)
         subscales = {"SE": [1, 3, 5, 7, 8], "O": [4, 9], "P": [2, 6]}
 
-    _assert_value_range(data, score_range)
+    in_range = _assert_value_range(data, [1, 4], raise_exception=False)
+    if not in_range or (data.notna() & ~data.isin([1, 2, 3, 4])).any(axis=None):
+        raise ValueRangeError(
+            "SWOP-K9 responses must be 1, 2, 3 or 4. Check the original response labels before recoding."
+        )
     sop_data = _compute_questionnaire_subscales(data, score_name, subscales, agg_type="mean")
 
     return pd.DataFrame(sop_data, index=data.index)

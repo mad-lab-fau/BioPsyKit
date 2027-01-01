@@ -3567,6 +3567,25 @@ class TestQuestionnaires:
         TestCase().assertListEqual(list(data_out.columns), list(result.columns))
         assert_frame_equal(data_out, result, check_dtype=False)
 
+    @pytest.mark.parametrize("value", [0, 1.5, 5, 6])
+    def test_sop_rejects_non_response_codes(self, value):
+        data = pd.DataFrame([[1, 2, 3, 4, 1, 2, 3, 4, value]])
+        with pytest.raises(ValueRangeError):
+            sop(data)
+        with pytest.raises(ValueRangeError):
+            sop(data.iloc[:, [3, 8]], subscales={"O": [1, 2]})
+
+    def test_sop_four_level_responses(self):
+        data = pd.DataFrame(
+            [[1] * 9, [4] * 9, [1, 2, 3, 4, 1, 2, 3, 4, 1], [np.nan] * 9],
+            index=["lowest", "highest", "mixed", "missing"],
+        )
+        expected = pd.DataFrame(
+            {"SOP_SE": [1, 4, 2.4, np.nan], "SOP_O": [1, 4, 2.5, np.nan], "SOP_P": [1, 4, 2, np.nan]},
+            index=data.index,
+        )
+        assert_frame_equal(sop(data), expected)
+
     @pytest.mark.parametrize(
         ("data", "columns", "subscales", "expected"),
         [
