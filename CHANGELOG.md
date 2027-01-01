@@ -179,6 +179,8 @@
 - `biopsykit.questionnaires.utils`: `zero_pad_columns` has a new keyword argument `subset` to zero-pad only the selected
   columns; the padding width is determined from these columns only. An empty `subset` leaves all labels unchanged and
   unknown labels raise a `KeyError` before the dataframe is changed. The default (`None`) still pads all columns (#41).
+- `biopsykit.stats.StatsPipeline`: `stats_to_latex` and `results_to_latex_table` accept a `number_format`, such as
+  `".2f"`, for test statistics and effect sizes. P-values and degrees of freedom keep their format.
 
 ### Bugfixes
 
