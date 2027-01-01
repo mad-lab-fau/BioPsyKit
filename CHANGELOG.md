@@ -4,6 +4,9 @@
 
 ### Breaking changes
 
+- `biopsykit.questionnaires`: `sop` accepts the four SWOP-K9 response codes 1, 2, 3 and 4 (#121).
+  Other observed values, including 5, 6 and fractional codes, raise `ValueRangeError`. Check historical
+  responses against the study codebook before recoding them. Scores for valid responses are unchanged.
 - `biopsykit.io`, `biopsykit.io.biomarker`, `biopsykit.io.ecg`: **Breaking** Excel writers
   (`write_pandas_dict_excel`, `write_result_dict`, `save_saliva`, and `write_hr_phase_dict`) now require `.xlsx`
   for Excel output and raise `FileExtensionError` for `.xls` paths before opening files (#110). Previously, `.xls`
