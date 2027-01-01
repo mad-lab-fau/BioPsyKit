@@ -301,6 +301,9 @@ Installation from [PyPi](https://pypi.org/) with extras
 pip install "biopsykit[mne]"
 ```
 
+Install `biopsykit[skops]` to load the pretrained AbelStuehler2026 ICG model.
+If you supply a fitted regressor through `BPointExtractionAbelStuehler2026(model=...)`, the core installation suffices.
+
 Installation from local repository copy:
 ```bash
 git clone https://github.com/mad-lab-fau/BioPsyKit.git

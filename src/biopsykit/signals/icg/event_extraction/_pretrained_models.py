@@ -27,10 +27,10 @@ installed version differs.
 import functools
 import warnings
 from pathlib import Path
+from types import ModuleType
 
 import pooch
 import sklearn
-import skops.io as sio
 from packaging.version import InvalidVersion, Version
 
 __all__ = ["get_b_point_abelstuehler2026_model"]
@@ -126,7 +126,7 @@ def _check_sklearn_version_compatibility(artifact_sklearn_version: str | None, m
     )
 
 
-def _load_skops_artifact(model_path: str | Path, trusted: list[str] | None = None) -> dict:
+def _load_skops_artifact(model_path: str | Path, sio: ModuleType, trusted: list[str] | None = None) -> object:
     """Load a skops-serialized artifact, auditing its contents against the trusted-type list first.
 
     Raises a clear error (instead of silently refusing to load, or silently trusting everything) if the file
@@ -153,13 +153,13 @@ def get_b_point_abelstuehler2026_model(rater: str = "rater_01", feature_set: str
     The returned model is meant to be used with
     :class:`~biopsykit.signals.icg.event_extraction.BPointExtractionAbelStuehler2026`.
 
-    The model is downloaded from the pepbench-experiments GitHub Release on first use (via
-    `pooch <https://www.fatiando.org/pooch/>`_, which verifies the download against a known SHA256 hash) and
-    cached under ``~/.biopsykit_data/pretrained_models`` for subsequent calls. It is stored using skops'
+    Install ``biopsykit[skops]`` to load this model. On first use, `pooch <https://www.fatiando.org/pooch/>`_
+    downloads the model from the pepbench-experiments GitHub Release, verifies its SHA256 hash and caches it
+    under ``~/.biopsykit_data/pretrained_models`` for subsequent calls. The model uses skops'
     persistence format rather than :mod:`pickle`, so loading it does not execute arbitrary code
     (see module docstring).
 
-    If the installed scikit-learn version differs from the one the model was trained with, a :exc:`UserWarning`
+    If the installed scikit-learn major or minor version differs from the training version, a :exc:`UserWarning`
     is issued (see module docstring for why this matters); the model is still loaded and returned.
 
     Parameters
@@ -167,14 +167,9 @@ def get_b_point_abelstuehler2026_model(rater: str = "rater_01", feature_set: str
     rater : str, optional
         Which rater's labels the model was trained on. Currently, only ``"rater_01"`` is available.
         Default: ``"rater_01"``.
-    feature_set : one of {"full", "three_best"}, optional
-        Which feature set the model was trained on:
-
-        - ``"full"``: RR-interval + all 12 classical B-point algorithms (13 features).
-        - ``"three_best"``: RR-interval + the three most informative classical algorithms (4 features),
-          cf. the permutation-importance analysis in the accompanying pepbench experiments.
-
-        Default: ``"full"``.
+    feature_set : str, optional
+        The registered model uses ``"full"`` (default), comprising the RR interval and estimates from all
+        12 classical B-point algorithms.
 
     Returns
     -------
@@ -186,6 +181,8 @@ def get_b_point_abelstuehler2026_model(rater: str = "rater_01", feature_set: str
 
     Raises
     ------
+    ImportError
+        If the optional ``skops`` package is missing.
     ValueError
         If no pretrained model is registered for the given ``(feature_set, rater)`` combination, or if the
         downloaded/cached model file contains unexpected (untrusted) object types (which could indicate a
@@ -208,10 +205,17 @@ def get_b_point_abelstuehler2026_model(rater: str = "rater_01", feature_set: str
             f"Available combinations (feature_set, rater): {available}."
         )
 
+    try:
+        from skops import io as sio  # noqa: PLC0415
+    except ModuleNotFoundError as error:
+        if error.name != "skops":
+            raise
+        raise ImportError("Loading the pretrained AbelStuehler2026 model requires 'biopsykit[skops]'.") from error
+
     file_name, _file_hash = _B_POINT_ABELSTUEHLER2026_REGISTRY[key]
     model_path = _POOCH.fetch(file_name, progressbar=True)
 
-    artifact = _load_skops_artifact(model_path)
+    artifact = _load_skops_artifact(model_path, sio)
 
     if isinstance(artifact, dict) and "model" in artifact:
         _check_sklearn_version_compatibility(artifact.get("sklearn_version"), model_path)
