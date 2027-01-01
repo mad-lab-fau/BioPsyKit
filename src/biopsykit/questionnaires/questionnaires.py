@@ -2291,11 +2291,27 @@ def state_rumination(data: pd.DataFrame, columns: Sequence[str] | pd.Index | Non
 def abi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> pd.DataFrame:
     """Compute the **Angstbewältigungsinventar (ABI)** (Anxiety Management Inventory).
 
-    The ABI measures two key personality constructs in the area of stress or anxiety management:
-    *Vigilance (VIG)* and *Cognitive Avoidance (KOV)*. *VIG* is defined as a class of coping strategies whose
-    use aims to, to reduce uncertainty in threatening situations.
-    In contrast, *KOV* refers to strategies aimed at shielding the organism from arousal-inducing stimuli.
+    The 80-item ABI measures cognitive avoidance (``KOV``) and vigilance (``VIG``) in eight situations.
+    Cognitive avoidance limits exposure to stimuli that trigger arousal. Vigilance aims to reduce uncertainty.
 
+    Supply ten consecutive responses per situation. BioPsyKit uses the following one-based item positions
+    within each situation for cognitive avoidance. The other five items in each situation measure vigilance.
+
+    * Ego threat (``E``), situation 1: [2, 3, 6, 8, 10]
+    * Physical threat (``P``), situation 2: [2, 3, 7, 8, 9]
+    * Ego threat, situation 3: [2, 4, 5, 7, 9]
+    * Physical threat, situation 4: [1, 4, 5, 8, 10]
+    * Ego threat, situation 5: [3, 4, 5, 9, 10]
+    * Physical threat, situation 6: [2, 3, 5, 6, 7]
+    * Ego threat, situation 7: [1, 5, 6, 7, 9]
+    * Physical threat, situation 8: [2, 4, 6, 8, 10]
+
+    .. note::
+        BioPsyKit checks the range [1, 2] and sums responses directly. For binary responses (0 = no, 1 = yes),
+        add 1 to each item before calling ``abi``. For historical data, first confirm that 1 means no and 2 means yes.
+        For complete responses with this coding, subtract 20 from each threat-specific sum and 40 from each
+        total to recover endorsement counts in [0, 20] and [0, 40], respectively. These offsets require all
+        items in the corresponding sum. The function skips missing responses and returns NaN for an empty sum.
 
     Parameters
     ----------
@@ -2311,7 +2327,8 @@ def abi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        ABI score
+        Raw sums for each strategy (``ABI_KOV`` and ``ABI_VIG`` prefixes). For complete responses the
+        threat-specific sums (``_P``, ``_E``) range from 20 to 40 and the totals (``_T``) from 40 to 80.
 
 
     Raises
@@ -2323,8 +2340,11 @@ def abi(data: pd.DataFrame, columns: Sequence[str] | pd.Index | None = None) -> 
 
     References
     ----------
-    Krohne, H. W., Egloff, B., Das, A. I., Angstbewältigung, B. D. S. B., & VIG, V. (1999).
-    Das Angstbewältigungs-Inventar (ABI). *Frankfurt am Main*.
+    Krohne, H. W., & Egloff, B. (1999). Das Angstbewältigungs-Inventar (ABI). Swets Test Services.
+
+    Spaderna, H., et al. (2024). Associations of fear of physical activity, coping style and self-reported exercise
+    behavior in patients with chronic heart failure. *PLOS ONE*, 19, e0309952, p. 5 (physical threat).
+    https://doi.org/10.1371/journal.pone.0309952
 
     """
     score_name = "ABI"
@@ -4857,21 +4877,25 @@ def abi_ms(
     The ABI-MS is a situation-response inventory designed to measure habitual preferences for the use of cognitive
     avoidant and vigilant coping strategies in potentially threatening medical contexts.
 
-    It consists of the subscales with the item indices (count-by-one, i.e., the first question has the index 1!):
+    Supply eight consecutive responses per situation. The default subscale keys use one-based positions
+    across all 32 items (Sturmbauer et al., 2019, Table 2). The digit identifies the situation.
 
-    * Cognitive Avoidance - Specific Factor 1 (``KOG_1``): [1, 4, 5, 7],
-    * Cognitive Avoidance - Specific Factor 2 (``KOG_2``): [9, 11, 14, 16]
-    * Cognitive Avoidance - Specific Factor 3 (``KOG_3``): [17, 19, 21, 23]
-    * Cognitive Avoidance - Specific Factor 4 (``KOG_4``): [25, 27, 28, 31]
-    * Vigilance - Specific Factor 1 (``VIG_1``): [2, 3, 6, 8]
-    * Vigilance - Specific Factor 2 (``VIG_2``): [10, 12, 13, 17]
-    * Vigilance - Specific Factor 3 (``VIG_3``): [18, 20, 22, 24]
-    * Vigilance - Specific Factor 4 (``VIG_4``): [26, 29, 30, 32]
+    * Cognitive avoidance (``KOV1``): [1, 4, 5, 7]
+    * Cognitive avoidance (``KOV2``): [9, 11, 14, 16]
+    * Cognitive avoidance (``KOV3``): [17, 19, 21, 23]
+    * Cognitive avoidance (``KOV4``): [25, 27, 28, 31]
+    * Vigilance (``VIG1``): [2, 3, 6, 8]
+    * Vigilance (``VIG2``): [10, 12, 13, 15]
+    * Vigilance (``VIG3``): [18, 20, 22, 24]
+    * Vigilance (``VIG4``): [26, 29, 30, 32]
 
     .. note::
-        This implementation assumes a score range of [1, 2].
-        Use :func:`~biopsykit.questionnaires.utils.convert_scale()` to convert the items into the correct range
-        beforehand.
+        The published ABI-MS counts endorsements (0 = no, 1 = yes). BioPsyKit checks the range [1, 2] and
+        sums responses directly. Add 1 to each binary item before calling ``abi_ms``. For historical data,
+        first confirm that 1 means no and 2 means yes. For complete responses with this coding and the default
+        key, subtract 4 from each situation sum and 16 from each strategy total to recover endorsement counts
+        in [0, 4] and [0, 16], respectively. These offsets require all items in the corresponding sum.
+        The function skips missing responses and returns NaN for an empty sum.
 
     .. warning::
         Column indices in ``subscales`` are assumed to start at 1 (instead of 0) to avoid confusion with
@@ -4895,7 +4919,8 @@ def abi_ms(
     Returns
     -------
     :class:`~pandas.DataFrame`
-        ABI-MS score
+        Raw sums with the ``ABI_MS_`` prefix. With complete responses and the default key, each situation
+        sum ranges from 4 to 8. The totals ``ABI_MS_KOV`` and ``ABI_MS_VIG`` each range from 16 to 32.
 
 
     Raises
@@ -4911,7 +4936,12 @@ def abi_ms(
     References
     ----------
     Sturmbauer, S. C., Hock, M., Rathner, E. M., & Schwerdtfeger, A. R. (2019).
-    Das Angstbewältigungsinventar für medizinische Situationen (ABI-MS). *Diagnostica*.
+    Das Angstbewältigungsinventar für medizinische Situationen (ABI-MS). *Diagnostica*, 65, 253-265.
+    https://doi.org/10.1026/0012-1924/a000233
+
+    Madl, J. E. M., et al. (2022). Preparing patients according to their individual coping style improves patient
+    experience of magnetic resonance imaging. *Journal of Behavioral Medicine*, 45, 841-854, section "Coping style".
+    https://doi.org/10.1007/s10865-022-00361-y
 
     """
     score_name = "ABI_MS"
